@@ -74,10 +74,19 @@ public class XConnectorEpoll implements Runnable {
     running = false;
     requestShutdown();
 
+    long deadline = System.currentTimeMillis() + 2500L;
     while (epollThread.isAlive()) {
+      long remaining = deadline - System.currentTimeMillis();
+      if (remaining <= 0) {
+        LogManager.logW(TAG, "stop(): epollThread did not exit in 2500ms; interrupting and proceeding");
+        epollThread.interrupt();
+        break;
+      }
       try {
-        epollThread.join();
+        epollThread.join(remaining);
       } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
       }
     }
     epollThread = null;
@@ -162,7 +171,11 @@ public class XConnectorEpoll implements Runnable {
       }
 
       client.connected = false;
-      connectionHandler.handleConnectionShutdown(client);
+      try {
+        connectionHandler.handleConnectionShutdown(client);
+      } catch (Throwable t) {
+        LogManager.logW(TAG, "Exception in handleConnectionShutdown for fd=" + fd, t);
+      }
 
       if (multithreadedClients) {
         // Signal the poll thread to exit its native loop (if we are not that thread)
@@ -179,16 +192,17 @@ public class XConnectorEpoll implements Runnable {
     // shutdown() proceeds (unless the current thread IS the poll thread).
     if (multithreadedClients && client.pollThread != null && Thread.currentThread() != client.pollThread) {
       // FIX: Timed join to avoid teardown hang if the poll thread is blocked
-      // behind a SIGSTOPped peer. The native socket now has SO_SNDTIMEO,
-      // so it should exit eventually. 5s grace period avoids ANRs.
+      // behind a SIGSTOPped peer. Use a shorter budget during connector shutdown
+      // so closing a container with many clients completes rapidly.
       boolean interrupted = Thread.interrupted();
       try {
-        long timeout = 5000;
+        long timeout = !running ? 400L : 2000L;
         long start = System.currentTimeMillis();
         while (client.pollThread.isAlive()) {
           long remaining = timeout - (System.currentTimeMillis() - start);
           if (remaining <= 0) {
             LogManager.logW(TAG, "killConnection: pollThread for fd=" + fd + " did not exit; proceeding to avoid ANR.");
+            client.pollThread.interrupt();
             break;
           }
           try {
@@ -228,15 +242,23 @@ public class XConnectorEpoll implements Runnable {
   }
 
   private void shutdown() {
-    while (true) {
-      Client client;
-      synchronized (connectedClients) {
-        int size = connectedClients.size();
-        if (size == 0) break;
-        // Pop from the map here to prevent busy-spinning if killConnection returns early.
-        client = connectedClients.valueAt(size - 1);
-        connectedClients.removeAt(size - 1);
+    java.util.ArrayList<Client> clientsToClose = new java.util.ArrayList<>();
+    synchronized (connectedClients) {
+      for (int i = connectedClients.size() - 1; i >= 0; i--) {
+        clientsToClose.add(connectedClients.valueAt(i));
       }
+      connectedClients.clear();
+    }
+    // Wake all client poll threads concurrently so they exit in parallel.
+    for (Client client : clientsToClose) {
+      if (client != null) {
+        client.connected = false;
+        if (multithreadedClients) {
+          client.requestShutdown();
+        }
+      }
+    }
+    for (Client client : clientsToClose) {
       killConnection(client, "connector shutdown");
     }
 

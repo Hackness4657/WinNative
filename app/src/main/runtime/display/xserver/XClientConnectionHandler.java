@@ -18,6 +18,9 @@ public class XClientConnectionHandler implements ConnectionHandler {
 
   @Override
   public void handleConnectionShutdown(Client client) {
-    ((XClient) client.getTag()).freeResources();
+    Object tag = client != null ? client.getTag() : null;
+    if (tag instanceof XClient) {
+      ((XClient) tag).freeResources();
+    }
   }
 }

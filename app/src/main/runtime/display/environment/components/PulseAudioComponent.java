@@ -187,7 +187,6 @@ public class PulseAudioComponent extends EnvironmentComponent {
   @Override
   public void stop() {
     synchronized (lock) {
-      updateSink(true);
       isPaused = false;
       killAllPulseAudioProcesses();
     }
@@ -323,6 +322,13 @@ public class PulseAudioComponent extends EnvironmentComponent {
           };
       Process process =
           Runtime.getRuntime().exec(pactl.getAbsolutePath() + " " + command, envp, workingDir);
+      boolean finished =
+          process.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+      if (!finished) {
+        process.destroyForcibly();
+        Log.w(TAG, "pactl timed out for command: " + command);
+        return "";
+      }
       try (BufferedReader reader =
           new BufferedReader(new InputStreamReader(process.getInputStream()))) {
         String line;
@@ -330,7 +336,6 @@ public class PulseAudioComponent extends EnvironmentComponent {
           output.append(line).append('\n');
         }
       }
-      process.waitFor();
     } catch (IOException e) {
       return "";
     } catch (InterruptedException e) {

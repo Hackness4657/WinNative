@@ -22,6 +22,9 @@ public class ALSAClientConnectionHandler implements ConnectionHandler {
 
   @Override
   public void handleConnectionShutdown(Client client) {
-    ((ALSAClient) client.getTag()).release();
+    Object tag = client != null ? client.getTag() : null;
+    if (tag instanceof ALSAClient) {
+      ((ALSAClient) tag).release();
+    }
   }
 }

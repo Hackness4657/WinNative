@@ -2483,7 +2483,10 @@ static void wait_inflight_frames(VkRenderer* r) {
         if (r->frames[i].in_flight) fences[count++] = r->frames[i].in_flight;
     }
     if (count == 0) return;
-    vkWaitForFences(r->device, count, fences, VK_TRUE, UINT64_MAX);
+    VkResult wr = vkWaitForFences(r->device, count, fences, VK_TRUE, 2000000000ULL);
+    if (wr == VK_TIMEOUT) {
+        VK_LOGW("wait_inflight_frames timed out after 2s");
+    }
 }
 
 // SGSR1 upscales the actual X/DRI3 source; ratio changes take effect after restart.
@@ -2571,7 +2574,12 @@ static bool record_and_submit_frame(VkRenderer* r) {
         }
     }
 
-    vkWaitForFences(r->device, 1, &f->in_flight, VK_TRUE, UINT64_MAX);
+    VkResult fw = vkWaitForFences(r->device, 1, &f->in_flight, VK_TRUE, 1000000000ULL);
+    if (fw == VK_TIMEOUT) {
+        VK_LOGW("frame fence wait timed out after 1s; yielding render_mutex");
+        pthread_mutex_unlock(&r->render_mutex);
+        return false;
+    }
 
     // Snapshot the scene under scene_mutex (cheap memcpy of a few KB), then release it so
     // scene producers (texture destroys, X server window updates) don't stall behind the
@@ -2790,10 +2798,13 @@ static bool record_and_submit_frame(VkRenderer* r) {
     VkCompositeTarget* composite = via_composite ? &r->composite[r->frame_index] : NULL;
 
     uint32_t image_index = 0;
-    VkResult acq = vkAcquireNextImageKHR(r->device, r->swapchain, UINT64_MAX,
+    VkResult acq = vkAcquireNextImageKHR(r->device, r->swapchain, 500000000ULL,
                                          f->image_available, VK_NULL_HANDLE, &image_index);
     bool recreate_after_present = false;
-    if (acq == VK_ERROR_OUT_OF_DATE_KHR) {
+    if (acq == VK_TIMEOUT || acq == VK_NOT_READY) {
+        pthread_mutex_unlock(&r->render_mutex);
+        return false;
+    } else if (acq == VK_ERROR_OUT_OF_DATE_KHR) {
         r->surface_ready = false;
         pthread_mutex_lock(&r->queue_mutex);
         vkQueueWaitIdle(r->graphics_queue);
@@ -3148,9 +3159,13 @@ static bool record_and_submit_frame(VkRenderer* r) {
 
     for (uint32_t g = 0; g < gen_count; g++) {
         wait_sems[wait_count] = f->image_available_gen[g];
-        wait_stages[wait_count] = r->swapchain_storage
-            ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
-            : VK_PIPELINE_STAGE_TRANSFER_BIT;
+        if (post_lsfg_sgsr1) {
+            wait_stages[wait_count] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        } else if (r->swapchain_storage && !lsfg_rescaling) {
+            wait_stages[wait_count] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        } else {
+            wait_stages[wait_count] = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        }
         wait_count++;
         signal_sems[signal_count++] = r->swapchain_render_finished[gen_image_index[g]];
     }

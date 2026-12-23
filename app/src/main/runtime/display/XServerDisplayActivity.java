@@ -4134,46 +4134,90 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         
         syncStoreCloudOnExit(() -> {
+            final java.util.concurrent.atomic.AtomicBoolean exitUiCompleted =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            final Runnable finishExitUi = () -> {
+                if (!exitUiCompleted.compareAndSet(false, true)) return;
+                if (preloaderDialog != null && preloaderDialog.isShowing()) {
+                    preloaderDialog.closeOnUiThread();
+                }
+                cleanupDebugDialog("exit");
+                closeAfterSessionExit();
+            };
+
             handler.postDelayed(() -> {
                 if (!beginSessionCleanup("exit")) {
+                    finishExitUi.run();
                     return;
                 }
-                savePlaytimeData(true);
+                try {
+                    if (xServerView != null) {
+                        xServerView.onPause();
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to pause xServerView during exit", t);
+                }
+                try {
+                    savePlaytimeData(true);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to save playtime during exit", t);
+                }
                 cleanupActivityCallbacks("exit");
+                // Hard watchdog so a stalled native teardown call can never leave the closing spinner stuck forever.
+                handler.postDelayed(() -> {
+                    if (!exitUiCompleted.get()) {
+                        Log.w(TAG, "Exit cleanup watchdog fired after 6s; forcing UI exit");
+                        finishExitUi.run();
+                    }
+                }, 6000);
+
                 // Teardown blocks for seconds (cloud upload + clean-shutdown wait); run off the UI thread or the closing splash freezes. UI-touching calls are marshalled back.
                 new Thread(() -> {
-                    askLinuxSteamToExit();
-                    sanitizeSteamStateForNextSession("exit", true);
-                    if (midiHandler != null) midiHandler.stop();
-                    stopWinHandler("exit");
-                    if (wineRequestHandler != null) wineRequestHandler.stop();
-                    ArrayList<String> remaining = ProcessHelper.terminateSessionProcessesAndWait(sessionTerminateGraceMs(), true);
-                    ProcessHelper.drainDeadChildren("activity exit cleanup");
-                    ProcessHelper.scheduleDeadChildReapSweep("activity exit cleanup", 4000, 200);
-                    if (!remaining.isEmpty()) {
-                        Log.e(TAG, "Exit cleanup still has remaining session processes: " + remaining);
+                    try {
+                        try { askLinuxSteamToExit(); } catch (Throwable t) { Log.w(TAG, "askLinuxSteamToExit failed", t); }
+                        try { sanitizeSteamStateForNextSession("exit", true); } catch (Throwable t) { Log.w(TAG, "sanitizeSteamStateForNextSession failed", t); }
+                        try { if (midiHandler != null) midiHandler.stop(); } catch (Throwable t) { Log.w(TAG, "midiHandler.stop failed", t); }
+                        try { stopWinHandler("exit"); } catch (Throwable t) { Log.w(TAG, "stopWinHandler failed", t); }
+                        try { if (wineRequestHandler != null) wineRequestHandler.stop(); } catch (Throwable t) { Log.w(TAG, "wineRequestHandler.stop failed", t); }
+                        try {
+                            ArrayList<String> remaining = ProcessHelper.terminateSessionProcessesAndWait(sessionTerminateGraceMs(), true);
+                            ProcessHelper.drainDeadChildren("activity exit cleanup");
+                            ProcessHelper.scheduleDeadChildReapSweep("activity exit cleanup", 4000, 200);
+                            if (!remaining.isEmpty()) {
+                                Log.e(TAG, "Exit cleanup still has remaining session processes: " + remaining);
+                            }
+                        } catch (Throwable t) {
+                            Log.w(TAG, "Process termination failed during exit", t);
+                        }
+                        try {
+                            if (environment != null) {
+                                environment.stopEnvironmentComponents();
+                                environment = null;
+                                SessionKeepAliveService.clearActiveSession();
+                            }
+                        } catch (Throwable t) {
+                            Log.w(TAG, "stopEnvironmentComponents failed during exit", t);
+                        }
+                        try {
+                            LogManager.log(TAG, "Process snapshot after environment stop: "
+                                    + ProcessHelper.listRunningWineProcessDetails(), this);
+                        } catch (Throwable ignored) {}
+                        try { stopXServer("exit"); } catch (Throwable t) { Log.w(TAG, "stopXServer failed", t); }
+                        try { endWaylandSession(); } catch (Throwable t) { Log.w(TAG, "endWaylandSession failed", t); }
+                        wineRequestHandler = null;
+                        midiHandler = null;
+                        xServer = null;
+                        xServerView = null;
+                        try {
+                            SessionKeepAliveService.stopSession(XServerDisplayActivity.this);
+                        } catch (Throwable t) {
+                            Log.w(TAG, "SessionKeepAliveService.stopSession failed", t);
+                        }
+                    } finally {
+                        runOnUiThread(finishExitUi);
                     }
-                    if (environment != null) {
-                        environment.stopEnvironmentComponents();
-                        environment = null;
-                        SessionKeepAliveService.clearActiveSession();
-                    }
-                    LogManager.log(TAG, "Process snapshot after environment stop: "
-                            + ProcessHelper.listRunningWineProcessDetails(), this);
-                    stopXServer("exit");
-                    endWaylandSession();
-                    wineRequestHandler = null;
-                    midiHandler = null;
-                    xServer = null;
-                    xServerView = null;
-                    SessionKeepAliveService.stopSession(XServerDisplayActivity.this);
-                    runOnUiThread(() -> {
-                        if (preloaderDialog != null && preloaderDialog.isShowing()) preloaderDialog.closeOnUiThread();
-                        cleanupDebugDialog("exit");
-                        closeAfterSessionExit();
-                    });
                 }, "XServerExitCleanup").start();
-            }, 1000);
+            }, 300);
         });
     }
 
