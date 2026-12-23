@@ -3,6 +3,9 @@ package com.winlator.cmod.runtime.input.ime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +56,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -63,6 +69,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.winlator.cmod.R
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class GameControlKey {
+    BACKSPACE,
+    DELETE,
+    LEFT,
+    RIGHT,
+    ENTER,
+}
 
 enum class ChineseDeliveryMode(val prefValue: String) {
     DIRECT("direct"),
@@ -84,6 +100,8 @@ private val BarBorder = Color(0xFF31344A)
 private val FieldBg = Color(0xFF10101A)
 private val ChipBg = Color(0xFF24263A)
 private val ChipActiveBg = Color(0xFF1A9FFF)
+private val DangerBg = Color(0x33FF5A5F)
+private val DangerBorder = Color(0x99FF5A5F)
 private val KeyBg = Color(0xFF232538)
 private val TextPrimary = Color(0xFFF2F5FF)
 private val TextSecondary = Color(0xFF9AA8C0)
@@ -107,6 +125,7 @@ fun ZhuyinInputBarOverlay(
     onSendEnterChanged: (Boolean) -> Unit,
     onBuiltinZhuyinChanged: (Boolean) -> Unit,
     onSendText: (text: String, deliveryMode: ChineseDeliveryMode, pressEnter: Boolean) -> Unit,
+    onGameControlKey: (GameControlKey) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -393,6 +412,34 @@ fun ZhuyinInputBarOverlay(
                     }
                 }
 
+                RepeatableGameKeyButton(
+                    repeatEnabled = true,
+                    background = DangerBg,
+                    borderColor = DangerBorder,
+                    heightDp = 36,
+                    horizontalPaddingDp = 10,
+                    onTrigger = { onGameControlKey(GameControlKey.BACKSPACE) },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Backspace,
+                            contentDescription = stringResource(R.string.zhuyin_bar_game_backspace_desc),
+                            tint = TextPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.zhuyin_bar_game_backspace),
+                            color = TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .height(36.dp)
@@ -419,6 +466,63 @@ fun ZhuyinInputBarOverlay(
                             fontWeight = FontWeight.Bold,
                         )
                     }
+                }
+            }
+
+            // Direct game text-field control keys (cursor movement, forward delete, Enter)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.zhuyin_bar_game_controls_label),
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                RepeatableGameKeyButton(
+                    repeatEnabled = true,
+                    horizontalPaddingDp = 11,
+                    onTrigger = { onGameControlKey(GameControlKey.LEFT) },
+                ) {
+                    Text(text = "←", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                RepeatableGameKeyButton(
+                    repeatEnabled = true,
+                    horizontalPaddingDp = 11,
+                    onTrigger = { onGameControlKey(GameControlKey.RIGHT) },
+                ) {
+                    Text(text = "→", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                RepeatableGameKeyButton(
+                    repeatEnabled = true,
+                    horizontalPaddingDp = 9,
+                    onTrigger = { onGameControlKey(GameControlKey.DELETE) },
+                ) {
+                    Text(
+                        text = stringResource(R.string.zhuyin_bar_game_delete),
+                        color = TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+                RepeatableGameKeyButton(
+                    repeatEnabled = false,
+                    horizontalPaddingDp = 10,
+                    onTrigger = { onGameControlKey(GameControlKey.ENTER) },
+                ) {
+                    Text(
+                        text = stringResource(R.string.zhuyin_bar_game_enter),
+                        color = AccentBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
                 }
             }
 
@@ -638,5 +742,62 @@ private fun SmallToggleChip(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun RepeatableGameKeyButton(
+    repeatEnabled: Boolean,
+    background: Color = ChipBg,
+    borderColor: Color = BarBorder,
+    heightDp: Int = 28,
+    horizontalPaddingDp: Int = 9,
+    onTrigger: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val currentOnTrigger by rememberUpdatedState(onTrigger)
+    var pressed by remember { mutableStateOf(false) }
+
+    val baseModifier =
+        Modifier
+            .height(heightDp.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (pressed) AccentBlue.copy(alpha = 0.35f) else background)
+            .border(1.dp, if (pressed) AccentBlue else borderColor, RoundedCornerShape(8.dp))
+            .then(
+                if (repeatEnabled) {
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            pressed = true
+                            currentOnTrigger()
+                            val repeatJob =
+                                scope.launch {
+                                    delay(360L)
+                                    while (true) {
+                                        currentOnTrigger()
+                                        delay(65L)
+                                    }
+                                }
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                repeatJob.cancel()
+                                pressed = false
+                            }
+                        }
+                    }
+                } else {
+                    Modifier.clickable { currentOnTrigger() }
+                },
+            )
+            .padding(horizontal = horizontalPaddingDp.dp)
+
+    Box(
+        modifier = baseModifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

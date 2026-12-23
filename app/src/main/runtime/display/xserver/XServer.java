@@ -414,6 +414,21 @@ public class XServer {
   }
 
   /**
+   * Queues a single non-character keystroke (e.g. Backspace, Delete, Left, Right, Enter) on the
+   * same serial executor as {@link #injectUnicodeText(String)} so edits execute in strict order.
+   */
+  public void injectSpecialKey(XKeycode keycode) {
+    if (keycode == null) return;
+    textInputExecutor.execute(
+        () -> {
+          injectKeyPress(keycode);
+          sleepQuietly(UNICODE_KEY_HOLD_MS);
+          injectKeyRelease(keycode);
+          if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+        });
+  }
+
+  /**
    * Syncs {@code text} to both Android's clipboard and XServer's standard X11 {@code CLIPBOARD}
    * selection, then injects {@code Ctrl+V} so games in Proton 11.0-2 X11 paste Traditional Chinese
    * reliably even if they ignore synthetic keymap changes.
@@ -484,6 +499,7 @@ public class XServer {
         injectKeyPress(special);
         sleepQuietly(UNICODE_KEY_HOLD_MS);
         injectKeyRelease(special);
+        if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
         continue;
       }
 

@@ -997,9 +997,8 @@ class TouchpadView(
                 composingText = null
                 val before = beforeLength.coerceIn(0, 32)
                 val after = afterLength.coerceIn(0, 32)
-                repeat(before) {
-                    xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_BKSP)
-                    xServer.injectKeyRelease(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_BKSP)
+                if (before > 0) {
+                    xServer.injectUnicodeText("\b".repeat(before))
                 }
                 repeat(after) {
                     xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)

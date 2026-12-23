@@ -3013,4 +3013,9 @@ Installed path:
     <string name="zhuyin_bar_send">Send</string>
     <string name="zhuyin_bar_first_tone_space">1st Tone / Space</string>
     <string name="zhuyin_bar_backspace">Backspace</string>
+    <string name="zhuyin_bar_game_controls_label">Game:</string>
+    <string name="zhuyin_bar_game_backspace">Del</string>
+    <string name="zhuyin_bar_game_backspace_desc">Delete in game text field (hold to repeat)</string>
+    <string name="zhuyin_bar_game_delete">Del→</string>
+    <string name="zhuyin_bar_game_enter">↵ Enter</string>
 </resources>

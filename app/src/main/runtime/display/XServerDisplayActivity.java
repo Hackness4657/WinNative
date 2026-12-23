@@ -11031,6 +11031,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     }
 
                     @Override
+                    public void onGameControlKey(
+                            com.winlator.cmod.runtime.input.ime.GameControlKey key) {
+                        sendGameControlKey(key);
+                    }
+
+                    @Override
                     public void onDismiss() {
                         hideZhuyinInputBar();
                     }
@@ -11052,6 +11058,60 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             ((android.view.ViewGroup) parent).removeView(zhuyinInputComposeView);
         }
         zhuyinInputComposeView = null;
+    }
+
+    private void sendGameControlKey(com.winlator.cmod.runtime.input.ime.GameControlKey key) {
+        if (key == null) return;
+        if (waylandMode && waylandSession != null) {
+            final Handler activeHandler =
+                    handler != null ? handler : new Handler(Looper.getMainLooper());
+            final int evdevCode;
+            switch (key) {
+                case BACKSPACE:
+                    evdevCode = 14; // KEY_BACKSPACE
+                    break;
+                case DELETE:
+                    evdevCode = 111; // KEY_DELETE
+                    break;
+                case LEFT:
+                    evdevCode = 105; // KEY_LEFT
+                    break;
+                case RIGHT:
+                    evdevCode = 106; // KEY_RIGHT
+                    break;
+                case ENTER:
+                    evdevCode = 28; // KEY_ENTER
+                    break;
+                default:
+                    return;
+            }
+            com.winlator.cmod.runtime.display.wayland.WaylandCompositor.nativeSendKey(evdevCode, 1);
+            activeHandler.postDelayed(
+                    () ->
+                            com.winlator.cmod.runtime.display.wayland.WaylandCompositor
+                                    .nativeSendKey(evdevCode, 0),
+                    20L);
+            return;
+        }
+
+        if (xServer == null) return;
+        switch (key) {
+            case BACKSPACE:
+                xServer.injectSpecialKey(XKeycode.KEY_BKSP);
+                break;
+            case DELETE:
+                xServer.injectSpecialKey(XKeycode.KEY_DEL);
+                break;
+            case LEFT:
+                xServer.injectSpecialKey(XKeycode.KEY_LEFT);
+                break;
+            case RIGHT:
+                xServer.injectSpecialKey(XKeycode.KEY_RIGHT);
+                break;
+            case ENTER:
+                xServer.injectSpecialKey(XKeycode.KEY_ENTER);
+                break;
+        }
     }
 
     private void deliverChineseText(

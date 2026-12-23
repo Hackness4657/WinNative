@@ -7,12 +7,14 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.preference.PreferenceManager
 import com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode
+import com.winlator.cmod.runtime.input.ime.GameControlKey
 import com.winlator.cmod.runtime.input.ime.ZhuyinInputBarOverlay
 import com.winlator.cmod.shared.theme.WinNativeTheme
 
 object ZhuyinOverlayHost {
     interface Callback {
         fun onSendText(text: String, deliveryMode: ChineseDeliveryMode, pressEnter: Boolean)
+        fun onGameControlKey(key: GameControlKey)
         fun onDismiss()
     }
 
@@ -54,6 +56,7 @@ object ZhuyinOverlayHost {
                     onSendText = { text, mode, pressEnter ->
                         callback.onSendText(text, mode, pressEnter)
                     },
+                    onGameControlKey = { key -> callback.onGameControlKey(key) },
                     onDismiss = { callback.onDismiss() },
                 )
             }

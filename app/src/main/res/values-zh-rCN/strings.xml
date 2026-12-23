@@ -2997,5 +2997,10 @@
     <string name="zhuyin_bar_send">发送</string>
     <string name="zhuyin_bar_first_tone_space">一声 / 空格</string>
     <string name="zhuyin_bar_backspace">退格</string>
+    <string name="zhuyin_bar_game_controls_label">游戏栏：</string>
+    <string name="zhuyin_bar_game_backspace">删字</string>
+    <string name="zhuyin_bar_game_backspace_desc">删除游戏文本框中的字（长按连删）</string>
+    <string name="zhuyin_bar_game_delete">后删</string>
+    <string name="zhuyin_bar_game_enter">↵ Enter</string>
 </resources>
 
