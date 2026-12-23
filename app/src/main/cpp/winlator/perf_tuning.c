@@ -1,0 +1,466 @@
+#define _GNU_SOURCE
+
+#include <android/log.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <jni.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include "../adrenotools/include/adrenotools/driver.h"
+
+#define PERF_TAG "PerfTuning"
+#define PERF_LOGI(...) __android_log_print(ANDROID_LOG_INFO, PERF_TAG, __VA_ARGS__)
+#define PERF_LOGW(...) __android_log_print(ANDROID_LOG_WARN, PERF_TAG, __VA_ARGS__)
+
+// Exact Qualcomm KGSL UAPI definitions (verified against libadrenotools kgsl.h)
+#define WN_KGSL_IOC_TYPE                 0x09
+#define WN_KGSL_CONTEXT_SAVE_GMEM        0x00000001U
+#define WN_KGSL_CONTEXT_NO_GMEM_ALLOC    0x00000002U
+#define WN_KGSL_CONTEXT_PREAMBLE         0x00000010U
+#define WN_KGSL_CONTEXT_PWR_CONSTRAINT   0x00000800U
+
+#define WN_KGSL_PROP_PWRCTRL             0x0EU
+#define WN_KGSL_PROP_PWR_CONSTRAINT      0x12U
+
+#define WN_KGSL_CONSTRAINT_NONE          0U
+#define WN_KGSL_CONSTRAINT_PWRLEVEL      1U
+#define WN_KGSL_CONSTRAINT_PWR_MAX       1U
+
+struct wn_kgsl_device_getproperty {
+    unsigned int type;
+    void *value;
+    size_t sizebytes;
+};
+
+struct wn_kgsl_drawctxt_create {
+    unsigned int flags;
+    unsigned int drawctxt_id;
+};
+
+struct wn_kgsl_drawctxt_destroy {
+    unsigned int drawctxt_id;
+};
+
+struct wn_kgsl_device_constraint {
+    unsigned int type;
+    unsigned int context_id;
+    void *data;
+    size_t size;
+};
+
+struct wn_kgsl_device_constraint_pwrlevel {
+    unsigned int level;
+};
+
+#define WN_IOCTL_KGSL_DRAWCTXT_CREATE \
+    _IOWR(WN_KGSL_IOC_TYPE, 0x13, struct wn_kgsl_drawctxt_create)
+#define WN_IOCTL_KGSL_DRAWCTXT_DESTROY \
+    _IOW(WN_KGSL_IOC_TYPE, 0x14, struct wn_kgsl_drawctxt_destroy)
+#define WN_IOCTL_KGSL_SETPROPERTY \
+    _IOW(WN_KGSL_IOC_TYPE, 0x32, struct wn_kgsl_device_getproperty)
+
+static pthread_mutex_t g_kgsl_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int g_kgsl_fd = -1;
+static unsigned int g_kgsl_ctxt_id = 0;
+static bool g_kgsl_has_ctxt = false;
+static bool g_kgsl_turbo_active = false;
+
+static int safe_ioctl(int fd, unsigned long req, void *arg) {
+    int ret;
+    do {
+        ret = ioctl(fd, req, arg);
+    } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
+    return ret;
+}
+
+static bool apply_pwr_constraint_locked(bool enable) {
+    if (g_kgsl_fd < 0 || !g_kgsl_has_ctxt) return false;
+
+    struct wn_kgsl_device_constraint_pwrlevel pwrlevel;
+    pwrlevel.level = WN_KGSL_CONSTRAINT_PWR_MAX;
+
+    struct wn_kgsl_device_constraint constraint;
+    memset(&constraint, 0, sizeof(constraint));
+    constraint.type = enable ? WN_KGSL_CONSTRAINT_PWRLEVEL : WN_KGSL_CONSTRAINT_NONE;
+    constraint.context_id = g_kgsl_ctxt_id;
+    constraint.data = enable ? &pwrlevel : NULL;
+    constraint.size = enable ? sizeof(pwrlevel) : 0;
+
+    struct wn_kgsl_device_getproperty prop;
+    memset(&prop, 0, sizeof(prop));
+    prop.type = WN_KGSL_PROP_PWR_CONSTRAINT;
+    prop.value = &constraint;
+    prop.sizebytes = sizeof(constraint);
+
+    return safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_SETPROPERTY, &prop) == 0;
+}
+
+static bool try_set_pwrctrl_locked(int fd, bool turbo) {
+    if (fd < 0) return false;
+    unsigned int enable_pwrctrl = turbo ? 0U : 1U;
+    struct wn_kgsl_device_getproperty prop;
+    memset(&prop, 0, sizeof(prop));
+    prop.type = WN_KGSL_PROP_PWRCTRL;
+    prop.value = &enable_pwrctrl;
+    prop.sizebytes = sizeof(enable_pwrctrl);
+    return safe_ioctl(fd, WN_IOCTL_KGSL_SETPROPERTY, &prop) == 0;
+}
+
+static void release_kgsl_locked(void) {
+    if (g_kgsl_fd >= 0) {
+        if (g_kgsl_has_ctxt) {
+            apply_pwr_constraint_locked(false);
+            struct wn_kgsl_drawctxt_destroy destroy_req;
+            destroy_req.drawctxt_id = g_kgsl_ctxt_id;
+            safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DRAWCTXT_DESTROY, &destroy_req);
+            g_kgsl_has_ctxt = false;
+            g_kgsl_ctxt_id = 0;
+        }
+        try_set_pwrctrl_locked(g_kgsl_fd, false);
+        close(g_kgsl_fd);
+        g_kgsl_fd = -1;
+    }
+    g_kgsl_turbo_active = false;
+}
+
+static bool is_numeric_name(const char *name) {
+    if (!name || !name[0]) return false;
+    for (const char *p = name; *p; p++) {
+        if (*p < '0' || *p > '9') return false;
+    }
+    return true;
+}
+
+static bool read_long_file(const char *path, long *out) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    long val = 0;
+    bool ok = fscanf(f, "%ld", &val) == 1;
+    fclose(f);
+    if (ok) *out = val;
+    return ok;
+}
+
+static bool read_first_line(const char *path, char *buf, size_t cap) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    size_t n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] == '\n' || buf[i] == '\r') {
+            buf[i] = '\0';
+            break;
+        }
+    }
+    return n > 0;
+}
+
+static bool is_hot_own_thread(const char *comm) {
+    if (!comm || !comm[0]) return false;
+    if (strncmp(comm, "VkRenderer", 10) == 0) return true;
+    if (strncmp(comm, "XServer", 7) == 0) return true;
+    if (strncmp(comm, "XConnector", 10) == 0) return true;
+    if (strncmp(comm, "RenderThread", 12) == 0) return true;
+    if (strncmp(comm, "GLThread", 8) == 0) return true;
+    if (strstr(comm, "wayland") != NULL || strstr(comm, "Wayland") != NULL) return true;
+    if (strstr(comm, "FrameGen") != NULL || strstr(comm, "lsfg") != NULL) return true;
+    return false;
+}
+
+static bool should_skip_guest_process(pid_t pid) {
+    char path[64];
+    char cmdline[256];
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+    FILE *f = fopen(path, "r");
+    if (!f) return true;
+    size_t n = fread(cmdline, 1, sizeof(cmdline) - 1, f);
+    fclose(f);
+    if (n == 0) return true;
+    cmdline[n] = '\0';
+    // Replace embedded NULs with spaces for substring checks.
+    for (size_t i = 0; i < n; i++) {
+        if (cmdline[i] == '\0') cmdline[i] = ' ';
+    }
+    if (strstr(cmdline, "libpulseaudio") != NULL || strstr(cmdline, "pactl") != NULL) {
+        return true;
+    }
+    return false;
+}
+
+static bool apply_nice_to_tid(pid_t tid, int target_nice) {
+    if (setpriority(PRIO_PROCESS, (id_t)tid, target_nice) == 0) return true;
+    if (target_nice < 0) {
+        // Non-root fallback when RLIMIT_NICE caps how negative nice can go.
+        static const int fallbacks[] = {-6, -4, -2, -1};
+        for (size_t i = 0; i < sizeof(fallbacks) / sizeof(fallbacks[0]); i++) {
+            if (fallbacks[i] > target_nice &&
+                setpriority(PRIO_PROCESS, (id_t)tid, fallbacks[i]) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void apply_to_tid(pid_t tid, bool apply_priority, int target_nice,
+                         bool apply_affinity, const cpu_set_t *mask) {
+    if (apply_priority) {
+        apply_nice_to_tid(tid, target_nice);
+    }
+    if (apply_affinity && mask != NULL) {
+        sched_setaffinity(tid, sizeof(cpu_set_t), mask);
+    }
+}
+
+#define PERF_JNI(name) \
+    Java_com_winlator_cmod_runtime_system_NativePerfTuning_##name
+
+JNIEXPORT jboolean JNICALL PERF_JNI(nativeIsAdrenoAvailable)(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return access("/dev/kgsl-3d0", R_OK | W_OK) == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL PERF_JNI(nativeSetGpuMaxClock)(JNIEnv *env, jclass clazz,
+                                                          jboolean enable) {
+    (void)env;
+    (void)clazz;
+    const bool want = (enable == JNI_TRUE);
+
+    pthread_mutex_lock(&g_kgsl_mutex);
+    if (!want) {
+        release_kgsl_locked();
+        pthread_mutex_unlock(&g_kgsl_mutex);
+        adrenotools_set_turbo(false);
+        PERF_LOGI("GPU max clock lock released");
+        return JNI_TRUE;
+    }
+
+    // Path 1: adrenotools turbo property (KGSL_PROP_PWRCTRL = 0)
+    adrenotools_set_turbo(true);
+
+    // Path 2: Persistent non-root KGSL_PROP_PWR_CONSTRAINT = KGSL_CONSTRAINT_PWR_MAX
+    if (g_kgsl_fd < 0) {
+        g_kgsl_fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+    }
+    if (g_kgsl_fd < 0) {
+        PERF_LOGW("Failed to open /dev/kgsl-3d0: %s", strerror(errno));
+        pthread_mutex_unlock(&g_kgsl_mutex);
+        return JNI_FALSE;
+    }
+
+    bool pwrctrl_ok = try_set_pwrctrl_locked(g_kgsl_fd, true);
+
+    if (!g_kgsl_has_ctxt) {
+        struct wn_kgsl_drawctxt_create req;
+        memset(&req, 0, sizeof(req));
+        req.flags = WN_KGSL_CONTEXT_SAVE_GMEM | WN_KGSL_CONTEXT_NO_GMEM_ALLOC |
+                    WN_KGSL_CONTEXT_PREAMBLE | WN_KGSL_CONTEXT_PWR_CONSTRAINT;
+        if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DRAWCTXT_CREATE, &req) != 0) {
+            memset(&req, 0, sizeof(req));
+            req.flags = WN_KGSL_CONTEXT_SAVE_GMEM | WN_KGSL_CONTEXT_NO_GMEM_ALLOC |
+                        WN_KGSL_CONTEXT_PREAMBLE;
+            if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DRAWCTXT_CREATE, &req) == 0) {
+                g_kgsl_ctxt_id = req.drawctxt_id;
+                g_kgsl_has_ctxt = true;
+            }
+        } else {
+            g_kgsl_ctxt_id = req.drawctxt_id;
+            g_kgsl_has_ctxt = true;
+        }
+    }
+
+    bool constraint_ok = apply_pwr_constraint_locked(true);
+    g_kgsl_turbo_active = true;
+    PERF_LOGI("GPU max clock enabled (pwrctrl=%d, pwr_constraint=%d, ctxt=%u)",
+              (int)pwrctrl_ok, (int)constraint_ok, g_kgsl_ctxt_id);
+    pthread_mutex_unlock(&g_kgsl_mutex);
+    return (pwrctrl_ok || constraint_ok || g_kgsl_has_ctxt) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL PERF_JNI(nativeRefreshGpuMaxClock)(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    pthread_mutex_lock(&g_kgsl_mutex);
+    if (g_kgsl_turbo_active && g_kgsl_fd >= 0 && g_kgsl_has_ctxt) {
+        apply_pwr_constraint_locked(true);
+    }
+    pthread_mutex_unlock(&g_kgsl_mutex);
+}
+
+JNIEXPORT jint JNICALL PERF_JNI(nativeReadGpuClockMhz)(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    static const char *paths[] = {
+        "/sys/class/kgsl/kgsl-3d0/gpuclk",
+        "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
+        "/sys/class/kgsl/kgsl-3d0/clock_mhz",
+    };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        long v = 0;
+        if (read_long_file(paths[i], &v) && v > 0) {
+            if (v > 100000L) return (jint)(v / 1000000L); // Hz -> MHz
+            if (v > 10000L) return (jint)(v / 1000L);     // kHz -> MHz
+            return (jint)v;
+        }
+    }
+    return 0;
+}
+
+JNIEXPORT jlong JNICALL PERF_JNI(nativeDetectAllCoreMask)(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    long ncpu = sysconf(_SC_NPROCESSORS_CONF);
+    if (ncpu <= 0) ncpu = 8;
+    if (ncpu > 63) ncpu = 63;
+    uint64_t mask = 0;
+    for (long i = 0; i < ncpu; i++) {
+        mask |= (1ULL << i);
+    }
+    return (jlong)mask;
+}
+
+JNIEXPORT jlong JNICALL PERF_JNI(nativeDetectBigCoreMask)(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    long ncpu = sysconf(_SC_NPROCESSORS_CONF);
+    if (ncpu <= 0) ncpu = 8;
+    if (ncpu > 63) ncpu = 63;
+
+    long max_freqs[64];
+    long min_freq = 0;
+    long top_freq = 0;
+    int readable = 0;
+
+    for (long i = 0; i < ncpu; i++) {
+        max_freqs[i] = 0;
+        char path[96];
+        snprintf(path, sizeof(path),
+                 "/sys/devices/system/cpu/cpu%ld/cpufreq/cpuinfo_max_freq", i);
+        long freq = 0;
+        if (read_long_file(path, &freq) && freq > 0) {
+            max_freqs[i] = freq;
+            if (readable == 0 || freq < min_freq) min_freq = freq;
+            if (freq > top_freq) top_freq = freq;
+            readable++;
+        }
+    }
+
+    uint64_t mask = 0;
+    int selected = 0;
+    if (readable >= 2 && top_freq > min_freq) {
+        // Select all non-LITTLE clusters (big + prime cores strictly above the min cluster).
+        for (long i = 0; i < ncpu; i++) {
+            if (max_freqs[i] > min_freq) {
+                mask |= (1ULL << i);
+                selected++;
+            }
+        }
+        // On all-big SoCs (e.g. 2 Prime + 6 Perf like Snapdragon 8 Elite), only 2 cores exceed
+        // min_freq; pinning an entire game to 2 cores would bottleneck multithreaded workloads,
+        // so fall back to keeping the top half of cores (or all cores when min_freq >= 2.8 GHz).
+        if (ncpu >= 6 && selected < 3) {
+            mask = 0;
+            if (min_freq >= 2800000L) {
+                for (long i = 0; i < ncpu; i++) mask |= (1ULL << i);
+            } else {
+                long start = ncpu / 2;
+                for (long i = start; i < ncpu; i++) mask |= (1ULL << i);
+            }
+        }
+    }
+
+    if (mask == 0) {
+        // Fallback when cpufreq sysfs is unreadable: top half of cores (typical big+prime).
+        long start = ncpu >= 4 ? (ncpu / 2) : 0;
+        for (long i = start; i < ncpu; i++) {
+            mask |= (1ULL << i);
+        }
+    }
+    return (jlong)mask;
+}
+
+JNIEXPORT jint JNICALL PERF_JNI(nativeApplySessionCpuTuning)(JNIEnv *env, jclass clazz,
+                                                             jboolean applyPriority,
+                                                             jint targetNice,
+                                                             jboolean applyAffinity,
+                                                             jlong cpuAffinityMask) {
+    (void)env;
+    (void)clazz;
+    const bool do_prio = (applyPriority == JNI_TRUE);
+    const bool do_aff = (applyAffinity == JNI_TRUE) && (cpuAffinityMask != 0);
+    if (!do_prio && !do_aff) return 0;
+
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    if (do_aff) {
+        uint64_t bits = (uint64_t)cpuAffinityMask;
+        for (int cpu = 0; cpu < 63 && cpu < CPU_SETSIZE; cpu++) {
+            if (bits & (1ULL << cpu)) {
+                CPU_SET(cpu, &mask);
+            }
+        }
+    }
+
+    const uid_t my_uid = getuid();
+    const pid_t my_pid = getpid();
+    int touched = 0;
+
+    DIR *proc_dir = opendir("/proc");
+    if (!proc_dir) return 0;
+
+    struct dirent *ent;
+    while ((ent = readdir(proc_dir)) != NULL) {
+        if (!is_numeric_name(ent->d_name)) continue;
+        pid_t pid = (pid_t)atoi(ent->d_name);
+        if (pid <= 1) continue;
+
+        char proc_path[64];
+        snprintf(proc_path, sizeof(proc_path), "/proc/%d", (int)pid);
+        struct stat st;
+        if (stat(proc_path, &st) != 0 || st.st_uid != my_uid) continue;
+
+        const bool is_self = (pid == my_pid);
+        if (!is_self && should_skip_guest_process(pid)) continue;
+
+        char task_path[80];
+        snprintf(task_path, sizeof(task_path), "/proc/%d/task", (int)pid);
+        DIR *task_dir = opendir(task_path);
+        if (!task_dir) continue;
+
+        struct dirent *tent;
+        while ((tent = readdir(task_dir)) != NULL) {
+            if (!is_numeric_name(tent->d_name)) continue;
+            pid_t tid = (pid_t)atoi(tent->d_name);
+            if (tid <= 1) continue;
+
+            if (is_self) {
+                char comm_path[96];
+                char comm[64];
+                snprintf(comm_path, sizeof(comm_path), "/proc/%d/task/%d/comm", (int)pid, (int)tid);
+                if (!read_first_line(comm_path, comm, sizeof(comm))) continue;
+                if (!is_hot_own_thread(comm)) continue;
+            }
+
+            apply_to_tid(tid, do_prio, (int)targetNice, do_aff, &mask);
+            touched++;
+        }
+        closedir(task_dir);
+    }
+
+    closedir(proc_dir);
+    return touched;
+}

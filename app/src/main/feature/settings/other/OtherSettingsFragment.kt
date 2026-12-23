@@ -32,6 +32,7 @@ import com.winlator.cmod.feature.shortcuts.FrontendExporter
 import com.winlator.cmod.feature.setup.SetupWizardActivity
 import com.winlator.cmod.runtime.audio.midi.MidiManager
 import com.winlator.cmod.runtime.display.environment.ImageFsInstaller
+import com.winlator.cmod.runtime.system.PerformanceTuningPolicy
 import com.winlator.cmod.runtime.system.ProcessHelper
 import com.winlator.cmod.shared.ui.toast.WinToast
 import com.winlator.cmod.shared.android.DirectoryPickerDialog
@@ -199,6 +200,26 @@ class OtherSettingsFragment : Fragment() {
                             preferences.edit { putBoolean("external_display_output", checked) }
                             refresh()
                         },
+                        onPerfSustainedChanged = { checked ->
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(sustainedMode = checked))
+                            refresh()
+                        },
+                        onPerfThreadPriorityChanged = { checked ->
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(threadPriorityBoost = checked))
+                            refresh()
+                        },
+                        onPerfPreferBigCoresChanged = { checked ->
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(preferBigCores = checked))
+                            refresh()
+                        },
+                        onPerfLockGpuMaxChanged = { checked ->
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(lockGpuMaxClock = checked))
+                            refresh()
+                        },
                         onRunSetupWizard = {
                             startActivity(SetupWizardActivity.createManualRerunIntent(ctx))
                         },
@@ -243,6 +264,7 @@ class OtherSettingsFragment : Fragment() {
                 SettingsConfig.DEFAULT_SHORTCUT_EXPORT_PATH,
                 ctx,
             )
+        val perfGlobals = PerformanceTuningPolicy.loadGlobal(preferences)
 
         uiState =
             OtherSettingsState(
@@ -273,6 +295,10 @@ class OtherSettingsFragment : Fragment() {
                     preferences.getString("background_pause_mode", ProcessHelper.BackgroundPauseMode.GAME_ONLY.prefValue)
                 ),
                 externalDisplayOutput = preferences.getBoolean("external_display_output", false),
+                perfSustainedMode = perfGlobals.sustainedMode,
+                perfThreadPriorityBoost = perfGlobals.threadPriorityBoost,
+                perfPreferBigCores = perfGlobals.preferBigCores,
+                perfLockGpuMaxClock = perfGlobals.lockGpuMaxClock,
                 imagefsInstallProgress = uiState.imagefsInstallProgress,
             )
     }

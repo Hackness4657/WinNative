@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.BatteryAlert
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
@@ -142,6 +143,10 @@ data class OtherSettingsState(
     val heartbeatFrequency: Int = 0,
     val backgroundPauseMode: ProcessHelper.BackgroundPauseMode = ProcessHelper.BackgroundPauseMode.GAME_ONLY,
     val externalDisplayOutput: Boolean = false,
+    val perfSustainedMode: Boolean = false,
+    val perfThreadPriorityBoost: Boolean = false,
+    val perfPreferBigCores: Boolean = false,
+    val perfLockGpuMaxClock: Boolean = false,
     val imagefsInstallProgress: Int? = null,
 )
 
@@ -190,6 +195,10 @@ fun OtherSettingsScreen(
     onHeartbeatFrequencyChanged: (Int) -> Unit,
     onBackgroundPauseModeChanged: (ProcessHelper.BackgroundPauseMode) -> Unit,
     onExternalDisplayOutputChanged: (Boolean) -> Unit,
+    onPerfSustainedChanged: (Boolean) -> Unit = {},
+    onPerfThreadPriorityChanged: (Boolean) -> Unit = {},
+    onPerfPreferBigCoresChanged: (Boolean) -> Unit = {},
+    onPerfLockGpuMaxChanged: (Boolean) -> Unit = {},
     onRunSetupWizard: () -> Unit,
     onReinstallImagefs: () -> Unit,
     bridge: SettingsNavBridge? = null,
@@ -388,6 +397,40 @@ fun OtherSettingsScreen(
                 icon = Icons.Outlined.ContentCopy,
                 checked = state.shareClipboard,
                 onCheckedChange = onShareClipboardChanged,
+            )
+
+            SectionLabel(stringResource(R.string.settings_other_performance_title), modifier = Modifier.padding(top = 8.dp))
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_sustained_title),
+                subtitle = stringResource(R.string.session_drawer_performance_sustained_desc),
+                icon = Icons.Outlined.Bolt,
+                checked = state.perfSustainedMode,
+                onCheckedChange = onPerfSustainedChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_priority_title),
+                subtitle = stringResource(R.string.session_drawer_performance_priority_desc),
+                icon = Icons.Outlined.Speed,
+                checked = state.perfThreadPriorityBoost,
+                onCheckedChange = onPerfThreadPriorityChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_big_cores_title),
+                subtitle = stringResource(R.string.session_drawer_performance_big_cores_desc),
+                icon = Icons.Outlined.Tune,
+                checked = state.perfPreferBigCores,
+                onCheckedChange = onPerfPreferBigCoresChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_gpu_max_title),
+                subtitle = stringResource(R.string.session_drawer_performance_gpu_max_desc_adreno),
+                icon = Icons.Outlined.Bolt,
+                checked = state.perfLockGpuMaxClock,
+                onCheckedChange = onPerfLockGpuMaxChanged,
             )
 
             SectionLabel(stringResource(R.string.settings_general_imagefs), modifier = Modifier.padding(top = 8.dp))

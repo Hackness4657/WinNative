@@ -1,0 +1,27 @@
+package com.winlator.cmod.runtime.system;
+
+public final class NativePerfTuning {
+  static {
+    System.loadLibrary("winlator");
+  }
+
+  private NativePerfTuning() {}
+
+  public static native boolean nativeIsAdrenoAvailable();
+
+  public static native boolean nativeSetGpuMaxClock(boolean enable);
+
+  public static native void nativeRefreshGpuMaxClock();
+
+  public static native int nativeReadGpuClockMhz();
+
+  public static native long nativeDetectAllCoreMask();
+
+  public static native long nativeDetectBigCoreMask();
+
+  public static native int nativeApplySessionCpuTuning(
+      boolean applyPriority,
+      int targetNice,
+      boolean applyAffinity,
+      long cpuAffinityMask);
+}

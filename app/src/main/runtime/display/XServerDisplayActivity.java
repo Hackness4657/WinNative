@@ -107,6 +107,7 @@ import com.winlator.cmod.shared.util.Callback;
 import com.winlator.cmod.shared.util.OnExtractFileListener;
 import com.winlator.cmod.shared.ui.dialog.PreloaderDialog;
 import com.winlator.cmod.runtime.system.LinuxTaskList;
+import com.winlator.cmod.runtime.system.PerformanceTuningPolicy;
 import com.winlator.cmod.runtime.system.ProcessHelper;
 import com.winlator.cmod.runtime.system.SessionKeepAliveService;
 import com.winlator.cmod.shared.android.RefreshRateUtils;
@@ -602,6 +603,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private boolean gyroscopeCardExpanded = false;
     private XServerDrawerStateHolder drawerStateHolder;
     private XServerDrawerActionListener drawerActionListener;
+    private SessionPerformanceController sessionPerformanceController;
+    private PerformanceTuningPolicy.ResolvedState perfTuningState;
     private ExternalDisplayController externalDisplayController;
     private com.winlator.cmod.runtime.display.recording.GameRecorder screenRecorder;
     private int savedRenderMode = XServerSurfaceView.RENDERMODE_WHEN_DIRTY;
@@ -1263,6 +1266,23 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         saveFrameGenerationSettings();
         saveDisFrameGenerationSettings();
         renderDrawerMenu();
+    }
+
+    private SessionPerformanceController ensurePerformanceController() {
+        if (sessionPerformanceController == null) {
+            sessionPerformanceController = new SessionPerformanceController(this);
+        }
+        return sessionPerformanceController;
+    }
+
+    private void applyPerformanceTuningLive() {
+        SessionPerformanceController ctrl = ensurePerformanceController();
+        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+        ctrl.applyLive(
+                perfTuningState.getSustainedMode().getEnabled(),
+                perfTuningState.getThreadPriorityBoost().getEnabled(),
+                perfTuningState.getPreferBigCores().getEnabled(),
+                perfTuningState.getLockGpuMaxClock().getEnabled());
     }
 
     private void saveFrameGenerationSettings() {
@@ -3790,6 +3810,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         activityDestroyed.set(true);
 
         try {
+            if (sessionPerformanceController != null) {
+                sessionPerformanceController.stopAndRevert();
+            }
+        } catch (Exception e) {
+            Log.w("XServerLeakCheck", "Failed to revert session performance tuning during " + trigger, e);
+        }
+
+        try {
             if (preferences != null) {
                 preferences.unregisterOnSharedPreferenceChangeListener(prefListener);
             }
@@ -5225,6 +5253,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     @Override
     protected void onDestroy() {
         activityDestroyed.set(true);
+        if (sessionPerformanceController != null) {
+            sessionPerformanceController.stopAndRevert();
+            sessionPerformanceController = null;
+        }
         detachWaylandSession();
         stopSteamControllerSupport();
         hideControllerTestDialog();
@@ -5597,6 +5629,27 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 disFrameGenScale,
                 disFrameGenTargetFps,
                 disFrameGenDebugFlow);
+
+        SessionPerformanceController perfCtrl = ensurePerformanceController();
+        if (perfTuningState == null) {
+            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+        }
+        state = XServerDrawerMenuKt.withPerformanceState(
+                state,
+                getString(R.string.session_drawer_performance_title),
+                perfTuningState.getPanelOpacityPercent(),
+                perfTuningState.getSustainedMode().getEnabled(),
+                perfTuningState.getSustainedMode().getUsingGlobalDefault(),
+                perfCtrl.getSustainedPerformanceSupported(),
+                perfTuningState.getThreadPriorityBoost().getEnabled(),
+                perfTuningState.getThreadPriorityBoost().getUsingGlobalDefault(),
+                perfTuningState.getPreferBigCores().getEnabled(),
+                perfTuningState.getPreferBigCores().getUsingGlobalDefault(),
+                perfTuningState.getLockGpuMaxClock().getEnabled(),
+                perfTuningState.getLockGpuMaxClock().getUsingGlobalDefault(),
+                perfCtrl.getAdrenoGpuAvailable(),
+                perfCtrl.getBigCoreCount(),
+                perfCtrl.getTotalCoreCount());
 
         // Always-present "Output" tab (live controls while swapped, otherwise a Cast entry point).
         if (externalDisplayController != null) {
@@ -6573,6 +6626,70 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     @Override
                     public void onRecordStart(int fpsIndex, int resolutionIndex, int quality, boolean recordUI) {
                         startRecordingWithSettings(fpsIndex, resolutionIndex, quality, recordUI);
+                    }
+
+                    @Override
+                    public void onPerformancePanelOpacityChanged(int percent) {
+                        PerformanceTuningPolicy.savePanelOpacity(preferences, percent);
+                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceSustainedChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_SUSTAINED, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceThreadPriorityChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_THREAD_PRIORITY, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformancePreferBigCoresChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_PREFER_BIG_CORES, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceLockGpuMaxChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_LOCK_GPU_MAX, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceResetOverride(@NonNull String extraKey) {
+                        PerformanceTuningPolicy.resetOverrideToGlobal(shortcut, container, extraKey);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceSaveAsGlobal() {
+                        if (perfTuningState == null) {
+                            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+                        }
+                        PerformanceTuningPolicy.saveCurrentAsGlobal(
+                                preferences, shortcut, container, perfTuningState);
+                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+                        WinToast.show(
+                                XServerDisplayActivity.this,
+                                R.string.session_drawer_performance_saved_global_toast);
+                        renderDrawerMenu();
                     }
                 };
         }
@@ -9581,6 +9698,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
         applyFrameGenerationSettings(renderer, container);
         applyDisFrameGenerationSettings(renderer, container);
+        applyPerformanceTuningLive();
 
         if (shortcut != null || (bootExePath != null && !bootExePath.isEmpty())) {
             renderer.setUnviewableWMClasses("explorer.exe");

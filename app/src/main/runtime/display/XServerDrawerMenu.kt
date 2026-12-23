@@ -75,6 +75,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -470,7 +471,7 @@ internal enum class HUDMetricEditor(
     BACKGROUND_ALPHA(minPercent = 10, maxPercent = 100),
 }
 
-internal enum class DrawerPane { INPUT_CONTROLS, HUD, FRAME_GEN, GYROSCOPE, SCREEN_EFFECTS, RESHADE, OUTPUT, TASK_MANAGER, LOGS, TOUCH }
+internal enum class DrawerPane { INPUT_CONTROLS, HUD, FRAME_GEN, PERFORMANCE, GYROSCOPE, SCREEN_EFFECTS, RESHADE, OUTPUT, TASK_MANAGER, LOGS, TOUCH }
 
 internal const val LogsPaneMaxLines = 2000
 internal const val LogsFlushIntervalMs = 200L
@@ -527,6 +528,12 @@ private val RAIL_PANES =
             itemId = R.id.main_menu_frame_generation,
             labelRes = R.string.session_drawer_rail_label_frame_gen,
             iconOverride = Icons.Outlined.Speed,
+        ),
+        RailPaneSpec(
+            pane = DrawerPane.PERFORMANCE,
+            itemId = R.id.main_menu_performance,
+            labelRes = R.string.session_drawer_rail_label_performance,
+            iconOverride = Icons.Outlined.Bolt,
         ),
         RailPaneSpec(
             pane = DrawerPane.GYROSCOPE,
@@ -709,6 +716,19 @@ data class XServerDrawerState(
     val mangoHudBgAlpha: Float = 0.5f,
     val mangoHudScale: Float = 0.735f,
     val mangoHudLocked: Boolean = false,
+    val perfPanelOpacityPercent: Int = 100,
+    val perfSustainedMode: Boolean = false,
+    val perfSustainedUsingGlobal: Boolean = true,
+    val perfSustainedSupported: Boolean = false,
+    val perfThreadPriorityBoost: Boolean = false,
+    val perfThreadPriorityUsingGlobal: Boolean = true,
+    val perfPreferBigCores: Boolean = false,
+    val perfPreferBigCoresUsingGlobal: Boolean = true,
+    val perfLockGpuMaxClock: Boolean = false,
+    val perfLockGpuMaxUsingGlobal: Boolean = true,
+    val perfAdrenoAvailable: Boolean = false,
+    val perfBigCoreCount: Int = 0,
+    val perfTotalCoreCount: Int = 0,
 )
 
 class XServerDrawerStateHolder(
@@ -1185,6 +1205,20 @@ interface XServerDrawerActionListener {
     fun onLogsShare()
 
     fun onRecordStart(fpsIndex: Int, resolutionIndex: Int, quality: Int, recordUI: Boolean)
+
+    fun onPerformancePanelOpacityChanged(percent: Int)
+
+    fun onPerformanceSustainedChanged(enabled: Boolean)
+
+    fun onPerformanceThreadPriorityChanged(enabled: Boolean)
+
+    fun onPerformancePreferBigCoresChanged(enabled: Boolean)
+
+    fun onPerformanceLockGpuMaxChanged(enabled: Boolean)
+
+    fun onPerformanceResetOverride(extraKey: String)
+
+    fun onPerformanceSaveAsGlobal()
 }
 
 fun buildXServerDrawerState(
@@ -1654,6 +1688,54 @@ fun withReshadeState(
     )
 }
 
+@JvmOverloads
+fun withPerformanceState(
+    state: XServerDrawerState,
+    performanceTitle: String,
+    panelOpacityPercent: Int,
+    sustainedMode: Boolean,
+    sustainedUsingGlobal: Boolean,
+    sustainedSupported: Boolean,
+    threadPriorityBoost: Boolean,
+    threadPriorityUsingGlobal: Boolean,
+    preferBigCores: Boolean,
+    preferBigCoresUsingGlobal: Boolean,
+    lockGpuMaxClock: Boolean,
+    lockGpuMaxUsingGlobal: Boolean,
+    adrenoAvailable: Boolean,
+    bigCoreCount: Int = 0,
+    totalCoreCount: Int = 0,
+): XServerDrawerState {
+    val perfItem =
+        XServerDrawerItem(
+            itemId = R.id.main_menu_performance,
+            title = performanceTitle,
+            subtitle = "",
+            icon = Icons.Outlined.Bolt,
+            active =
+                (sustainedMode && sustainedSupported) ||
+                    threadPriorityBoost ||
+                    preferBigCores ||
+                    (lockGpuMaxClock && adrenoAvailable),
+        )
+    return state.copy(
+        items = state.items + perfItem,
+        perfPanelOpacityPercent = panelOpacityPercent.coerceIn(35, 100),
+        perfSustainedMode = sustainedMode,
+        perfSustainedUsingGlobal = sustainedUsingGlobal,
+        perfSustainedSupported = sustainedSupported,
+        perfThreadPriorityBoost = threadPriorityBoost,
+        perfThreadPriorityUsingGlobal = threadPriorityUsingGlobal,
+        perfPreferBigCores = preferBigCores,
+        perfPreferBigCoresUsingGlobal = preferBigCoresUsingGlobal,
+        perfLockGpuMaxClock = lockGpuMaxClock,
+        perfLockGpuMaxUsingGlobal = lockGpuMaxUsingGlobal,
+        perfAdrenoAvailable = adrenoAvailable,
+        perfBigCoreCount = bigCoreCount,
+        perfTotalCoreCount = totalCoreCount,
+    )
+}
+
 @Composable
 internal fun XServerDrawerContent(
     state: XServerDrawerState,
@@ -1768,6 +1850,7 @@ internal fun XServerDrawerContent(
                                 DrawerPane.INPUT_CONTROLS -> InputControlsPaneContent(state = state, listener = listener)
                                 DrawerPane.HUD -> HUDPaneContent(state = state, listener = listener)
                                 DrawerPane.FRAME_GEN -> FrameGenPaneContent(state = state, listener = listener)
+                                DrawerPane.PERFORMANCE -> PerformancePaneContent(state = state, listener = listener)
                                 DrawerPane.GYROSCOPE -> GyroscopePaneContent(state = state, listener = listener)
                                 DrawerPane.TOUCH -> TouchPaneContent(state = state, listener = listener, onClose = { onOpenPaneChange(null) })
                                 DrawerPane.SCREEN_EFFECTS -> ScreenEffectsPaneContent(state = state, listener = listener)

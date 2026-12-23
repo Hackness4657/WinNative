@@ -1,0 +1,208 @@
+package com.winlator.cmod.runtime.system
+
+import android.content.SharedPreferences
+import com.winlator.cmod.runtime.container.Container
+import com.winlator.cmod.runtime.container.Shortcut
+
+object PerformanceTuningPolicy {
+    const val PREF_SUSTAINED = "perf_global_sustained_mode"
+    const val PREF_THREAD_PRIORITY = "perf_global_thread_priority_boost"
+    const val PREF_PREFER_BIG_CORES = "perf_global_prefer_big_cores"
+    const val PREF_LOCK_GPU_MAX = "perf_global_lock_gpu_max_clock"
+    const val PREF_PANEL_OPACITY = "perf_panel_opacity_percent"
+
+    const val EXTRA_SUSTAINED = "perfSustainedMode"
+    const val EXTRA_THREAD_PRIORITY = "perfThreadPriorityBoost"
+    const val EXTRA_PREFER_BIG_CORES = "perfPreferBigCores"
+    const val EXTRA_LOCK_GPU_MAX = "perfLockGpuMaxClock"
+
+    const val PANEL_OPACITY_MIN = 35
+    const val PANEL_OPACITY_MAX = 100
+    const val PANEL_OPACITY_DEFAULT = 100
+
+    data class GlobalDefaults(
+        val sustainedMode: Boolean = false,
+        val threadPriorityBoost: Boolean = false,
+        val preferBigCores: Boolean = false,
+        val lockGpuMaxClock: Boolean = false,
+    )
+
+    data class ToggleState(
+        val enabled: Boolean,
+        val usingGlobalDefault: Boolean,
+    )
+
+    data class ResolvedState(
+        val sustainedMode: ToggleState,
+        val threadPriorityBoost: ToggleState,
+        val preferBigCores: ToggleState,
+        val lockGpuMaxClock: ToggleState,
+        val panelOpacityPercent: Int,
+    )
+
+    @JvmStatic
+    fun loadGlobal(prefs: SharedPreferences?): GlobalDefaults {
+        if (prefs == null) return GlobalDefaults()
+        return GlobalDefaults(
+            sustainedMode = prefs.getBoolean(PREF_SUSTAINED, false),
+            threadPriorityBoost = prefs.getBoolean(PREF_THREAD_PRIORITY, false),
+            preferBigCores = prefs.getBoolean(PREF_PREFER_BIG_CORES, false),
+            lockGpuMaxClock = prefs.getBoolean(PREF_LOCK_GPU_MAX, false),
+        )
+    }
+
+    @JvmStatic
+    fun saveGlobal(prefs: SharedPreferences?, defaults: GlobalDefaults) {
+        prefs?.edit()
+            ?.putBoolean(PREF_SUSTAINED, defaults.sustainedMode)
+            ?.putBoolean(PREF_THREAD_PRIORITY, defaults.threadPriorityBoost)
+            ?.putBoolean(PREF_PREFER_BIG_CORES, defaults.preferBigCores)
+            ?.putBoolean(PREF_LOCK_GPU_MAX, defaults.lockGpuMaxClock)
+            ?.apply()
+    }
+
+    @JvmStatic
+    fun loadPanelOpacity(prefs: SharedPreferences?): Int {
+        val raw = prefs?.getInt(PREF_PANEL_OPACITY, PANEL_OPACITY_DEFAULT) ?: PANEL_OPACITY_DEFAULT
+        return raw.coerceIn(PANEL_OPACITY_MIN, PANEL_OPACITY_MAX)
+    }
+
+    @JvmStatic
+    fun savePanelOpacity(prefs: SharedPreferences?, percent: Int): Int {
+        val clamped = percent.coerceIn(PANEL_OPACITY_MIN, PANEL_OPACITY_MAX)
+        prefs?.edit()?.putInt(PREF_PANEL_OPACITY, clamped)?.apply()
+        return clamped
+    }
+
+    private fun parseTriState(raw: String?): Boolean? =
+        when (raw?.trim()) {
+            "1", "true" -> true
+            "0", "false" -> false
+            else -> null
+        }
+
+    private fun resolveOne(
+        globalValue: Boolean,
+        shortcut: Shortcut?,
+        container: Container?,
+        extraKey: String,
+    ): ToggleState {
+        val scVal = parseTriState(shortcut?.getExtra(extraKey, null))
+        if (scVal != null) {
+            return ToggleState(enabled = scVal, usingGlobalDefault = false)
+        }
+        val cVal = parseTriState(container?.getExtra(extraKey, null))
+        if (cVal != null) {
+            return ToggleState(enabled = cVal, usingGlobalDefault = false)
+        }
+        return ToggleState(enabled = globalValue, usingGlobalDefault = true)
+    }
+
+    @JvmStatic
+    fun resolve(
+        prefs: SharedPreferences?,
+        shortcut: Shortcut?,
+        container: Container?,
+    ): ResolvedState {
+        val g = loadGlobal(prefs)
+        return ResolvedState(
+            sustainedMode = resolveOne(g.sustainedMode, shortcut, container, EXTRA_SUSTAINED),
+            threadPriorityBoost = resolveOne(g.threadPriorityBoost, shortcut, container, EXTRA_THREAD_PRIORITY),
+            preferBigCores = resolveOne(g.preferBigCores, shortcut, container, EXTRA_PREFER_BIG_CORES),
+            lockGpuMaxClock = resolveOne(g.lockGpuMaxClock, shortcut, container, EXTRA_LOCK_GPU_MAX),
+            panelOpacityPercent = loadPanelOpacity(prefs),
+        )
+    }
+
+    @JvmStatic
+    fun setOverride(
+        prefs: SharedPreferences?,
+        shortcut: Shortcut?,
+        container: Container?,
+        extraKey: String,
+        value: Boolean?,
+    ) {
+        val g = loadGlobal(prefs)
+        val globalValue =
+            when (extraKey) {
+                EXTRA_SUSTAINED -> g.sustainedMode
+                EXTRA_THREAD_PRIORITY -> g.threadPriorityBoost
+                EXTRA_PREFER_BIG_CORES -> g.preferBigCores
+                EXTRA_LOCK_GPU_MAX -> g.lockGpuMaxClock
+                else -> false
+            }
+
+        if (shortcut != null) {
+            val containerVal = parseTriState(container?.getExtra(extraKey, null))
+            val inherited = containerVal ?: globalValue
+            if (value == null || value == inherited) {
+                shortcut.putExtra(extraKey, null)
+            } else {
+                shortcut.putExtra(extraKey, if (value) "1" else "0")
+            }
+            shortcut.saveData()
+        } else if (container != null) {
+            if (value == null || value == globalValue) {
+                container.putExtra(extraKey, null)
+            } else {
+                container.putExtra(extraKey, if (value) "1" else "0")
+            }
+            container.saveData()
+        } else if (prefs != null && value != null) {
+            val prefKey =
+                when (extraKey) {
+                    EXTRA_SUSTAINED -> PREF_SUSTAINED
+                    EXTRA_THREAD_PRIORITY -> PREF_THREAD_PRIORITY
+                    EXTRA_PREFER_BIG_CORES -> PREF_PREFER_BIG_CORES
+                    EXTRA_LOCK_GPU_MAX -> PREF_LOCK_GPU_MAX
+                    else -> return
+                }
+            prefs.edit().putBoolean(prefKey, value).apply()
+        }
+    }
+
+    @JvmStatic
+    fun resetOverrideToGlobal(
+        shortcut: Shortcut?,
+        container: Container?,
+        extraKey: String,
+    ) {
+        if (shortcut != null) {
+            shortcut.putExtra(extraKey, null)
+            shortcut.saveData()
+        }
+        if (container != null) {
+            container.putExtra(extraKey, null)
+            container.saveData()
+        }
+    }
+
+    @JvmStatic
+    fun saveCurrentAsGlobal(
+        prefs: SharedPreferences?,
+        shortcut: Shortcut?,
+        container: Container?,
+        state: ResolvedState,
+    ) {
+        saveGlobal(
+            prefs,
+            GlobalDefaults(
+                sustainedMode = state.sustainedMode.enabled,
+                threadPriorityBoost = state.threadPriorityBoost.enabled,
+                preferBigCores = state.preferBigCores.enabled,
+                lockGpuMaxClock = state.lockGpuMaxClock.enabled,
+            ),
+        )
+        listOf(
+            EXTRA_SUSTAINED,
+            EXTRA_THREAD_PRIORITY,
+            EXTRA_PREFER_BIG_CORES,
+            EXTRA_LOCK_GPU_MAX,
+        ).forEach { key ->
+            shortcut?.putExtra(key, null)
+            container?.putExtra(key, null)
+        }
+        shortcut?.saveData()
+        container?.saveData()
+    }
+}

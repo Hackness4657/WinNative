@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.positionChange
@@ -344,6 +345,7 @@ private fun XServerDisplayHost(
 
             // Closed, the sheet sits flush on the edge and its rounded corners leak a hairline.
             if (drawerContentComposed) {
+                val panelOpacity = (stateHolder.state.perfPanelOpacityPercent / 100f).coerceIn(0.35f, 1f)
                 ModalDrawerSheet(
                     drawerShape = RoundedCornerShape(20.dp),
                     drawerContainerColor = PaneSurfaceColor,
@@ -361,7 +363,8 @@ private fun XServerDisplayHost(
                                     drawerOffsetPx.roundToInt(),
                                     0,
                                 )
-                            },
+                            }
+                            .alpha(panelOpacity),
                 ) {
                     XServerDrawerContent(
                         state = stateHolder.state,
