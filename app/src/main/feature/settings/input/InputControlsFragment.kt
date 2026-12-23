@@ -486,8 +486,8 @@ class InputControlsFragment : Fragment() {
             )
         showChoiceDialog(
             title = getString(R.string.controller_visibility_title),
-            options = options.displayLabels,
-            selectedIndex = options.selectedIndex,
+            items = options.displayLabels.toTypedArray(),
+            checkedIndex = options.selectedIndex,
         ) { chosenIndex ->
             val newMode = options.modeValues.getOrNull(chosenIndex) ?: ControllerVisibilityPolicy.MODE_ALL
             val newLabel = options.rawLabels.getOrNull(chosenIndex) ?: ""
