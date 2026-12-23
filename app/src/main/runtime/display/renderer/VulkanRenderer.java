@@ -315,6 +315,7 @@ public class VulkanRenderer
                 }
                 nativeSetFrameGenerationMode(nativeHandle, frameGenerationMultiplier,
                         frameGenerationTargetRate, frameGenerationFlowScale);
+                nativeSetFrameGenerationContainerRes(nativeHandle, frameGenerationContainerRes);
                 nativeSetFrameGenerationRefreshRate(nativeHandle, frameGenerationRefreshRate);
                 if (frameGenerationRequested) {
                     nativeSetFrameGenerationEnabled(nativeHandle, true);
@@ -1024,11 +1025,18 @@ public class VulkanRenderer
     private int frameGenerationMultiplier = 2;
     private int frameGenerationTargetRate = 0;
     private int frameGenerationFlowScale = 70;
+    private boolean frameGenerationContainerRes = true;
     private float frameGenerationRefreshRate = 0f;
 
     public void setFrameGenerationEnabled(boolean enabled) {
         frameGenerationRequested = enabled;
         if (nativeHandle != 0) nativeSetFrameGenerationEnabled(nativeHandle, enabled);
+    }
+
+    public void setFrameGenerationContainerRes(boolean enabled) {
+        if (frameGenerationContainerRes == enabled) return;
+        frameGenerationContainerRes = enabled;
+        if (nativeHandle != 0) nativeSetFrameGenerationContainerRes(nativeHandle, enabled);
     }
 
     public void setFrameGenerationShaders(String cachePath) {
@@ -1169,6 +1177,7 @@ public class VulkanRenderer
     private static native void nativeSetFrameGenerationMode(long handle, int multiplier,
                                                             int targetRate,
                                                             int flowScalePercent);
+    private static native void nativeSetFrameGenerationContainerRes(long handle, boolean enabled);
     private static native void nativeSetDisFrameGenerationEnabled(long handle, boolean enabled);
     private static native void nativeSetDisFrameGenerationScale(long handle, int scalePercent);
     private static native void nativeSetDisFrameGenerationTargetFps(long handle, int targetFps);

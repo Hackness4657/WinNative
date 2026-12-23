@@ -232,11 +232,12 @@ typedef struct VkSgsr1State {
 } VkSgsr1State;
 
 typedef struct VkCompositeTarget {
-    VkImage        image;
-    VkImageView    view;
-    VkDeviceMemory memory;
-    VkFramebuffer  framebuffer;
-    uint32_t       width, height;
+    VkImage         image;
+    VkImageView     view;
+    VkDeviceMemory  memory;
+    VkDescriptorSet descriptor_set;
+    VkFramebuffer   framebuffer;
+    uint32_t        width, height;
 } VkCompositeTarget;
 
 // Recording mirror: a second swapchain on a MediaCodec input surface; each frame is blitted from
@@ -421,6 +422,7 @@ typedef struct VkRenderer {
     bool              composite_built;
     bool              framegen_supported;
     bool              framegen_requested;
+    bool              framegen_container_res;
     bool              swapchain_transfer_dst;
     bool              swapchain_storage;
     uint64_t          framegen_present_failures;

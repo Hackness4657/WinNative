@@ -655,6 +655,8 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
             c?.getExtra("frameGenTargetRate", "0")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         state.frameGenFlowScale.intValue =
             c?.getExtra("frameGenFlowScale", "70")?.toIntOrNull()?.coerceIn(25, 100) ?: 70
+        state.frameGenContainerRes.value =
+            c?.getExtra("frameGenContainerRes", "1") != "0"
 
         state.netDriverEntries.value = listOf(
             context.getString(R.string.networking_driver_winnative),
@@ -1128,6 +1130,7 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         c.putExtra("frameGenMultiplier", state.frameGenMultiplier.intValue.coerceIn(2, 4).toString())
         c.putExtra("frameGenTargetRate", state.frameGenTargetRate.intValue.coerceAtLeast(0).toString())
         c.putExtra("frameGenFlowScale", state.frameGenFlowScale.intValue.coerceIn(25, 100).toString())
+        c.putExtra("frameGenContainerRes", if (state.frameGenContainerRes.value) "1" else "0")
     }
 
     private fun writeNetworkingExtras(c: Container) {

@@ -593,10 +593,10 @@ class ShortcutSettingsComposeDialog private constructor(
                 ?.coerceIn(1, 6)
                 ?: 1
         state.sgsrSharpness.intValue =
-            shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "100"))
+            shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "35"))
                 .toIntOrNull()
                 ?.coerceIn(0, 100)
-                ?: 100
+                ?: 35
 
         state.netDriverEntries.value = listOf(
             context.getString(R.string.networking_driver_winnative),
@@ -630,6 +630,8 @@ class ShortcutSettingsComposeDialog private constructor(
                 .toIntOrNull()
                 ?.coerceIn(25, 100)
                 ?: 70
+        state.frameGenContainerRes.value =
+            getShortcutSetting("frameGenContainerRes", container.getExtra("frameGenContainerRes", "1")) != "0"
 
         // shortcut override else container value; legacy single reshadeEffect/flat params migrated in parse
         val reshadeEffects = com.winlator.cmod.runtime.reshade.ReshadeManager.scanEffects(context)
@@ -1481,7 +1483,7 @@ class ShortcutSettingsComposeDialog private constructor(
             } else {
                 shortcut.putExtra("sgsrEnabled", null)
                 shortcut.putExtra("sgsrUpscaleMode", null)
-                shortcut.putExtra("sgsrSharpness", null)
+                shortcut.putExtra("sgsrSharpness", state.sgsrSharpness.intValue.coerceIn(0, 100).toString())
             }
 
             hasContainerOverride = hasContainerOverride or saveOverride(
@@ -1520,6 +1522,11 @@ class ShortcutSettingsComposeDialog private constructor(
                 "frameGenFlowScale",
                 state.frameGenFlowScale.intValue.coerceIn(25, 100).toString(),
                 container.getExtra("frameGenFlowScale", "70"),
+            )
+            hasContainerOverride = hasContainerOverride or saveOverride(
+                "frameGenContainerRes",
+                if (state.frameGenContainerRes.value) "1" else "0",
+                container.getExtra("frameGenContainerRes", "1"),
             )
 
             // saveOverride not putExtra: putExtra leaves hasContainerOverride false, so a reshade-only shortcut gets use_container_defaults=1 and reads back the container's extras

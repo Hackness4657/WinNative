@@ -939,6 +939,10 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="frame_generation_preset_performance_note" formatted="false">Motion estimated at 50% resolution. Around 46% of Quality\'s GPU cost, with almost no visible loss.</string>
     <string name="frame_generation_preset_balanced_note" formatted="false">Motion estimated at 70% resolution. Around 61% of Quality\'s GPU cost. Recommended for handhelds.</string>
     <string name="frame_generation_preset_quality_note" formatted="false">Motion estimated at full resolution. Highest cost; use it only when the game has GPU headroom to spare.</string>
+    <string name="session_drawer_frame_generation_flow_scale">Flow Scale</string>
+    <string name="session_drawer_frame_generation_flow_scale_note">Motion estimated at %1$d%% resolution. Lower values reduce GPU load (25%%–40%% recommended for heavy games).</string>
+    <string name="session_drawer_frame_generation_container_res">Native-Res Frame Gen</string>
+    <string name="session_drawer_frame_generation_container_res_note">Runs LSFG at container resolution before upscaling to the display (cuts GPU load by over half on 720p→1080p). When SGSR 1 is enabled, it upscales after LSFG.</string>
     <string name="session_drawer_frame_generation_note">Interpolates between rendered frames with Lossless Scaling. Smoother motion, but one extra frame of input latency.</string>
     <string name="session_drawer_frame_generation_target_note">Climbs toward the target only while it measurably helps, instead of holding a fixed multiplier.</string>
     <string name="session_drawer_frame_generation_missing">Install Lossless Scaling in container settings to use the LSFG engine. WFG needs nothing extra.</string>

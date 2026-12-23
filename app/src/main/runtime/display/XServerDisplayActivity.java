@@ -505,6 +505,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private int frameGenMultiplier = 2;
     private int frameGenTargetRate = 0;
     private int frameGenFlowScale = 70;
+    private boolean frameGenContainerRes = true;
     private String frameGenCachePath = null;
     private float frameGenRefreshRate = 0f;
     private boolean disFrameGenEnabled = false;
@@ -538,7 +539,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private boolean sgsrEnabled = false;
     private boolean sgsrRuntimeEnabled = false;
     private int sgsrUpscaleMode = 1;
-    private int sgsrSharpness = 100;
+    private int sgsrSharpness = 35;
     private String sgsrBaseScreenSize = Container.DEFAULT_SCREEN_SIZE;
     private boolean vividEnabled = false;
     private int vividStrength = 100;
@@ -888,6 +889,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String containerMultiplier = container != null ? container.getExtra("frameGenMultiplier", "2") : "2";
         String containerTargetRate = container != null ? container.getExtra("frameGenTargetRate", "0") : "0";
         String containerFlowScale = container != null ? container.getExtra("frameGenFlowScale", "70") : "70";
+        String containerResMode = container != null ? container.getExtra("frameGenContainerRes", "1") : "1";
 
         frameGenEnabled = "1".equals(getFrameGenSetting("frameGen", containerValue));
         frameGenMultiplier = clampFrameGenMultiplier(
@@ -896,6 +898,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 parseSettingInt(getFrameGenSetting("frameGenTargetRate", containerTargetRate), 0));
         frameGenFlowScale = clampFrameGenFlowScale(
                 parseSettingInt(getFrameGenSetting("frameGenFlowScale", containerFlowScale), 70));
+        frameGenContainerRes = !"0".equals(getFrameGenSetting("frameGenContainerRes", containerResMode));
 
         if (frameGenEnabled) {
             int result = com.winlator.cmod.feature.library.LosslessAutoImport.INSTANCE.sync(this).getResult();
@@ -942,13 +945,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         renderer.setFrameGenerationShaders(frameGenCachePath);
         float refreshRate = applyFrameGenerationDisplayMode();
         renderer.setFrameGenerationMode(frameGenMultiplier, frameGenTargetRate, frameGenFlowScale);
+        renderer.setFrameGenerationContainerRes(frameGenContainerRes);
         frameGenRefreshRate = refreshRate;
         renderer.setFrameGenerationRefreshRate(refreshRate);
         renderer.setFrameGenerationEnabled(true);
         syncFrameGenerationHud();
         Log.i("XServerDisplayActivity", "Frame generation on: multiplier=" + frameGenMultiplier
                 + " targetRate=" + frameGenTargetRate + " flowScale=" + frameGenFlowScale
-                + " refreshRate=" + refreshRate);
+                + " containerRes=" + frameGenContainerRes + " refreshRate=" + refreshRate);
     }
 
     /* The Wayland compositor hosts the engines itself, so it is armed from the same fields the
@@ -1270,6 +1274,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     String.valueOf(frameGenTargetRate), "0");
             overridden |= saveFrameGenOverride("frameGenFlowScale",
                     String.valueOf(frameGenFlowScale), "70");
+            overridden |= saveFrameGenOverride("frameGenContainerRes",
+                    frameGenContainerRes ? "1" : "0", "1");
             if (overridden) shortcut.putExtra("use_container_defaults", "0");
             shortcut.saveData();
         } else if (container != null) {
@@ -1277,6 +1283,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             container.putExtra("frameGenMultiplier", String.valueOf(frameGenMultiplier));
             container.putExtra("frameGenTargetRate", String.valueOf(frameGenTargetRate));
             container.putExtra("frameGenFlowScale", String.valueOf(frameGenFlowScale));
+            container.putExtra("frameGenContainerRes", frameGenContainerRes ? "1" : "0");
             container.saveData();
         }
     }
@@ -5537,7 +5544,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 frameGenMultiplier,
                 frameGenTargetRate,
                 frameGenFlowScale,
-                getString(R.string.session_drawer_frame_generation));
+                getString(R.string.session_drawer_frame_generation),
+                frameGenContainerRes);
 
         state = XServerDrawerMenuKt.withDisFrameGenState(
                 state,
@@ -5948,6 +5956,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     @Override
                     public void onFrameGenFlowScaleChanged(int percent) {
                         frameGenFlowScale = clampFrameGenFlowScale(percent);
+                        applyFrameGenerationLive();
+                    }
+
+                    @Override
+                    public void onFrameGenContainerResChanged(boolean enabled) {
+                        frameGenContainerRes = enabled;
                         applyFrameGenerationLive();
                     }
 
@@ -6761,7 +6775,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             } else {
                 shortcut.putExtra("sgsrEnabled", null);
                 shortcut.putExtra("sgsrUpscaleMode", null);
-                shortcut.putExtra("sgsrSharpness", null);
+                shortcut.putExtra("sgsrSharpness", String.valueOf(Math.max(0, Math.min(100, sgsrSharpness))));
             }
             shortcut.saveData();
         } else if (preferences != null) {
@@ -6897,13 +6911,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         if (preferences == null) return;
         boolean legacyEnabled = preferences.getBoolean("fsr_enabled", false);
         int legacyMode = preferences.getInt("fsr_mode", 0);
-        int legacyStrength = preferences.getInt("fsr_sharpness", 100);
+        int legacyStrength = preferences.getInt("fsr_sharpness", 35);
         if (shortcut != null) {
             sgsrEnabled = parseBoolean(shortcut.getExtra("sgsrEnabled", shortcut.getExtra("sgsr_enabled", "0")));
             sgsrUpscaleMode = normalizeSGSRShortcutUpscaleMode(parsePositiveInt(
                     shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", "1"))));
             sgsrSharpness = Math.max(0, Math.min(100, parsePositiveInt(
-                    shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "100")))));
+                    shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "35")))));
         } else {
             sgsrEnabled = preferences.contains("sgsr_enabled")
                     ? preferences.getBoolean("sgsr_enabled", false)

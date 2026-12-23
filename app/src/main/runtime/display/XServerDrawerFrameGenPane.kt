@@ -81,6 +81,7 @@ internal fun FrameGenPaneContent(
                     targetRate = state.frameGenTargetRate,
                     multiplier = state.frameGenMultiplier,
                     flowScale = state.frameGenFlowScale,
+                    containerRes = state.frameGenContainerRes,
                     disScale = state.disFrameGenScale,
                     disTargetFps = state.disFrameGenTargetFps,
                     disDebugFlow = state.disFrameGenDebugFlow,
@@ -90,6 +91,7 @@ internal fun FrameGenPaneContent(
                     onTargetRateSelected = listener::onFrameGenTargetRateSelected,
                     onMultiplierSelected = listener::onFrameGenMultiplierSelected,
                     onFlowScaleChanged = listener::onFrameGenFlowScaleChanged,
+                    onContainerResChanged = listener::onFrameGenContainerResChanged,
                     onDisScaleChanged = listener::onDisFrameGenScaleChanged,
                     onDisTargetFpsSelected = listener::onDisFrameGenTargetFpsSelected,
                     onDisDebugFlowChanged = listener::onDisDebugFlowChanged,
@@ -141,6 +143,7 @@ internal fun FrameGenEngineSection(
     targetRate: Int,
     multiplier: Int,
     flowScale: Int,
+    containerRes: Boolean = true,
     disScale: Int,
     disTargetFps: Int,
     disDebugFlow: Boolean,
@@ -150,6 +153,7 @@ internal fun FrameGenEngineSection(
     onTargetRateSelected: (Int) -> Unit,
     onMultiplierSelected: (Int) -> Unit,
     onFlowScaleChanged: (Int) -> Unit,
+    onContainerResChanged: (Boolean) -> Unit = {},
     onDisScaleChanged: (Int) -> Unit,
     onDisTargetFpsSelected: (Int) -> Unit,
     onDisDebugFlowChanged: (Boolean) -> Unit,
@@ -188,11 +192,14 @@ internal fun FrameGenEngineSection(
                 targetRate = targetRate,
                 multiplier = multiplier,
                 flowScale = flowScale,
+                showContainerRes = true,
+                containerRes = containerRes,
                 maxRefreshRate = maxRefreshRate,
                 paneScale = paneScale,
                 onTargetRateSelected = onTargetRateSelected,
                 onMultiplierSelected = onMultiplierSelected,
                 onFlowScaleChanged = onFlowScaleChanged,
+                onContainerResChanged = onContainerResChanged,
             )
         }
 
@@ -383,11 +390,14 @@ private fun LosslessFrameGenOptions(
     targetRate: Int,
     multiplier: Int,
     flowScale: Int,
+    showContainerRes: Boolean = false,
+    containerRes: Boolean = true,
     maxRefreshRate: Int,
     paneScale: Float,
     onTargetRateSelected: (Int) -> Unit,
     onMultiplierSelected: (Int) -> Unit,
     onFlowScaleChanged: (Int) -> Unit,
+    onContainerResChanged: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy((8f * paneScale).dp)) {
         FrameGenFieldLabel(
@@ -459,11 +469,23 @@ private fun LosslessFrameGenOptions(
             )
         }
 
-        FrameGenPresetRow(
-            selected = FrameGenPreset.fromFlowScale(flowScale),
-            onSelected = { onFlowScaleChanged(it.flowScale) },
+        FrameGenFlowScaleRow(
+            flowScale = flowScale,
+            onFlowScaleChanged = onFlowScaleChanged,
             paneScale = paneScale,
         )
+
+        if (showContainerRes) {
+            NavBooleanRow(
+                title = stringResource(R.string.session_drawer_frame_generation_container_res),
+                checked = containerRes,
+                onCheckedChange = onContainerResChanged,
+            )
+            FrameGenNote(
+                stringResource(R.string.session_drawer_frame_generation_container_res_note),
+                paneScale,
+            )
+        }
     }
 }
 
@@ -555,44 +577,49 @@ private fun DisFrameGenOptions(
     }
 }
 
+private val FrameGenQuickFlowScales = listOf(25, 35, 50, 70, 100)
+
 @Composable
-private fun FrameGenPresetRow(
-    selected: FrameGenPreset,
-    onSelected: (FrameGenPreset) -> Unit,
+private fun FrameGenFlowScaleRow(
+    flowScale: Int,
+    onFlowScaleChanged: (Int) -> Unit,
     paneScale: Float,
 ) {
-    val presets = FrameGenPreset.values()
-    val index = presets.indexOf(selected).coerceAtLeast(0)
+    val clamped = flowScale.coerceIn(FrameGenFlowScaleMin, FrameGenFlowScaleMax)
 
-    Column(verticalArrangement = Arrangement.spacedBy((4f * paneScale).dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy((6f * paneScale).dp)) {
         NavSliderRow(
-            label = stringResource(R.string.frame_generation_preset),
-            valueText = stringResource(selected.labelRes),
-            value = index.toFloat(),
-            valueRange = 0f..(presets.size - 1).toFloat(),
-            steps = presets.size - 2,
-            adjustStep = 1f,
-            onValueChange = { onSelected(FrameGenPreset.atIndex(it.roundToInt())) },
+            label = stringResource(R.string.session_drawer_frame_generation_flow_scale),
+            valueText = "$clamped%",
+            value = clamped.toFloat(),
+            valueRange = FrameGenFlowScaleMin.toFloat()..FrameGenFlowScaleMax.toFloat(),
+            steps = (FrameGenFlowScaleMax - FrameGenFlowScaleMin) / 5 - 1,
+            adjustStep = 5f,
+            onValueChange = { raw ->
+                val snapped = ((raw / 5f).roundToInt() * 5)
+                    .coerceIn(FrameGenFlowScaleMin, FrameGenFlowScaleMax)
+                if (snapped != clamped) onFlowScaleChanged(snapped)
+            },
         )
 
-        Row(modifier = Modifier.fillMaxWidth()) {
-            presets.forEachIndexed { i, preset ->
-                Text(
-                    text = stringResource(preset.shortLabelRes),
-                    color = if (i == index) DrawerAccent else DrawerTextSecondary,
-                    fontSize = (10f * paneScale).sp,
-                    fontWeight = if (i == index) FontWeight.SemiBold else FontWeight.Normal,
-                    textAlign = when (i) {
-                        0 -> TextAlign.Start
-                        presets.size - 1 -> TextAlign.End
-                        else -> TextAlign.Center
-                    },
-                    modifier = Modifier.weight(1f),
+        ChipFlow {
+            FrameGenQuickFlowScales.forEach { pct ->
+                HUDToggleChip(
+                    label = "$pct%",
+                    checked = clamped == pct,
+                    onClick = { onFlowScaleChanged(pct) },
+                    modifier = Modifier.paneNavItem(
+                        cornerRadius = (16f * paneScale).dp,
+                        onActivate = { onFlowScaleChanged(pct) },
+                    ),
                 )
             }
         }
 
-        FrameGenNote(stringResource(selected.descriptionRes), paneScale)
+        FrameGenNote(
+            stringResource(R.string.session_drawer_frame_generation_flow_scale_note, clamped),
+            paneScale,
+        )
     }
 }
 

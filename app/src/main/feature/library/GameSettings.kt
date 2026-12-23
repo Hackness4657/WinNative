@@ -453,7 +453,7 @@ class GameSettingsStateHolder {
     val selectedSurfaceEffect = mutableIntStateOf(0)
     val sgsrEnabled = mutableStateOf(false)
     val sgsrUpscaleMode = mutableIntStateOf(1)
-    val sgsrSharpness = mutableIntStateOf(100)
+    val sgsrSharpness = mutableIntStateOf(35)
 
     val frameGenEnabled = mutableStateOf(false)
     val frameGenMultiplier = mutableIntStateOf(2)
@@ -464,6 +464,7 @@ class GameSettingsStateHolder {
     val netMacAuto = mutableStateOf("")
     val frameGenTargetRate = mutableIntStateOf(0)
     val frameGenFlowScale = mutableIntStateOf(70)
+    val frameGenContainerRes = mutableStateOf(true)
     val frameGenShaderState = mutableIntStateOf(FRAMEGEN_SHADERS_CHECKING)
     val frameGenSourceName = mutableStateOf("")
 
@@ -2214,9 +2215,23 @@ private fun FrameGenerationCard(state: GameSettingsStateHolder) {
 
             Spacer(Modifier.height(SettingItemGap))
 
-            FrameGenPresetSlider(
-                selected = FrameGenPreset.fromFlowScale(state.frameGenFlowScale.intValue),
-                onSelected = { state.frameGenFlowScale.intValue = it.flowScale },
+            FrameGenFlowScaleSlider(
+                flowScale = state.frameGenFlowScale.intValue,
+                onFlowScaleChanged = { state.frameGenFlowScale.intValue = it },
+            )
+
+            Spacer(Modifier.height(SettingItemGap))
+
+            SettingSwitch(
+                label = stringResource(R.string.session_drawer_frame_generation_container_res),
+                checked = state.frameGenContainerRes.value,
+                onCheckedChange = { state.frameGenContainerRes.value = it },
+            )
+            Text(
+                text = stringResource(R.string.session_drawer_frame_generation_container_res_note),
+                color = TextSecondary,
+                fontSize = SettingLabelSize,
+                lineHeight = SettingLabelSize * 1.4f,
             )
 
             Spacer(Modifier.height(SettingItemGap))
@@ -6410,17 +6425,17 @@ private fun SettingSwitch(
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun FrameGenPresetSlider(
-    selected: FrameGenPreset,
-    onSelected: (FrameGenPreset) -> Unit,
+private fun FrameGenFlowScaleSlider(
+    flowScale: Int,
+    onFlowScaleChanged: (Int) -> Unit,
 ) {
-    val presets = FrameGenPreset.values()
-    val index = presets.indexOf(selected).coerceAtLeast(0)
+    val clamped = flowScale.coerceIn(25, 100)
+    val marks = listOf(25, 40, 50, 70, 100)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                stringResource(R.string.frame_generation_preset),
+                stringResource(R.string.session_drawer_frame_generation_flow_scale),
                 color = TextSecondary,
                 fontSize = SettingLabelSize,
                 fontWeight = FontWeight.Medium,
@@ -6434,7 +6449,7 @@ private fun FrameGenPresetSlider(
                     .padding(horizontal = 7.dp, vertical = 2.dp)
             ) {
                 Text(
-                    stringResource(selected.labelRes),
+                    "$clamped%",
                     color = AccentBlue,
                     fontSize = SettingLabelSize,
                     fontWeight = FontWeight.SemiBold,
@@ -6445,17 +6460,20 @@ private fun FrameGenPresetSlider(
         Spacer(Modifier.height(SettingTightGap))
 
         Slider(
-            value = index.toFloat(),
-            onValueChange = { onSelected(FrameGenPreset.atIndex(it.roundToInt())) },
-            valueRange = 0f..(presets.size - 1).toFloat(),
-            steps = presets.size - 2,
+            value = clamped.toFloat(),
+            onValueChange = { raw ->
+                val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(25, 100)
+                if (snapped != clamped) onFlowScaleChanged(snapped)
+            },
+            valueRange = 25f..100f,
+            steps = (100 - 25) / 5 - 1,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(SettingSliderHeight)
                 .controllerSliderEscape()
                 .paneNavItem(
                     cornerRadius = 8.dp,
-                    onAdjust = { d -> onSelected(FrameGenPreset.atIndex(index + d)) },
+                    onAdjust = { d -> onFlowScaleChanged((clamped + d * 5).coerceIn(25, 100)) },
                     highlightColor = NavHighlight,
                 ),
             colors = settingSliderColors(),
@@ -6472,18 +6490,20 @@ private fun FrameGenPresetSlider(
         )
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            presets.forEachIndexed { i, preset ->
+            marks.forEachIndexed { i, mark ->
                 Text(
-                    text = stringResource(preset.shortLabelRes),
-                    color = if (i == index) AccentBlue else TextSecondary,
+                    text = "$mark%",
+                    color = if (clamped == mark) AccentBlue else TextSecondary,
                     fontSize = SettingLabelSize * 0.9f,
-                    fontWeight = if (i == index) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (clamped == mark) FontWeight.SemiBold else FontWeight.Normal,
                     textAlign = when (i) {
                         0 -> TextAlign.Start
-                        presets.size - 1 -> TextAlign.End
+                        marks.size - 1 -> TextAlign.End
                         else -> TextAlign.Center
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onFlowScaleChanged(mark) },
                 )
             }
         }
@@ -6491,7 +6511,7 @@ private fun FrameGenPresetSlider(
         Spacer(Modifier.height(SettingTightGap))
 
         Text(
-            text = stringResource(selected.descriptionRes),
+            text = stringResource(R.string.session_drawer_frame_generation_flow_scale_note, clamped),
             color = TextSecondary,
             fontSize = SettingLabelSize,
             lineHeight = SettingLabelSize * 1.4f,

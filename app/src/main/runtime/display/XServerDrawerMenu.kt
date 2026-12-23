@@ -626,13 +626,14 @@ data class XServerDrawerState(
     val frameGenMultiplier: Int = 2,
     val frameGenTargetRate: Int = 0,
     val frameGenFlowScale: Int = 70,
+    val frameGenContainerRes: Boolean = true,
     val disFrameGenEnabled: Boolean = false,
     val disFrameGenScale: Int = 180,
     val disFrameGenTargetFps: Int = 0,
     val disFrameGenDebugFlow: Boolean = false,
     val screenEffectsCardExpanded: Boolean = false,
     val sgsrEnabled: Boolean = false,
-    val sgsrSharpness: Int = 100,
+    val sgsrSharpness: Int = 35,
     val vividEnabled: Boolean = false,
     val vividStrength: Int = 100,
     val colorProfile: Int = 0,
@@ -1041,6 +1042,8 @@ interface XServerDrawerActionListener {
 
     fun onFrameGenFlowScaleChanged(percent: Int)
 
+    fun onFrameGenContainerResChanged(enabled: Boolean)
+
     fun onDisFrameGenEnabledChanged(enabled: Boolean)
 
     fun onDisFrameGenScaleChanged(percent: Int)
@@ -1218,7 +1221,7 @@ fun buildXServerDrawerState(
     fpsLimit: Int = 0,
     screenEffectsCardExpanded: Boolean = false,
     sgsrEnabled: Boolean = false,
-    sgsrSharpness: Int = 100,
+    sgsrSharpness: Int = 35,
     vividEnabled: Boolean = false,
     vividStrength: Int = 100,
     colorProfile: Int = 0,
@@ -1505,6 +1508,7 @@ fun setupXServerDrawerComposeView(
     }
 }
 
+@JvmOverloads
 fun withFrameGenState(
     state: XServerDrawerState,
     available: Boolean,
@@ -1513,6 +1517,7 @@ fun withFrameGenState(
     targetRate: Int,
     flowScale: Int,
     frameGenTitle: String,
+    containerRes: Boolean = true,
 ): XServerDrawerState =
     state.copy(
         items =
@@ -1529,6 +1534,7 @@ fun withFrameGenState(
         frameGenMultiplier = multiplier.coerceIn(2, FrameGenMultipliers.last()),
         frameGenTargetRate = targetRate.coerceAtLeast(0),
         frameGenFlowScale = flowScale.coerceIn(FrameGenFlowScaleMin, FrameGenFlowScaleMax),
+        frameGenContainerRes = containerRes,
     )
 
 fun withDisFrameGenState(
