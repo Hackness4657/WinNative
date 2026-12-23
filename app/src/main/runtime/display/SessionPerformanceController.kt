@@ -132,13 +132,18 @@ class SessionPerformanceController(private val activity: Activity) {
 
     fun readLiveGpuClockMhz(): Int =
         try {
-            NativePerfTuning.nativeReadGpuClockMhz()
+            com.winlator.cmod.runtime.system.KgslGpuClockReader.readGpuClockMhz().coerceAtLeast(0)
         } catch (_: Throwable) {
             0
         }
 
     fun stopAndRevert() {
         if (!stopped.compareAndSet(false, true)) return
+
+        try {
+            com.winlator.cmod.runtime.system.KgslGpuClockReader.release()
+        } catch (_: Throwable) {
+        }
 
         val wasSustained = sustainedActive
         val wasPriority = priorityBoostActive

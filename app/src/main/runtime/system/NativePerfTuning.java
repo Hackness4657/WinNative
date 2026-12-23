@@ -24,4 +24,10 @@ public final class NativePerfTuning {
       int targetNice,
       boolean applyAffinity,
       long cpuAffinityMask);
+
+  public static native long nativeOpenGpuClockSampler(int[] errorOut);
+
+  public static native int nativeSampleGpuClockMhz(long handle);
+
+  public static native void nativeCloseGpuClockSampler(long handle);
 }

@@ -150,6 +150,7 @@ add_library(winlator SHARED
         winlator/xconnector_epoll.c
         winlator/process_lifecycle.c
         winlator/perf_tuning.c
+        winlator/kgsl_clock.c
         winlator/vulkan.c
         winlator/vk/vk_dispatch.c
         winlator/vk/vk_image.c

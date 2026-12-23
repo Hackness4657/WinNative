@@ -949,12 +949,14 @@ public class MangoHudView extends View {
       }
     }
     if (gpuClkPath == null) {
-      gpuClkMhz = -1;
+      int fallbackMhz = com.winlator.cmod.runtime.system.KgslGpuClockReader.readGpuClockMhz();
+      gpuClkMhz = fallbackMhz > 0 ? fallbackMhz : -1;
       return;
     }
     long raw = readLongFile(new File(gpuClkPath));
     if (raw <= 0) {
-      gpuClkMhz = -1;
+      int fallbackMhz = com.winlator.cmod.runtime.system.KgslGpuClockReader.readGpuClockMhz();
+      gpuClkMhz = fallbackMhz > 0 ? fallbackMhz : -1;
     } else if (raw > 10000000) {
       gpuClkMhz = (int) (raw / 1000000); // Hz
     } else if (raw > 10000) {

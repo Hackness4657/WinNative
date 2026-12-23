@@ -45,7 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.winlator.cmod.R
-import com.winlator.cmod.runtime.system.NativePerfTuning
+import com.winlator.cmod.runtime.system.KgslGpuClockReader
 import com.winlator.cmod.runtime.system.PerformanceTuningPolicy
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -64,18 +64,15 @@ internal fun PerformancePaneContent(
     var gpuMhz by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(state.perfAdrenoAvailable) {
-        if (!state.perfAdrenoAvailable) {
-            gpuMhz = 0
-            return@LaunchedEffect
-        }
         while (true) {
-            gpuMhz =
+            val mhz =
                 try {
-                    NativePerfTuning.nativeReadGpuClockMhz()
+                    KgslGpuClockReader.readGpuClockMhz()
                 } catch (_: Throwable) {
-                    0
+                    -1
                 }
-            delay(1000L)
+            gpuMhz = if (mhz > 0) mhz else 0
+            delay(if (gpuMhz > 0) 1000L else 300L)
         }
     }
 
