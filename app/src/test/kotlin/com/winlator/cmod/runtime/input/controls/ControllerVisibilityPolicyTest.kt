@@ -102,5 +102,15 @@ class ControllerVisibilityPolicyTest {
         assertFalse(effective.isVirtualGamepadAllowed())
         assertEquals(2, effective.getMaxVisibleSlots(2))
         assertFalse(effective.shouldPrecreateEmptySlots())
+        assertFalse(effective.shouldKeepSlotAliveOnDisconnect())
+    }
+
+    @Test
+    fun pinnedSinglePhysicalControllerKeepsSlotAliveAcrossSleep() {
+        val global = ControllerVisibilityPolicy.GlobalConfig("device:xbox-p1", "Xbox", true, false)
+        val effective = ControllerVisibilityPolicy.resolve(global, null, null)
+
+        assertTrue(effective.isSpecificPhysicalDevice())
+        assertTrue(effective.shouldKeepSlotAliveOnDisconnect())
     }
 }

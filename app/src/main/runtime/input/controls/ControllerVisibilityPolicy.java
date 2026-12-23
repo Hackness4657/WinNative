@@ -221,6 +221,15 @@ public final class ControllerVisibilityPolicy {
       }
       return !hideVirtual;
     }
+
+    /**
+     * Returns whether an active physical controller's evdev/udev slot should stay alive (reset to
+     * neutral rather than destroyed) when the controller disconnects/sleeps, so Proton 11.0-2 games
+     * keep P1 bound seamlessly when the controller wakes back up.
+     */
+    public boolean shouldKeepSlotAliveOnDisconnect() {
+      return isSpecificPhysicalDevice();
+    }
   }
 
   private ControllerVisibilityPolicy() {}

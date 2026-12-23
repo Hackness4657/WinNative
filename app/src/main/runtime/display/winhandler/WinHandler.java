@@ -107,7 +107,9 @@ public class WinHandler {
   private FakeInputWriter[] writers = new FakeInputWriter[MAX_CONTROLLERS];
   // ConcurrentHashMap: input thread mutates while the vibration thread iterates (avoid CME).
   private Map<Integer, Integer> deviceToSlot = new java.util.concurrent.ConcurrentHashMap<>();
-  private Map<String, Integer> descriptorToSlot = new HashMap<>(); // physical device → slot
+  private Map<String, Integer> descriptorToSlot = new HashMap<>(); // active physical device → slot
+  private final Map<String, Integer> stickyDescriptorToSlot = new HashMap<>(); // session sticky device → slot
+  private final Map<Integer, String> slotReservedByDescriptor = new HashMap<>(); // slot → reserved device
   private final Map<Integer, ExternalController> sdlPads =
       new java.util.concurrent.ConcurrentHashMap<>();
   private volatile SteamControllerBackend sdlBackend;
@@ -213,6 +215,8 @@ public class WinHandler {
         && !isPhysicalDeviceAllowed(this.currentController.getDeviceId())) {
       this.currentController = null;
     }
+    this.stickyDescriptorToSlot.clear();
+    this.slotReservedByDescriptor.clear();
     for (Integer deviceId : new ArrayList<>(this.deviceToSlot.keySet())) {
       if (deviceId == null) continue;
       boolean allowed =
@@ -220,7 +224,14 @@ public class WinHandler {
               ? isVirtualGamepadAllowed()
               : isPhysicalDeviceAllowed(deviceId);
       if (!allowed) {
-        releaseSlot(deviceId);
+        releaseSlot(deviceId, true);
+      } else if (deviceId != OSC_DEVICE_ID) {
+        String desc = this.deviceToDescriptor.get(deviceId);
+        Integer slot = this.deviceToSlot.get(deviceId);
+        if (desc != null && slot != null) {
+          this.stickyDescriptorToSlot.put(desc, slot);
+          this.slotReservedByDescriptor.put(slot, desc);
+        }
       }
     }
   }
@@ -325,10 +336,15 @@ public class WinHandler {
 
     if (this.usedSlots.size() >= maxSlots) {
       // Still allow a reconnecting / sub-device that will reuse an existing
-      // physical controller's slot instead of consuming a new one. Without this,
-      // a transient remove/add while all four slots are full would be dropped.
+      // physical controller's slot or reclaim its sticky slot (e.g. from virtual pad)
+      // instead of consuming a new slot.
       String descriptor = descriptorOf(deviceId);
-      if (descriptor == null || !this.descriptorToSlot.containsKey(descriptor)) {
+      Integer stickySlot = descriptor != null ? this.stickyDescriptorToSlot.get(descriptor) : null;
+      boolean canReclaimSticky =
+          stickySlot != null && stickySlot >= 0 && stickySlot < maxSlots && !isPhysicalSlotOccupied(stickySlot);
+      boolean canReuseActive = descriptor != null && this.descriptorToSlot.containsKey(descriptor);
+      boolean canDisplaceVirtual = this.deviceToSlot.containsKey(OSC_DEVICE_ID);
+      if (!canReuseActive && !canReclaimSticky && !canDisplaceVirtual) {
         Log.d(
             TAG,
             "Ignoring device " + deviceId + " from " + source + ": slot limit reached.");
@@ -1083,8 +1099,48 @@ public class WinHandler {
     return -1;
   }
 
+  private int findPreferredPhysicalSlot(String descriptor, int maxSlots) {
+    int limit = Math.min(maxSlots, MAX_CONTROLLERS);
+    if (limit <= 0) {
+      return -1;
+    }
+    // 1. If this physical controller previously owned a slot in this session (e.g. P1 waking
+    //    from sleep), reclaim that exact slot if it is not physically occupied.
+    if (descriptor != null) {
+      Integer stickySlot = this.stickyDescriptorToSlot.get(descriptor);
+      if (stickySlot != null && stickySlot >= 0 && stickySlot < limit && !isPhysicalSlotOccupied(stickySlot)) {
+        return stickySlot;
+      }
+    }
+    // 2. Otherwise prefer a free slot that is NOT reserved by a sleeping physical controller so
+    //    newly connected controllers do not steal a sleeping P1's slot.
+    for (int slot = 0; slot < limit; slot++) {
+      if (!isPhysicalSlotOccupied(slot)) {
+        String reservedOwner = this.slotReservedByDescriptor.get(slot);
+        if (reservedOwner == null || reservedOwner.equals(descriptor)) {
+          return slot;
+        }
+      }
+    }
+    // 3. Fallback: all unreserved slots are taken, reuse the lowest unoccupied slot.
+    for (int slot = 0; slot < limit; slot++) {
+      if (!isPhysicalSlotOccupied(slot)) {
+        return slot;
+      }
+    }
+    return -1;
+  }
+
   private int findPreferredVirtualSlot(Integer currentSlot) {
     int minSlot = getHighestPhysicalSlot() + 1;
+    // First pass: prefer a slot not reserved by a sleeping physical controller.
+    for (int slot = minSlot; slot < MAX_CONTROLLERS; slot++) {
+      if (((currentSlot != null && currentSlot == slot) || !this.usedSlots.contains(slot))
+          && !this.slotReservedByDescriptor.containsKey(slot)) {
+        return slot;
+      }
+    }
+    // Second pass: fall back to any free slot >= minSlot.
     for (int slot = minSlot; slot < MAX_CONTROLLERS; slot++) {
       if ((currentSlot != null && currentSlot == slot) || !this.usedSlots.contains(slot)) {
         return slot;
@@ -1097,13 +1153,37 @@ public class WinHandler {
     this.usedSlots.add(slot);
     this.deviceToSlot.put(deviceId, slot);
     if (descriptor != null) {
+      Integer previousSlot = this.stickyDescriptorToSlot.put(descriptor, slot);
+      if (previousSlot != null && previousSlot != slot) {
+        if (descriptor.equals(this.slotReservedByDescriptor.get(previousSlot))) {
+          this.slotReservedByDescriptor.remove(previousSlot);
+        }
+      }
+      String displacedDescriptor = this.slotReservedByDescriptor.put(slot, descriptor);
+      if (displacedDescriptor != null && !displacedDescriptor.equals(descriptor)) {
+        Integer displacedSlot = this.stickyDescriptorToSlot.get(displacedDescriptor);
+        if (displacedSlot != null && displacedSlot == slot) {
+          this.stickyDescriptorToSlot.remove(displacedDescriptor);
+        }
+      }
       this.descriptorToSlot.put(descriptor, slot);
       this.deviceToDescriptor.put(deviceId, descriptor);
     }
     ensureWriterForSlot(slot);
+    if (this.writers[slot] != null) {
+      this.writers[slot].requestFullResend();
+    }
     // Republish even when the writer already existed: the slot may have just changed
     // hands (virtual pad -> physical pad, or one pad for another).
     GamepadIdentityStore.refreshSlot(slot, getController(deviceId));
+  }
+
+  private boolean keepSlotAliveOnDisconnect(int deviceId) {
+    if (slotsOutliveDevices()) {
+      return true;
+    }
+    return deviceId != OSC_DEVICE_ID
+        && this.controllerVisibilityPolicy.shouldKeepSlotAliveOnDisconnect();
   }
 
   private boolean moveVirtualGamepadToSlot(int targetSlot, boolean releaseVacatedSlot) {
@@ -1260,7 +1340,7 @@ public class WinHandler {
       return -1;
     }
 
-    int preferredPhysicalSlot = findLowestAvailablePhysicalSlot();
+    int preferredPhysicalSlot = findPreferredPhysicalSlot(descriptor, maxSlots);
     if (preferredPhysicalSlot < 0 || preferredPhysicalSlot >= maxSlots) {
       Log.w(TAG, "No slots available for device " + deviceId);
       return -1;
@@ -1286,6 +1366,10 @@ public class WinHandler {
   }
 
   private void releaseSlot(int deviceId) {
+    releaseSlot(deviceId, false);
+  }
+
+  private void releaseSlot(int deviceId, boolean forceDestroy) {
     if (deviceId == OSC_DEVICE_ID) {
       cancelPendingVirtualGamepadRebalance();
     }
@@ -1311,8 +1395,10 @@ public class WinHandler {
         if (this.fallbackSlot == slot) {
           this.fallbackSlot = -1;
         }
-        if (this.writers[slot] != null && slotsOutliveDevices()) {
-          // Released to neutral and kept for the next pad; the guest would never find a new one.
+        boolean keepAlive = !forceDestroy && keepSlotAliveOnDisconnect(deviceId);
+        if (this.writers[slot] != null && keepAlive) {
+          // Released to neutral and kept open so games without hotplug recovery keep P1 bound
+          // seamlessly when the sleeping controller wakes back up.
           this.writers[slot].reset();
         } else if (this.writers[slot] != null) {
           // Remove the discovery node so winebus sees a disconnect; event bytes live in
@@ -1321,12 +1407,18 @@ public class WinHandler {
           this.writers[slot] = null;
         }
         this.usedSlots.remove(slot);
-        if (!slotsOutliveDevices() && !this.controllerVisibilityPolicy.shouldPrecreateEmptySlots()) {
+        if (!keepAlive && !this.controllerVisibilityPolicy.shouldPrecreateEmptySlots()) {
           GamepadIdentityStore.removeSlotMetadata(slot);
-        } else {
+        } else if (!keepAlive) {
           GamepadIdentityStore.refreshSlot(slot, null);
         }
-        Log.d(TAG, "Device " + deviceId + " disconnected. Slot " + slot + " released.");
+        Log.d(
+            TAG,
+            "Device "
+                + deviceId
+                + " disconnected. Slot "
+                + slot
+                + (keepAlive ? " reset and preserved for wake." : " released."));
       } else {
         Log.d(
             TAG,
@@ -1667,7 +1759,11 @@ public class WinHandler {
       return sdlPad.getId();
     }
     android.view.InputDevice device = android.view.InputDevice.getDevice(deviceId);
-    return device != null ? device.getDescriptor() : null;
+    if (device == null) {
+      return null;
+    }
+    String id = ExternalController.getPhysicalDeviceIdentifier(device);
+    return (id != null && !id.isEmpty()) ? id : null;
   }
 
   private boolean isShadowedBySdl(android.view.InputDevice device) {
@@ -1708,6 +1804,8 @@ public class WinHandler {
     GamepadIdentityStore.reset();
     this.deviceToSlot.clear();
     this.descriptorToSlot.clear();
+    this.stickyDescriptorToSlot.clear();
+    this.slotReservedByDescriptor.clear();
     this.deviceToDescriptor.clear();
     this.usedSlots.clear();
     this.controllers.clear();
