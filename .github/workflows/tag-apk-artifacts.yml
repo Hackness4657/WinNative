@@ -190,6 +190,7 @@ jobs:
           - **繁體中文注音輸入與文字送達遊戲文字欄（支援 Proton 11.0-2）**：修正 X11 Unicode keysym 映射與 `CLIPBOARD` 剪貼簿協定、支援 Wayland IME 與系統注音鍵盤，並於遊戲側邊選單新增浮動「**中文／注音輸入**」列（內建標準大千注音詞庫與螢幕注音鍵盤，支援直接輸入與 `Ctrl+V` 貼上模式切換及 `+Enter`）。
           - **修正英文大寫（Shift / Caps Lock）輸入問題**：ASCII 英數與符號改走實體 X11 Keycode + `Shift` 按鍵送出（僅中文與非 ASCII 走 Unicode keysym 動態映射），補齊 `GetModifierMapping` 與 `Caps Lock` / `Num Lock` keysym 及正確的 Caps Lock 放開事件，並在內建注音列支援按住 Shift 或 Caps Lock 直接輸入大寫英文。
           - **遊戲文字欄直接控制鍵**：浮動輸入列新增直接與遊戲文字欄互動的 **退格刪字 (`⌫`)**、**左／右移動游標 (`←` / `→`)**、**往後刪字 (`Del→`)**（均支援點按與長按連發）與 **直接送出 `↵ Enter`**（不含 `Ctrl+A` 清空以避免誤觸遊戲快捷鍵），同時優化系統鍵盤退格送字時序。
+          - **修正桌面當機連帶導致 APP 卡死／閃退問題**：修正 `XConnectorEpoll.killConnection` 漏傳逾時導致 `pollThread.join()` 永久卡死、將共用全域 `epoll_event` 改為執行緒獨立堆疊變數、縮短 X11 socket 寫入逾時並加入 `MSG_NOSIGNAL` 與凍結連線退避機制避免主執行緒 ANR、同步保護 `XOutputStream.release()` 防止並發釋放造成原生層 SIGSEGV、補齊 X11 異常清理與 `WinHandler` 執行緒安全映射表。
           EOF
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

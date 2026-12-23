@@ -397,6 +397,10 @@ public class XServer {
           });
   private int unicodeKeycodeCursor = 0;
 
+  public void shutdownTextInput() {
+    textInputExecutor.shutdownNow();
+  }
+
   public void setHostClipboardText(String text) {
     try (XLock lock = lock(Lockable.WINDOW_MANAGER)) {
       selectionManager.setHostClipboardText(text, windowManager.rootWindow);
@@ -409,8 +413,18 @@ public class XServer {
    * ({@code 0x01000000 | codePoint}), compatible with Proton 11.0-2's {@code winex11.drv}.
    */
   public void injectUnicodeText(String text) {
-    if (text == null || text.isEmpty()) return;
-    textInputExecutor.execute(() -> injectUnicodeTextBlocking(text));
+    if (text == null || text.isEmpty() || textInputExecutor.isShutdown()) return;
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              injectUnicodeTextBlocking(text);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to inject Unicode text", t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
   }
 
   /**
@@ -418,14 +432,21 @@ public class XServer {
    * same serial executor as {@link #injectUnicodeText(String)} so edits execute in strict order.
    */
   public void injectSpecialKey(XKeycode keycode) {
-    if (keycode == null) return;
-    textInputExecutor.execute(
-        () -> {
-          injectKeyPress(keycode);
-          sleepQuietly(UNICODE_KEY_HOLD_MS);
-          injectKeyRelease(keycode);
-          if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
-        });
+    if (keycode == null || textInputExecutor.isShutdown()) return;
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              injectKeyPress(keycode);
+              sleepQuietly(UNICODE_KEY_HOLD_MS);
+              injectKeyRelease(keycode);
+              if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to inject special key " + keycode, t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
   }
 
   /**
@@ -434,7 +455,7 @@ public class XServer {
    * reliably even if they ignore synthetic keymap changes.
    */
   public void pasteText(android.content.Context context, String text) {
-    if (text == null || text.isEmpty()) return;
+    if (text == null || text.isEmpty() || textInputExecutor.isShutdown()) return;
     if (context != null) {
       try {
         android.content.ClipboardManager cm =
@@ -447,32 +468,39 @@ public class XServer {
       }
     }
     setHostClipboardText(text);
-    textInputExecutor.execute(
-        () -> {
-          try {
-            Thread.sleep(CLIPBOARD_PASTE_DELAY_MS);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
-          }
-          injectKeyPress(XKeycode.KEY_CTRL_L);
-          try {
-            Thread.sleep(10L);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            injectKeyRelease(XKeycode.KEY_CTRL_L);
-            return;
-          }
-          injectKeyPress(XKeycode.KEY_V);
-          try {
-            Thread.sleep(20L);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-          }
-          injectKeyRelease(XKeycode.KEY_V);
-          injectKeyRelease(XKeycode.KEY_CTRL_L);
-          if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
-        });
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              try {
+                Thread.sleep(CLIPBOARD_PASTE_DELAY_MS);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+              }
+              injectKeyPress(XKeycode.KEY_CTRL_L);
+              try {
+                Thread.sleep(10L);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                injectKeyRelease(XKeycode.KEY_CTRL_L);
+                return;
+              }
+              injectKeyPress(XKeycode.KEY_V);
+              try {
+                Thread.sleep(20L);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              injectKeyRelease(XKeycode.KEY_V);
+              injectKeyRelease(XKeycode.KEY_CTRL_L);
+              if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to paste text", t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
   }
 
   private void injectUnicodeTextBlocking(String text) {

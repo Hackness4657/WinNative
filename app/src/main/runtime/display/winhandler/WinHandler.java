@@ -107,14 +107,18 @@ public class WinHandler {
   private FakeInputWriter[] writers = new FakeInputWriter[MAX_CONTROLLERS];
   // ConcurrentHashMap: input thread mutates while the vibration thread iterates (avoid CME).
   private Map<Integer, Integer> deviceToSlot = new java.util.concurrent.ConcurrentHashMap<>();
-  private Map<String, Integer> descriptorToSlot = new HashMap<>(); // active physical device → slot
-  private final Map<String, Integer> stickyDescriptorToSlot = new HashMap<>(); // session sticky device → slot
-  private final Map<Integer, String> slotReservedByDescriptor = new HashMap<>(); // slot → reserved device
+  private Map<String, Integer> descriptorToSlot =
+      new java.util.concurrent.ConcurrentHashMap<>(); // active physical device → slot
+  private final Map<String, Integer> stickyDescriptorToSlot =
+      new java.util.concurrent.ConcurrentHashMap<>(); // session sticky device → slot
+  private final Map<Integer, String> slotReservedByDescriptor =
+      new java.util.concurrent.ConcurrentHashMap<>(); // slot → reserved device
   private final Map<Integer, ExternalController> sdlPads =
       new java.util.concurrent.ConcurrentHashMap<>();
   private volatile SteamControllerBackend sdlBackend;
-  private Map<Integer, String> deviceToDescriptor = new HashMap<>(); // deviceId → descriptor
-  private Set<Integer> usedSlots = new HashSet();
+  private Map<Integer, String> deviceToDescriptor =
+      new java.util.concurrent.ConcurrentHashMap<>(); // deviceId → descriptor
+  private Set<Integer> usedSlots = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private boolean xinputDisabledInitialized = false;
   private LocalServerSocket vibrationServer;
   private volatile boolean vibrationRunning = false;

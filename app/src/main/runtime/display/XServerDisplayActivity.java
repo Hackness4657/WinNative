@@ -3842,6 +3842,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         } catch (Exception e) {
             Log.w("XServerLeakCheck", "Failed to dismiss Zhuyin input bar during " + trigger, e);
         }
+
+        try {
+            if (xServer != null) {
+                xServer.shutdownTextInput();
+            }
+        } catch (Exception e) {
+            Log.w("XServerLeakCheck", "Failed to shut down XServer text input during " + trigger, e);
+        }
     }
 
     private void stopWinHandler(String trigger) {

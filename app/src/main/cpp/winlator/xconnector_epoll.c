@@ -16,8 +16,6 @@
 #define MAX_EVENTS 10
 #define MAX_FDS 32
 
-struct epoll_event events[MAX_EVENTS];
-
 JNIEXPORT jint JNICALL
 Java_com_winlator_cmod_runtime_display_connector_XConnectorEpoll_createAFUnixSocket(
     JNIEnv *env, jobject obj, jstring path) {
@@ -64,6 +62,7 @@ JNIEXPORT jboolean JNICALL
 Java_com_winlator_cmod_runtime_display_connector_XConnectorEpoll_doEpollIndefinitely(
     JNIEnv *env, jobject obj, jint epollFd, jint serverFd,
     jboolean addClientToEpoll) {
+  struct epoll_event events[MAX_EVENTS];
   jclass cls = (*env)->GetObjectClass(env, obj);
   jmethodID handleNewConnection =
       (*env)->GetMethodID(env, cls, "handleNewConnection", "(I)V");
@@ -75,8 +74,9 @@ Java_com_winlator_cmod_runtime_display_connector_XConnectorEpoll_doEpollIndefini
     if (events[i].data.fd == serverFd) {
       int clientFd = accept(serverFd, NULL, NULL);
       if (clientFd >= 0) {
-        // Set a write timeout to avoid hanging the XServer if a client is stopped (SIGSTOP)
-        struct timeval tv = {.tv_sec = 2, .tv_usec = 0};
+        // Short write timeout prevents a frozen/SIGSTOPped Wine desktop client from blocking
+        // Android's UI thread long enough to cause an ANR and crash the entire app.
+        struct timeval tv = {.tv_sec = 0, .tv_usec = 250000};
         setsockopt(clientFd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
         if (addClientToEpoll) {
@@ -119,15 +119,23 @@ Java_com_winlator_cmod_runtime_display_connector_XConnectorEpoll_removeFdFromEpo
 JNIEXPORT jint JNICALL
 Java_com_winlator_cmod_runtime_display_connector_ClientSocket_read(
     JNIEnv *env, jobject obj, jint fd, jobject data, jint offset, jint length) {
+  if (fd < 0 || data == NULL || offset < 0 || length <= 0)
+    return -1;
   char *dataAddr = (*env)->GetDirectBufferAddress(env, data);
+  if (dataAddr == NULL)
+    return -1;
   return read(fd, dataAddr + offset, length);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_winlator_cmod_runtime_display_connector_ClientSocket_write(
     JNIEnv *env, jobject obj, jint fd, jobject data, jint length) {
+  if (fd < 0 || data == NULL || length <= 0)
+    return -1;
   char *dataAddr = (*env)->GetDirectBufferAddress(env, data);
-  return write(fd, dataAddr, length);
+  if (dataAddr == NULL)
+    return -1;
+  return send(fd, dataAddr, length, MSG_NOSIGNAL);
 }
 
 JNIEXPORT jint JNICALL
@@ -140,7 +148,11 @@ JNIEXPORT jint JNICALL
 Java_com_winlator_cmod_runtime_display_connector_ClientSocket_recvAncillaryMsg(
     JNIEnv *env, jobject obj, jint clientFd, jobject data, jint offset,
     jint length) {
+  if (clientFd < 0 || data == NULL || offset < 0 || length <= 0)
+    return -1;
   char *dataAddr = (*env)->GetDirectBufferAddress(env, data);
+  if (dataAddr == NULL)
+    return -1;
 
   struct iovec iovmsg = {.iov_base = dataAddr + offset, .iov_len = length};
   struct {
@@ -182,7 +194,11 @@ JNIEXPORT jint JNICALL
 Java_com_winlator_cmod_runtime_display_connector_ClientSocket_sendAncillaryMsg(
     JNIEnv *env, jobject obj, jint clientFd, jobject data, jint length,
     jint ancillaryFd) {
+  if (clientFd < 0 || data == NULL || length <= 0)
+    return -1;
   char *dataAddr = (*env)->GetDirectBufferAddress(env, data);
+  if (dataAddr == NULL)
+    return -1;
 
   struct iovec iovmsg = {.iov_base = dataAddr, .iov_len = length};
   struct {
@@ -204,7 +220,7 @@ Java_com_winlator_cmod_runtime_display_connector_ClientSocket_sendAncillaryMsg(
   cmsg->cmsg_len = msg.msg_controllen;
   ((int *)CMSG_DATA(cmsg))[0] = ancillaryFd;
 
-  return sendmsg(clientFd, &msg, 0);
+  return sendmsg(clientFd, &msg, MSG_NOSIGNAL);
 }
 
 JNIEXPORT jboolean JNICALL

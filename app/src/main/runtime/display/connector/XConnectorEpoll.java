@@ -130,8 +130,8 @@ public class XConnectorEpoll implements Runnable {
           inputStream.setActivePosition(activePosition);
         } else killConnection(client, "EOF on read"); // handleExistingConnection's readMoreData()<=0 branch
       } else requestHandler.handleRequest(client);
-    } catch (IOException e) {
-      killConnection(client, "IOException: " + e);
+    } catch (IOException | RuntimeException e) {
+      killConnection(client, "Exception: " + e);
     }
   }
 
@@ -192,7 +192,7 @@ public class XConnectorEpoll implements Runnable {
             break;
           }
           try {
-            client.pollThread.join();
+            client.pollThread.join(remaining);
           } catch (InterruptedException e) {
             interrupted = true;
           }

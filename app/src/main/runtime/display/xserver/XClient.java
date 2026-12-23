@@ -19,6 +19,9 @@ public class XClient implements XResourceManager.OnResourceLifecycleListener {
   private final XOutputStream outputStream;
   private final ArrayMap<Window, EventListener> eventListeners = new ArrayMap<>();
   private final ArrayList<XResource> resources = new ArrayList<>();
+  private volatile boolean closed = false;
+  private volatile long sendBackoffUntilNs = 0L;
+  private int consecutiveSendFailures = 0;
 
   public XClient(XServer xServer, XInputStream inputStream, XOutputStream outputStream) {
 
@@ -49,10 +52,19 @@ public class XClient implements XResourceManager.OnResourceLifecycleListener {
   }
 
   public void sendEvent(Event event) {
+    if (closed || outputStream == null || outputStream.isReleased()) return;
+    long now = System.nanoTime();
+    if (sendBackoffUntilNs != 0L && now < sendBackoffUntilNs) return;
     try {
       event.send(sequenceNumber, outputStream);
-    } catch (IOException e) {
-      e.printStackTrace();
+      consecutiveSendFailures = 0;
+      sendBackoffUntilNs = 0L;
+    } catch (IOException | RuntimeException e) {
+      consecutiveSendFailures++;
+      if (consecutiveSendFailures >= 2) {
+        // Back off briefly on a stalled/frozen peer so 60Hz input events never ANR the UI thread.
+        sendBackoffUntilNs = System.nanoTime() + 1_000_000_000L;
+      }
     }
   }
 
@@ -70,6 +82,7 @@ public class XClient implements XResourceManager.OnResourceLifecycleListener {
   }
 
   public void freeResources() {
+    closed = true;
     try (XLock lock = xServer.lockAll()) {
       while (!resources.isEmpty()) {
         XResource resource = resources.remove(resources.size() - 1);
