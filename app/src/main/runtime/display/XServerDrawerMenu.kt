@@ -1286,6 +1286,12 @@ fun buildXServerDrawerState(
                 icon = Icons.Outlined.Keyboard,
             ),
             XServerDrawerItem(
+                itemId = R.id.main_menu_zhuyin_input,
+                title = context.getString(R.string.session_drawer_zhuyin_input),
+                subtitle = "",
+                icon = Icons.Outlined.Keyboard,
+            ),
+            XServerDrawerItem(
                 itemId = R.id.main_menu_input_controls,
                 title = context.getString(R.string.common_ui_input_controls),
                 subtitle = "",
@@ -2506,6 +2512,7 @@ internal fun DrawerResetRow(label: String, onClick: () -> Unit) {
 private fun railLabelResFor(itemId: Int): Int? =
     when (itemId) {
         R.id.main_menu_keyboard -> R.string.session_drawer_rail_label_keyboard
+        R.id.main_menu_zhuyin_input -> R.string.session_drawer_rail_label_zhuyin_input
         R.id.main_menu_input_controls -> R.string.session_drawer_rail_label_input_controls
         R.id.main_menu_relative_mouse_movement -> R.string.session_drawer_rail_label_relative_mouse
         R.id.main_menu_disable_mouse -> R.string.session_drawer_rail_label_mouse

@@ -1,0 +1,100 @@
+package com.winlator.cmod.runtime.input.ime
+
+import com.winlator.cmod.runtime.display.xserver.Keyboard
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ZhuyinAndX11UnicodeTest {
+    private fun loadBundledDictionary(): Map<String, String> {
+        val candidates = listOf(
+            File("src/main/assets/${ZhuyinComposer.ASSET_PATH}"),
+            File("app/src/main/assets/${ZhuyinComposer.ASSET_PATH}"),
+        )
+        val file = candidates.firstOrNull { it.isFile }
+            ?: error("Could not locate ${ZhuyinComposer.ASSET_PATH} from ${File(".").absolutePath}")
+        return file.inputStream().use { ZhuyinComposer.loadDictionary(it) }
+    }
+
+    @Test
+    fun daqianZhuyinComposesTraditionalChineseCorrectly() {
+        val composer = ZhuyinComposer(loadBundledDictionary())
+
+        // 你 = s(ㄋ) u(ㄧ) 3(ˇ)
+        assertEquals(ZhuyinComposer.KeyResult.Consumed, composer.handleDaqianKey('s'))
+        assertEquals(ZhuyinComposer.KeyResult.Consumed, composer.handleDaqianKey('u'))
+        assertEquals("ㄋㄧ", composer.composingReading)
+        assertEquals(ZhuyinComposer.KeyResult.Consumed, composer.handleDaqianKey('3'))
+        assertEquals("ㄋㄧˇ", composer.composingReading)
+        assertEquals("你", composer.candidates.first())
+
+        // Selecting 1 commits 你
+        assertEquals(ZhuyinComposer.KeyResult.Committed("你"), composer.handleDaqianKey('1'))
+        assertFalse(composer.isComposing)
+
+        // 好 = c(ㄏ) l(ㄠ) 3(ˇ)
+        composer.handleDaqianKey('c')
+        composer.handleDaqianKey('l')
+        composer.handleDaqianKey('3')
+        assertEquals("好", composer.candidates.first())
+
+        // Typing next syllable auto-commits candidate #0 ("好") and starts 的 = 2(ㄉ) k(ㄜ) 7(˙)
+        assertEquals(ZhuyinComposer.KeyResult.Committed("好"), composer.handleDaqianKey('2'))
+        composer.handleDaqianKey('k')
+        composer.handleDaqianKey('7')
+        assertEquals("的", composer.candidates.first())
+        assertEquals("的", composer.selectCandidate(0))
+    }
+
+    @Test
+    fun outOfOrderSlotNormalizationAndBackspaceWork() {
+        val composer = ZhuyinComposer(loadBundledDictionary())
+
+        // Type medial ㄧ before initial ㄋ -> still normalizes to ㄋㄧ
+        composer.handleDaqianKey('u')
+        composer.handleDaqianKey('s')
+        assertEquals("ㄋㄧ", composer.composingReading)
+
+        // Backspace removes final/medial/initial in order
+        assertTrue(composer.backspace())
+        assertEquals("ㄋ", composer.composingReading)
+        assertTrue(composer.backspace())
+        assertFalse(composer.isComposing)
+        assertFalse(composer.backspace())
+    }
+
+    @Test
+    fun x11UnicodeKeysymEncodingAndHighKeycodeSlotsWork() {
+        assertEquals(0x01004F60, Keyboard.unicodeCodePointToKeysym('你'.code))
+        assertEquals(0x0100597D, Keyboard.unicodeCodePointToKeysym('好'.code))
+        assertEquals(0x0100FF0C, Keyboard.unicodeCodePointToKeysym('，'.code))
+        assertEquals('A'.code, Keyboard.unicodeCodePointToKeysym('A'.code))
+        assertEquals(65293, Keyboard.unicodeCodePointToKeysym('\n'.code))
+
+        // Keycodes 140..235 have negative signed byte values (-116..-21) and must index cleanly!
+        val highKeycode = 200.toByte()
+        val offset = Keyboard.keysymArrayOffset(highKeycode)
+        assertEquals((200 - Keyboard.MIN_KEYCODE) * Keyboard.KEYSYMS_PER_KEYCODE, offset)
+        assertTrue(offset + 1 < Keyboard.KEYS_COUNT * Keyboard.KEYSYMS_PER_KEYCODE)
+        assertEquals(-1, Keyboard.keysymArrayOffset(7.toByte()))
+        assertEquals(0, Keyboard.keysymArrayOffset(8.toByte()))
+        assertEquals(
+            (255 - Keyboard.MIN_KEYCODE) * Keyboard.KEYSYMS_PER_KEYCODE,
+            Keyboard.keysymArrayOffset(255.toByte()),
+        )
+    }
+
+    @Test
+    fun supplementaryCjkCandidatesAreNotSplit() {
+        val composer = ZhuyinComposer(loadBundledDictionary())
+        composer.handleDaqianKey('s')
+        composer.handleDaqianKey('u')
+        composer.handleDaqianKey('3')
+        // Verify no candidate is an unpaired UTF-16 surrogate
+        for (cand in composer.candidates) {
+            assertEquals(1, cand.codePointCount(0, cand.length))
+        }
+    }
+}

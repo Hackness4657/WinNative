@@ -2967,5 +2967,35 @@
     <string name="settings_drivers_routed">已识别驱动程序并安装到 %1$s。</string>
     <string name="linux_child_processes_message">Android 会限制应用的后台进程数量，而 Linux 会话远超此限制：Steam 或游戏可能在游玩时被终止。请在开发者选项中打开“禁用子进程限制”。现在打开吗？</string>
     <string name="linux_child_processes_adb">Android 会限制应用的后台进程数量，而 Linux 会话远超此限制：Steam 或游戏可能在游玩时被终止。此 Android 版本没有该开关。请在电脑上运行：\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+
+    <string name="controller_visibility_section">游戏可见手柄</string>
+    <string name="controller_visibility_title">仅让游戏看到的手柄</string>
+    <string name="controller_visibility_follow_global">跟随全局设置</string>
+    <string name="controller_visibility_follow_parent">跟随容器／全局设置</string>
+    <string name="controller_visibility_all">全部手柄（默认）</string>
+    <string name="controller_visibility_virtual_only">仅虚拟手柄（隐藏全部实体手柄）</string>
+    <string name="controller_visibility_none">无（隐藏全部手柄，含虚拟手柄）</string>
+    <string name="controller_visibility_disconnected_fmt">%1$s（未连接）</string>
+    <string name="controller_visibility_rescan">重新扫描</string>
+    <string name="controller_visibility_hide_virtual_title">隐藏虚拟手柄</string>
+    <string name="controller_visibility_hide_virtual_summary">对游戏隐藏屏幕触控虚拟手柄。</string>
+    <string name="controller_visibility_global_override_title">全局设置覆盖其他独立设置</string>
+    <string name="controller_visibility_global_override_summary">开启后将以全局设置覆盖容器与游戏的独立设置（已勾选“独立设置永远不被覆盖”的项目除外）。</string>
+    <string name="controller_visibility_never_override_title">独立设置永远不被覆盖</string>
+    <string name="controller_visibility_never_override_summary">勾选后即使全局开启覆盖，仍永远优先保留此独立设置。</string>
+
+    <string name="session_drawer_zhuyin_input">繁体中文／注音输入</string>
+    <string name="session_drawer_rail_label_zhuyin_input">注音</string>
+    <string name="zhuyin_bar_mode_builtin">内置注音</string>
+    <string name="zhuyin_bar_mode_system">系统输入法</string>
+    <string name="zhuyin_bar_keypad_toggle">注音键盘</string>
+    <string name="zhuyin_bar_delivery_direct">直传模式</string>
+    <string name="zhuyin_bar_delivery_paste">粘贴 (Ctrl+V)</string>
+    <string name="zhuyin_bar_send_enter">+Enter</string>
+    <string name="zhuyin_bar_hint_builtin">大千注音输入（实体键盘或点击下方键盘）…</string>
+    <string name="zhuyin_bar_hint_system">使用系统注音输入法输入繁体中文，点击发送至游戏…</string>
+    <string name="zhuyin_bar_send">发送</string>
+    <string name="zhuyin_bar_first_tone_space">一声 / 空格</string>
+    <string name="zhuyin_bar_backspace">退格</string>
 </resources>
 

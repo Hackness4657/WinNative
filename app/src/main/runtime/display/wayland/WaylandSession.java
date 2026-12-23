@@ -259,6 +259,27 @@ public final class WaylandSession {
         if (textInput != null) textInput.onUserToggledKeyboard();
     }
 
+    /** Commits UTF-8 text directly to Proton 11's winewayland.drv via zwp_text_input_v3. */
+    public void commitText(String text) {
+        if (text == null || text.isEmpty()) return;
+        WaylandCompositor.textInputCommit(text);
+    }
+
+    /** Sets the Wayland clipboard to UTF-8 text and injects Ctrl+V into the Wayland guest. */
+    public void pasteText(String text) {
+        if (text == null || text.isEmpty()) return;
+        WaylandCompositor.setClipboardText(text);
+        main.postDelayed(() -> {
+            // Linux evdev keycodes: KEY_LEFTCTRL = 29, KEY_V = 47
+            WaylandCompositor.nativeSendKey(29, 1);
+            WaylandCompositor.nativeSendKey(47, 1);
+            main.postDelayed(() -> {
+                WaylandCompositor.nativeSendKey(47, 0);
+                WaylandCompositor.nativeSendKey(29, 0);
+            }, 20);
+        }, 45);
+    }
+
     public void setFpsLimit(int fps) {
         WaylandCompositor.nativeSetFpsLimit(fps);
     }

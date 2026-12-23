@@ -21,8 +21,11 @@ public abstract class SelectionRequests {
     int atom = inputStream.readInt();
     int timestamp = inputStream.readInt();
 
-    Window owner = client.xServer.windowManager.getWindow(windowId);
-    if (owner == null) throw new BadWindow(windowId);
+    Window owner = null;
+    if (windowId != 0) {
+      owner = client.xServer.windowManager.getWindow(windowId);
+      if (owner == null) throw new BadWindow(windowId);
+    }
     if (!Atom.isValid(atom)) throw new BadAtom(atom);
 
     client.xServer.selectionManager.setSelection(atom, owner, client, timestamp);
@@ -43,5 +46,24 @@ public abstract class SelectionRequests {
       outputStream.writeInt(owner != null ? owner.id : 0);
       outputStream.writePad(20);
     }
+  }
+
+  public static void convertSelection(
+      XClient client, XInputStream inputStream, XOutputStream outputStream)
+      throws IOException, XRequestError {
+    int requestorId = inputStream.readInt();
+    int selectionAtom = inputStream.readInt();
+    int targetAtom = inputStream.readInt();
+    int propertyAtom = inputStream.readInt();
+    int timestamp = inputStream.readInt();
+
+    Window requestor = client.xServer.windowManager.getWindow(requestorId);
+    if (requestor == null) throw new BadWindow(requestorId);
+    if (!Atom.isValid(selectionAtom)) throw new BadAtom(selectionAtom);
+    if (!Atom.isValid(targetAtom)) throw new BadAtom(targetAtom);
+    if (propertyAtom != 0 && !Atom.isValid(propertyAtom)) throw new BadAtom(propertyAtom);
+
+    client.xServer.selectionManager.convertSelection(
+        client, requestor, selectionAtom, targetAtom, propertyAtom, timestamp);
   }
 }

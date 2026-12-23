@@ -944,4 +944,78 @@ class TouchpadView(
             timeoutHandler.removeCallbacks(hideControlsRunnable)
         }
     }
+
+    var onImeTextCommit: ((String) -> Unit)? = null
+
+    override fun onCheckIsTextEditor(): Boolean = isFocused
+
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+        outAttrs.inputType =
+            android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.imeOptions =
+            android.view.inputmethod.EditorInfo.IME_ACTION_NONE or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        return object : android.view.inputmethod.BaseInputConnection(this, false) {
+            private var composingText: String? = null
+
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = null
+                val str = text?.toString()
+                if (!str.isNullOrEmpty()) {
+                    val cb = onImeTextCommit
+                    if (cb != null) {
+                        cb(str)
+                    } else {
+                        xServer.injectUnicodeText(str)
+                    }
+                }
+                return true
+            }
+
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                composingText = text?.toString()
+                return true
+            }
+
+            override fun finishComposingText(): Boolean {
+                val pending = composingText
+                composingText = null
+                if (!pending.isNullOrEmpty()) {
+                    val cb = onImeTextCommit
+                    if (cb != null) {
+                        cb(pending)
+                    } else {
+                        xServer.injectUnicodeText(pending)
+                    }
+                }
+                return true
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                composingText = null
+                val before = beforeLength.coerceIn(0, 32)
+                val after = afterLength.coerceIn(0, 32)
+                repeat(before) {
+                    xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_BKSP)
+                    xServer.injectKeyRelease(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_BKSP)
+                }
+                repeat(after) {
+                    xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)
+                    xServer.injectKeyRelease(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)
+                }
+                return true
+            }
+
+            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+                deleteSurroundingText(beforeLength, afterLength)
+
+            override fun performEditorAction(actionCode: Int): Boolean {
+                xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_ENTER)
+                xServer.injectKeyRelease(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_ENTER)
+                return true
+            }
+        }
+    }
 }

@@ -15,22 +15,23 @@ public abstract class KeyboardRequests {
   public static void getKeyboardMapping(
       XClient client, XInputStream inputStream, XOutputStream outputStream)
       throws IOException, XRequestError {
-    byte firstKeycode = inputStream.readByte();
+    int firstKeycode = inputStream.readUnsignedByte();
     int count = inputStream.readUnsignedByte();
     inputStream.skip(2);
 
     try (XStreamLock lock = outputStream.lock()) {
+      int totalKeysyms = count * KEYSYMS_PER_KEYCODE;
       outputStream.writeByte(RESPONSE_CODE_SUCCESS);
       outputStream.writeByte(KEYSYMS_PER_KEYCODE);
       outputStream.writeShort(client.getSequenceNumber());
-      outputStream.writeInt(count);
+      outputStream.writeInt(totalKeysyms);
       outputStream.writePad(24);
 
-      int i = firstKeycode - Keyboard.MIN_KEYCODE;
-      while (count != 0) {
-        outputStream.writeInt(client.xServer.keyboard.keysyms[i]);
-        count--;
-        i++;
+      int start = (firstKeycode - Keyboard.MIN_KEYCODE) * KEYSYMS_PER_KEYCODE;
+      int[] keysyms = client.xServer.keyboard.keysyms;
+      for (int j = 0; j < totalKeysyms; j++) {
+        int idx = start + j;
+        outputStream.writeInt(idx >= 0 && idx < keysyms.length ? keysyms[idx] : 0);
       }
     }
   }

@@ -34,6 +34,7 @@ import com.winlator.cmod.runtime.input.ControllerHelper
 import com.winlator.cmod.runtime.input.ControlsEditorActivity
 import com.winlator.cmod.runtime.input.controls.Binding
 import com.winlator.cmod.runtime.input.controls.ControlElement
+import com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy
 import com.winlator.cmod.runtime.input.controls.ControlsProfile
 import com.winlator.cmod.runtime.input.controls.ExternalController
 import com.winlator.cmod.runtime.input.controls.ExternalControllerBinding
@@ -246,6 +247,13 @@ class InputControlsFragment : Fragment() {
                                 onSteamControllerEnabledChanged = ::setSteamControllerEnabled,
                                 onSteamTrackpadModeSelected = ::setSteamTrackpadMode,
                                 onSteamPaddleClick = ::pickSteamPaddleBinding,
+                                onPickControllerVisibility = ::showGlobalControllerVisibilityPicker,
+                                onRescanControllerVisibility = {
+                                    refreshVisibleControllers()
+                                    publishUiState()
+                                },
+                                onControllerVisibilityHideVirtualChanged = ::setGlobalControllerVisibilityHideVirtual,
+                                onControllerVisibilityGlobalOverrideChanged = ::setGlobalControllerVisibilityOverride,
                             ),
                     )
                     if (showControllerTest) {
@@ -391,6 +399,20 @@ class InputControlsFragment : Fragment() {
                 ).toString()
                 .trim()
 
+        val globalVis = ControllerVisibilityPolicy.loadGlobal(preferences)
+        val globalVisOptions =
+            ControllerVisibilityUiHelper.buildOptions(
+                context = ctx,
+                scope = ControllerVisibilityUiHelper.Scope.GLOBAL,
+                currentMode = globalVis.mode,
+                currentLabel = globalVis.label,
+                extraSdlControllers = steamPads.values.toList(),
+            )
+        val globalVisDisplayLabel =
+            globalVisOptions.displayLabels.getOrElse(globalVisOptions.selectedIndex) {
+                getString(R.string.controller_visibility_all)
+            }
+
         screenState =
             InputControlsScreenState(
                 selectedProfileName = profile?.name,
@@ -424,6 +446,11 @@ class InputControlsFragment : Fragment() {
                     (0 until SteamControllerBackend.PADDLE_COUNT).map { index ->
                         SteamControllerPrefs.getPaddleBinding(ctx, index).toString()
                     },
+                controllerVisibilityLabel = globalVisDisplayLabel,
+                controllerVisibilityHideVirtual = globalVis.hideVirtual,
+                controllerVisibilityHideVirtualEditable =
+                    ControllerVisibilityPolicy.isHideVirtualEditable(globalVis.mode),
+                controllerVisibilityGlobalOverride = globalVis.globalOverride,
                 controllerCards =
                     visibleControllers.map { controller ->
                         InputControllerCardState(
@@ -444,6 +471,71 @@ class InputControlsFragment : Fragment() {
                     },
                 dialog = dialogState,
             )
+    }
+
+    private fun showGlobalControllerVisibilityPicker() {
+        val ctx = context ?: return
+        val current = ControllerVisibilityPolicy.loadGlobal(preferences)
+        val options =
+            ControllerVisibilityUiHelper.buildOptions(
+                context = ctx,
+                scope = ControllerVisibilityUiHelper.Scope.GLOBAL,
+                currentMode = current.mode,
+                currentLabel = current.label,
+                extraSdlControllers = steamPads.values.toList(),
+            )
+        showChoiceDialog(
+            title = getString(R.string.controller_visibility_title),
+            options = options.displayLabels,
+            selectedIndex = options.selectedIndex,
+        ) { chosenIndex ->
+            val newMode = options.modeValues.getOrNull(chosenIndex) ?: ControllerVisibilityPolicy.MODE_ALL
+            val newLabel = options.rawLabels.getOrNull(chosenIndex) ?: ""
+            val newHideVirtual =
+                if (newMode == current.mode) {
+                    current.hideVirtual
+                } else {
+                    ControllerVisibilityPolicy.defaultHideVirtualForMode(newMode)
+                }
+            ControllerVisibilityPolicy.saveGlobal(
+                preferences,
+                ControllerVisibilityPolicy.GlobalConfig(
+                    newMode,
+                    newLabel,
+                    newHideVirtual,
+                    current.globalOverride,
+                ),
+            )
+            publishUiState()
+        }
+    }
+
+    private fun setGlobalControllerVisibilityHideVirtual(hideVirtual: Boolean) {
+        val current = ControllerVisibilityPolicy.loadGlobal(preferences)
+        ControllerVisibilityPolicy.saveGlobal(
+            preferences,
+            ControllerVisibilityPolicy.GlobalConfig(
+                current.mode,
+                current.label,
+                hideVirtual,
+                current.globalOverride,
+            ),
+        )
+        publishUiState()
+    }
+
+    private fun setGlobalControllerVisibilityOverride(globalOverride: Boolean) {
+        val current = ControllerVisibilityPolicy.loadGlobal(preferences)
+        ControllerVisibilityPolicy.saveGlobal(
+            preferences,
+            ControllerVisibilityPolicy.GlobalConfig(
+                current.mode,
+                current.label,
+                current.hideVirtual,
+                globalOverride,
+            ),
+        )
+        publishUiState()
     }
 
     // Per-pad opt-in to reporting the real name/VID/PID instead of the Xbox 360 spoof.

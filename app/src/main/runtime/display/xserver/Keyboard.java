@@ -10,7 +10,7 @@ public class Keyboard {
   public static final short KEYS_COUNT = 248;
   public static final short MAX_KEYCODE = 255;
   public static final short MIN_KEYCODE = 8;
-  public final int[] keysyms = new int[KEYS_COUNT];
+  public final int[] keysyms = new int[KEYS_COUNT * KEYSYMS_PER_KEYCODE];
   private final Bitmask modifiersMask = new Bitmask();
   private final XKeycode[] keycodeMap = createKeycodeMap();
   private final ArraySet<Byte> pressedKeys = new ArraySet<>();
@@ -31,16 +31,37 @@ public class Keyboard {
     return modifiersMask;
   }
 
+  public static int keysymArrayOffset(byte keycode) {
+    int index = Byte.toUnsignedInt(keycode) - MIN_KEYCODE;
+    if (index < 0 || index >= KEYS_COUNT) return -1;
+    return index * KEYSYMS_PER_KEYCODE;
+  }
+
   public void setKeysyms(byte keycode, int minKeysym, int majKeysym) {
-    int index = keycode - 8;
-    keysyms[index * KEYSYMS_PER_KEYCODE + 0] = minKeysym;
-    keysyms[index * KEYSYMS_PER_KEYCODE + 1] = majKeysym;
+    int offset = keysymArrayOffset(keycode);
+    if (offset < 0) return;
+    keysyms[offset] = minKeysym;
+    keysyms[offset + 1] = majKeysym;
   }
 
   public boolean hasKeysym(byte keycode, int keysym) {
-    int index = keycode - 8;
-    return keysyms[index * KEYSYMS_PER_KEYCODE + 0] == keysym
-        || keysyms[index * KEYSYMS_PER_KEYCODE + 1] == keysym;
+    int offset = keysymArrayOffset(keycode);
+    if (offset < 0) return false;
+    return keysyms[offset] == keysym || keysyms[offset + 1] == keysym;
+  }
+
+  public static int unicodeCodePointToKeysym(int codePoint) {
+    if (codePoint == '\n' || codePoint == '\r') return 65293; // XK_Return
+    if (codePoint == '\t') return 65289; // XK_Tab
+    if (codePoint == '\b') return 65288; // XK_BackSpace
+    if ((codePoint >= 0x0020 && codePoint <= 0x007E)
+        || (codePoint >= 0x00A0 && codePoint <= 0x00FF)) {
+      return codePoint;
+    }
+    if (codePoint >= 0x0100 && codePoint <= 0x10FFFF) {
+      return 0x01000000 | codePoint;
+    }
+    return 0;
   }
 
   public void setKeyPress(byte keycode, int keysym) {
@@ -95,6 +116,22 @@ public class Keyboard {
     int action = event.getAction();
     int keyCode = event.getKeyCode();
 
+    if (action == KeyEvent.ACTION_MULTIPLE) {
+      String chars = event.getCharacters();
+      if (chars != null && !chars.isEmpty()) {
+        xServer.injectUnicodeText(chars);
+        return true;
+      }
+    }
+
+    if (keyCode == KeyEvent.KEYCODE_UNKNOWN && action == KeyEvent.ACTION_DOWN) {
+      int unicodeChar = event.getUnicodeChar();
+      if (unicodeChar != 0) {
+        xServer.injectUnicodeText(new String(Character.toChars(unicodeChar)));
+        return true;
+      }
+    }
+
     // Patches: Crash on Asus Rog Phone 9 Pro with Game Genie active (This line should be deleted
     // after the merge)
     if (keyCode < 0 || keyCode >= keycodeMap.length) {
@@ -114,6 +151,11 @@ public class Keyboard {
       if (xKeycode == null) return false;
 
       if (action == KeyEvent.ACTION_DOWN) {
+        int unicodeChar = xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0;
+        if (unicodeChar > 0xFF) {
+          xServer.injectUnicodeText(new String(Character.toChars(unicodeChar)));
+          return true;
+        }
         boolean shiftPressed =
             event.isShiftPressed()
                 || keyCode == KeyEvent.KEYCODE_AT
@@ -121,8 +163,7 @@ public class Keyboard {
                 || keyCode == KeyEvent.KEYCODE_POUND
                 || keyCode == KeyEvent.KEYCODE_PLUS;
         if (shiftPressed) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
-        xServer.injectKeyPress(
-            xKeycode, xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0);
+        xServer.injectKeyPress(xKeycode, unicodeChar);
       } else if (action == KeyEvent.ACTION_UP) {
         xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
         xServer.injectKeyRelease(xKeycode);

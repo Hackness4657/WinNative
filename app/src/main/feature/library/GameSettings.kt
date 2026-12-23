@@ -597,6 +597,12 @@ class GameSettingsStateHolder {
     val enableDInput = mutableStateOf(false)
     val dInputMapperTypeEntries = mutableStateOf<List<String>>(emptyList())
     val selectedDInputMapperType = mutableIntStateOf(0)
+    val controllerVisibilityEntries = mutableStateOf<List<String>>(emptyList())
+    val controllerVisibilityModeValues = mutableStateOf<List<String>>(emptyList())
+    val controllerVisibilityRawLabels = mutableStateOf<List<String>>(emptyList())
+    val selectedControllerVisibility = mutableIntStateOf(0)
+    val controllerVisibilityHideVirtual = mutableStateOf(false)
+    val controllerVisibilityNeverOverride = mutableStateOf(false)
 
     // Advanced - Box64
     val showBox64Frame = mutableStateOf(false)
@@ -708,6 +714,7 @@ interface GameSettingsCallbacks {
     fun onPickWallpaper() {}
     fun onExportSaves() {}
     fun onImportSaves() {}
+    fun onRescanControllerVisibility() {}
 }
 
 private val ExtraArgPresets = listOf(
@@ -1144,7 +1151,7 @@ private fun SectionContent(
                     SEC_WINE -> WineSection(state, callbacks)
                     SEC_COMPONENTS -> ComponentsSection(state, callbacks)
                     SEC_VARIABLES -> VariablesSection(state, callbacks)
-                    SEC_INPUT -> InputSection(state)
+                    SEC_INPUT -> InputSection(state, callbacks)
                     SEC_ADVANCED -> AdvancedSection(state, callbacks)
                     SEC_DRIVES -> DrivesSection(state, callbacks)
                     SEC_SAVES -> SavesSection(state, callbacks)
@@ -5136,9 +5143,98 @@ private fun EnvValueTextField(
 }
 
 @Composable
-private fun InputSection(state: GameSettingsStateHolder) {
+private fun InputSection(state: GameSettingsStateHolder, callbacks: GameSettingsCallbacks) {
     val isContainer = state.isContainerEditMode.value
     val gamescope = state.gamescopeContainer.value
+
+    if (state.controllerVisibilityEntries.value.isNotEmpty()) {
+        val selectedIdx = state.selectedControllerVisibility.intValue
+            .coerceIn(0, (state.controllerVisibilityEntries.value.size - 1).coerceAtLeast(0))
+        val selectedMode = state.controllerVisibilityModeValues.value.getOrElse(selectedIdx) { "" }
+        val isCustom = selectedMode.isNotEmpty()
+        val hideVirtualEditable = isCustom &&
+            com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.isHideVirtualEditable(selectedMode)
+        val effectiveHideVirtual = when {
+            !isCustom -> false
+            selectedMode == com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.MODE_NONE -> true
+            selectedMode == com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.MODE_VIRTUAL_ONLY -> false
+            else -> state.controllerVisibilityHideVirtual.value
+        }
+
+        SubsectionLabel(stringResource(R.string.controller_visibility_section))
+        Spacer(Modifier.height(8.dp))
+        SettingGroup {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.weight(1f)) {
+                    SettingDropdown(
+                        label = stringResource(R.string.controller_visibility_title),
+                        entries = state.controllerVisibilityEntries.value,
+                        selectedIndex = selectedIdx,
+                        onSelected = { newIdx ->
+                            val prevMode = state.controllerVisibilityModeValues.value.getOrElse(selectedIdx) { "" }
+                            val newMode = state.controllerVisibilityModeValues.value.getOrElse(newIdx) { "" }
+                            state.selectedControllerVisibility.intValue = newIdx
+                            if (newMode != prevMode) {
+                                state.controllerVisibilityHideVirtual.value =
+                                    com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.defaultHideVirtualForMode(newMode)
+                            }
+                        }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(InputSurface)
+                        .border(1.dp, InputBorder, RoundedCornerShape(8.dp))
+                        .paneNavItem(
+                            cornerRadius = 8.dp,
+                            onActivate = { callbacks.onRescanControllerVisibility() },
+                            highlightColor = NavHighlight,
+                            tapToSelect = true
+                        )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.controller_visibility_rescan),
+                        color = AccentBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            SettingCheckbox(
+                label = stringResource(R.string.controller_visibility_hide_virtual_title),
+                checked = effectiveHideVirtual,
+                onCheckedChange = { state.controllerVisibilityHideVirtual.value = it },
+                enabled = hideVirtualEditable
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            SettingCheckbox(
+                label = stringResource(R.string.controller_visibility_never_override_title),
+                checked = state.controllerVisibilityNeverOverride.value,
+                onCheckedChange = { state.controllerVisibilityNeverOverride.value = it },
+                enabled = isCustom
+            )
+            Text(
+                text = stringResource(R.string.controller_visibility_never_override_summary),
+                color = TextDim,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(start = 26.dp, top = 1.dp)
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+    }
 
     SubsectionLabel(stringResource(R.string.common_ui_input_controls))
     Spacer(Modifier.height(8.dp))

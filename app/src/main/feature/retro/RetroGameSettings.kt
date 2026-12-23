@@ -160,6 +160,12 @@ class RetroSettingsState(
         shortcut.getExtra(RetroShortcuts.KEY_ADAPTIVE_STICKS)
             .ifEmpty { if (context != null && sysId != null) (if (RetroDefaults.adaptiveSticks(context, sysId)) "1" else "0") else "0" } == "1",
     )
+    private val initialControllerVisibility =
+        com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.loadShortcut(shortcut)
+    var controllerVisibilityMode by mutableStateOf(initialControllerVisibility?.mode ?: "")
+    var controllerVisibilityLabel by mutableStateOf(initialControllerVisibility?.label ?: "")
+    var controllerVisibilityHideVirtual by mutableStateOf(initialControllerVisibility?.hideVirtual ?: false)
+    var controllerVisibilityNeverOverride by mutableStateOf(initialControllerVisibility?.neverOverride ?: false)
     var hddImage by mutableStateOf(shortcut.getExtra(RetroShortcuts.KEY_HDD_IMAGE))
     var hddEnable by mutableStateOf(shortcut.getExtra(RetroShortcuts.KEY_HDD_ENABLE) == "1")
     var audio by mutableStateOf(
@@ -254,6 +260,15 @@ class RetroSettingsState(
         }
         shortcut.putExtra(RetroShortcuts.KEY_TOUCH_CONTROLS, if (touchControls) "1" else "0")
         shortcut.putExtra(RetroShortcuts.KEY_ADAPTIVE_STICKS, if (adaptiveSticks) "1" else "0")
+        com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.saveShortcut(
+            shortcut,
+            com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.ScopedConfig(
+                controllerVisibilityMode,
+                controllerVisibilityLabel,
+                controllerVisibilityHideVirtual,
+                controllerVisibilityNeverOverride,
+            ),
+        )
         shortcut.putExtra(RetroShortcuts.KEY_HDD_IMAGE, hddImage)
         shortcut.putExtra(RetroShortcuts.KEY_HDD_ENABLE, if (hddEnable) "1" else "0")
         shortcut.putExtra(RetroShortcuts.KEY_AUDIO, if (audio) "1" else "0")
@@ -2435,6 +2450,77 @@ private fun RetroInputSection(state: RetroSettingsState) {
             androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
         }
     var haptic by remember { mutableStateOf(prefs.getFloat("retro_haptic_strength", 0.4f)) }
+    var rescanTick by remember { mutableIntStateOf(0) }
+    val visOptions =
+        remember(state.controllerVisibilityMode, state.controllerVisibilityLabel, rescanTick) {
+            com.winlator.cmod.feature.settings.ControllerVisibilityUiHelper.buildOptions(
+                context = context,
+                scope = com.winlator.cmod.feature.settings.ControllerVisibilityUiHelper.Scope.GAME,
+                currentMode = state.controllerVisibilityMode,
+                currentLabel = state.controllerVisibilityLabel,
+            )
+        }
+    val selectedVisMode =
+        visOptions.modeValues.getOrElse(visOptions.selectedIndex) { "" }
+    val isVisCustom = selectedVisMode.isNotEmpty()
+    val hideVirtualEditable =
+        isVisCustom &&
+            com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.isHideVirtualEditable(
+                selectedVisMode,
+            )
+    val effectiveHideVirtual =
+        when {
+            !isVisCustom -> false
+            selectedVisMode == com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.MODE_NONE -> true
+            selectedVisMode == com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.MODE_VIRTUAL_ONLY -> false
+            else -> state.controllerVisibilityHideVirtual
+        }
+
+    RetroSettingGroup {
+        RetroGroupTitle(stringResource(R.string.controller_visibility_section))
+        RetroSettingDropdown(
+            label = stringResource(R.string.controller_visibility_title),
+            entries = visOptions.displayLabels,
+            selectedIndex = visOptions.selectedIndex,
+        ) { newIdx ->
+            val newMode = visOptions.modeValues.getOrElse(newIdx) { "" }
+            val newLabel = visOptions.rawLabels.getOrElse(newIdx) { "" }
+            if (newMode != state.controllerVisibilityMode) {
+                state.controllerVisibilityHideVirtual =
+                    com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.defaultHideVirtualForMode(
+                        newMode,
+                    )
+            }
+            state.controllerVisibilityMode = newMode
+            state.controllerVisibilityLabel = newLabel
+        }
+        if (hideVirtualEditable) {
+            RetroSettingSwitch(
+                label = stringResource(R.string.controller_visibility_hide_virtual_title),
+                checked = effectiveHideVirtual,
+                subtitle = stringResource(R.string.controller_visibility_hide_virtual_summary),
+                onCheckedChange = { state.controllerVisibilityHideVirtual = it },
+            )
+        }
+        if (isVisCustom) {
+            RetroSettingSwitch(
+                label = stringResource(R.string.controller_visibility_never_override_title),
+                checked = state.controllerVisibilityNeverOverride,
+                subtitle = stringResource(R.string.controller_visibility_never_override_summary),
+                onCheckedChange = { state.controllerVisibilityNeverOverride = it },
+            )
+        }
+        OutlinedButton(
+            onClick = { rescanTick++ },
+            border = BorderStroke(1.dp, InputBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentBlue),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Text(stringResource(R.string.controller_visibility_rescan), fontSize = ValueSize)
+        }
+    }
+    Spacer(Modifier.height(ItemGap))
+
     val ps2 = state.system?.isExternal == true
     val ps2Prefs = if (ps2) remember(context) { context.getSharedPreferences("ARMSX2", android.content.Context.MODE_PRIVATE) } else null
     var ps2Ver by remember { androidx.compose.runtime.mutableIntStateOf(0) }

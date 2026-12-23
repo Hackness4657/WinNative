@@ -141,6 +141,7 @@ import com.winlator.cmod.runtime.audio.alsaserver.ALSAClient;
 import com.winlator.cmod.runtime.input.ControllerAssignmentDialog;
 import com.winlator.cmod.runtime.input.controls.ControlsProfile;
 import com.winlator.cmod.runtime.input.controls.ControllerManager;
+import com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy;
 import com.winlator.cmod.runtime.input.controls.ExternalController;
 import com.winlator.cmod.runtime.input.controls.FakeInputWriter;
 import com.winlator.cmod.runtime.input.controls.GestureProfile;
@@ -188,6 +189,7 @@ import com.winlator.cmod.runtime.display.xserver.Property;
 import com.winlator.cmod.runtime.display.xserver.ScreenInfo;
 import com.winlator.cmod.runtime.display.xserver.Window;
 import com.winlator.cmod.runtime.display.xserver.WindowManager;
+import com.winlator.cmod.runtime.display.xserver.XKeycode;
 import com.winlator.cmod.runtime.display.xserver.XServer;
 
 import org.json.JSONArray;
@@ -360,9 +362,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     };
     private OnExtractFileListener onExtractFileListener;
     private WinHandler winHandler;
+    private ControllerVisibilityPolicy.EffectivePolicy controllerVisibilityPolicy =
+            ControllerVisibilityPolicy.EffectivePolicy.unrestricted();
     private com.winlator.cmod.runtime.input.controls.SteamControllerBackend steamControllerBackend;
     private boolean steamControllerSessionReady;
     private ComposeView controllerTestComposeView;
+    private ComposeView zhuyinInputComposeView;
     private final ExternalController controllerTestController = new ExternalController();
     private boolean controllerTestGuideDown = false;
     private boolean steamInputForeground = false;
@@ -2244,6 +2249,16 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         // Only sample per-frame stats when recording to file is on; nothing else consumes them.
         if (recordToFile) perfController.start(shortcut, container, recordToFile);
 
+        controllerVisibilityPolicy = ControllerVisibilityPolicy.resolve(this, container, shortcut);
+        if (winHandler != null) {
+            winHandler.setControllerVisibilityPolicy(controllerVisibilityPolicy);
+            controller = winHandler.getCurrentController();
+        }
+        Log.i(TAG, "Controller visibility policy: mode=" + controllerVisibilityPolicy.mode
+                + " hideVirtual=" + controllerVisibilityPolicy.hideVirtual
+                + " source=" + controllerVisibilityPolicy.source
+                + " protected=" + controllerVisibilityPolicy.protectedFromOverride);
+
         int numControllers = 1;
         if (shortcut != null) {
             try {
@@ -2252,11 +2267,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 numControllers = 1;
             }
         }
-        numControllers = Math.max(1, Math.min(numControllers, 4));
-        for (int i = 0; i < numControllers; i++) {
-            try {
-                new File(devInputDir, "event" + i).createNewFile();
-            } catch (Exception e) {
+        numControllers = controllerVisibilityPolicy.getMaxVisibleSlots(numControllers);
+        if (controllerVisibilityPolicy.shouldPrecreateEmptySlots()) {
+            for (int i = 0; i < numControllers; i++) {
+                try {
+                    new File(devInputDir, "event" + i).createNewFile();
+                } catch (Exception e) {
+                }
             }
         }
 
@@ -3818,6 +3835,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             }
         } catch (Exception e) {
             Log.w("XServerLeakCheck", "Failed to cancel active touches during " + trigger, e);
+        }
+
+        try {
+            hideZhuyinInputBar();
+        } catch (Exception e) {
+            Log.w("XServerLeakCheck", "Failed to dismiss Zhuyin input bar during " + trigger, e);
         }
     }
 
@@ -7054,9 +7077,18 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 }
                 break;
             case R.id.main_menu_keyboard:
+                if (!waylandMode && touchpadView != null) {
+                    touchpadView.setFocusable(true);
+                    touchpadView.setFocusableInTouchMode(true);
+                    touchpadView.requestFocus();
+                }
                 AppUtils.showKeyboard(this);
                 if (waylandSession != null) waylandSession.onUserToggledKeyboard();
                 closeDrawerMenu();
+                break;
+            case R.id.main_menu_zhuyin_input:
+                closeDrawerMenu();
+                toggleZhuyinInputBar();
                 break;
             case R.id.main_menu_controller_manager:
                 ControllerAssignmentDialog.show(this, winHandler);
@@ -8198,6 +8230,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 guestProgramLauncherComponent.setContainer(this.container);
                 guestProgramLauncherComponent.setWineInfo(this.wineInfo);
                 guestProgramLauncherComponent.setWaylandMode(waylandMode);
+                guestProgramLauncherComponent.setControllerVisibilityPolicy(controllerVisibilityPolicy);
 
                 GameFixes.applyForLaunch(container, shortcut);
 
@@ -9506,6 +9539,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
         globalCursorSpeed = preferences.getFloat("cursor_speed", 1.0f);
         touchpadView = new TouchpadView(this, xServer, timeoutHandler, hideControlsRunnable);
+        touchpadView.setOnImeTextCommit(text -> {
+            deliverChineseText(
+                    text,
+                    com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode.DIRECT,
+                    false);
+            return kotlin.Unit.INSTANCE;
+        });
         touchpadView.setTouchscreenSink((action, rawX, rawY) ->
                 waylandSession != null && waylandSession.sendTouch(action, rawX, rawY));
         touchpadView.setTapToClickEnabled(isTapToClickEnabled);
@@ -10753,6 +10793,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (isSteamControllerShadowEvent(event.getDevice())) return true;
+        if (zhuyinInputComposeView != null && !ExternalController.isGameController(event.getDevice())) {
+            return super.dispatchKeyEvent(event);
+        }
         // A held guide button repeats; only a fresh press may close the menu it opened.
         boolean freshKey = event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_MODE || event.getRepeatCount() == 0;
         if (ExternalController.isGameController(event.getDevice())
@@ -10960,6 +11003,111 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         controllerTestComposeView = null;
         refreshSteamControllerInput();
+    }
+
+    private void toggleZhuyinInputBar() {
+        if (zhuyinInputComposeView != null) {
+            hideZhuyinInputBar();
+        } else {
+            showZhuyinInputBar();
+        }
+    }
+
+    private void showZhuyinInputBar() {
+        if (zhuyinInputComposeView != null) return;
+        android.view.ViewGroup root = findViewById(android.R.id.content);
+        if (root == null) return;
+        ComposeView view = new ComposeView(this);
+        ZhuyinOverlayHost.attach(
+                view,
+                this,
+                new ZhuyinOverlayHost.Callback() {
+                    @Override
+                    public void onSendText(
+                            String text,
+                            com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode deliveryMode,
+                            boolean pressEnter) {
+                        deliverChineseText(text, deliveryMode, pressEnter);
+                    }
+
+                    @Override
+                    public void onDismiss() {
+                        hideZhuyinInputBar();
+                    }
+                });
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.TOP);
+        root.addView(view, params);
+        zhuyinInputComposeView = view;
+    }
+
+    private void hideZhuyinInputBar() {
+        if (zhuyinInputComposeView == null) return;
+        AppUtils.hideKeyboard(zhuyinInputComposeView);
+        android.view.ViewParent parent = zhuyinInputComposeView.getParent();
+        if (parent instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) parent).removeView(zhuyinInputComposeView);
+        }
+        zhuyinInputComposeView = null;
+    }
+
+    private void deliverChineseText(
+            String text,
+            com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode deliveryMode,
+            boolean pressEnter) {
+        final boolean hasText = text != null && !text.isEmpty();
+        final boolean usePaste =
+                deliveryMode == com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode.CLIPBOARD_PASTE;
+        final Handler activeHandler = handler != null ? handler : new Handler(Looper.getMainLooper());
+
+        if (waylandMode && waylandSession != null) {
+            if (hasText) {
+                if (usePaste) {
+                    waylandSession.pasteText(text);
+                } else {
+                    waylandSession.commitText(text);
+                }
+            }
+            if (pressEnter) {
+                long delayMs = hasText ? (usePaste ? 110L : 25L) : 0L;
+                activeHandler.postDelayed(
+                        () -> {
+                            // Linux evdev KEY_ENTER = 28
+                            com.winlator.cmod.runtime.display.wayland.WaylandCompositor.nativeSendKey(28, 1);
+                            activeHandler.postDelayed(
+                                    () ->
+                                            com.winlator.cmod.runtime.display.wayland.WaylandCompositor
+                                                    .nativeSendKey(28, 0),
+                                    20L);
+                        },
+                        delayMs);
+            }
+            return;
+        }
+
+        if (xServer == null) return;
+        if (usePaste) {
+            if (hasText) {
+                xServer.pasteText(this, text);
+            }
+            if (pressEnter) {
+                long delayMs = hasText ? 120L : 0L;
+                activeHandler.postDelayed(
+                        () -> {
+                            xServer.injectKeyPress(XKeycode.KEY_ENTER);
+                            activeHandler.postDelayed(() -> xServer.injectKeyRelease(XKeycode.KEY_ENTER), 20L);
+                        },
+                        delayMs);
+            }
+        } else {
+            String payload = hasText ? (pressEnter ? text + "\n" : text) : (pressEnter ? "\n" : "");
+            if (!payload.isEmpty()) {
+                xServer.injectUnicodeText(payload);
+            }
+        }
     }
 
     private void publishControllerTestSnapshot(android.view.InputDevice device) {

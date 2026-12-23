@@ -66,10 +66,10 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         view.setFocusableInTouchMode(false);
     }
 
-    /** IME text mode: only once a program has both enabled text input AND placed a caret. Without
-     *  the caret (winewayland enables for every focused window) the keyboard stays in key mode, so
-     *  a game gets key events, not IME strings. */
-    boolean textMode() { return textActive && caretKnown; }
+    /** IME text mode: active when a program has both enabled text input AND placed a caret, OR
+     *  when the user explicitly toggled the soft keyboard while a program accepts text input
+     *  (e.g. Proton 11 winewayland.drv game text fields that omit caret rects). */
+    boolean textMode() { return textActive && (caretKnown || userForced); }
 
     public void start() { WaylandCompositor.setTextInputListener(this); }
 
@@ -79,8 +79,16 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
     public void onUserToggledKeyboard() {
         userForced = !userForced;
         autoShown = false;
-        if (userForced && textMode() && !view.hasFocus()) takeFocus();
-        else if (!userForced && !autoShown) giveFocusBack();
+        if (userForced && textMode()) {
+            if (!view.hasFocus()) takeFocus();
+            if (imm != null) {
+                imm.restartInput(view);
+                imm.showSoftInput(view, 0);
+            }
+        } else if (!userForced && !autoShown) {
+            giveFocusBack();
+            if (imm != null) imm.restartInput(view);
+        }
     }
 
     private boolean hardwareKeyboardPresent() {

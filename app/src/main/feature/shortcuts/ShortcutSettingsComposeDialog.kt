@@ -248,6 +248,13 @@ class ShortcutSettingsComposeDialog private constructor(
                 dismiss()
             }
 
+            override fun onRescanControllerVisibility() {
+                val idx = state.selectedControllerVisibility.intValue
+                val currentMode = state.controllerVisibilityModeValues.value.getOrNull(idx)
+                val currentLabel = state.controllerVisibilityRawLabels.value.getOrNull(idx)
+                refreshControllerVisibilityOptions(currentMode, currentLabel)
+            }
+
             override fun onAddToHomeScreen() {
                 val result = if (fragment != null) {
                     fragment.addShortcutToScreen(shortcut)
@@ -415,6 +422,10 @@ class ShortcutSettingsComposeDialog private constructor(
         state.shortcutExclusiveXInput.value = shortcut.getExtra("exclusiveXInput", "").let {
             if (it.isEmpty()) container.isExclusiveXInput() else it == "1"
         }
+        val shortcutVis = com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.loadShortcut(shortcut)
+        refreshControllerVisibilityOptions(shortcutVis?.mode, shortcutVis?.label)
+        state.controllerVisibilityHideVirtual.value = shortcutVis?.hideVirtual ?: false
+        state.controllerVisibilityNeverOverride.value = shortcutVis?.neverOverride ?: false
         state.simTouchScreen.value = shortcut.getExtra("simTouchScreen", "0") == "1"
         state.screenTouchMode.intValue = shortcut.getExtra(
             "screenTouchMode",
@@ -500,6 +511,33 @@ class ShortcutSettingsComposeDialog private constructor(
 
         // Env Vars
         loadEnvVars()
+    }
+
+    private fun refreshControllerVisibilityOptions(selectedMode: String?, selectedLabel: String?) {
+        val options =
+            com.winlator.cmod.feature.settings.ControllerVisibilityUiHelper.buildOptions(
+                context = context,
+                scope = com.winlator.cmod.feature.settings.ControllerVisibilityUiHelper.Scope.GAME,
+                currentMode = selectedMode,
+                currentLabel = selectedLabel,
+            )
+        state.controllerVisibilityModeValues.value = options.modeValues
+        state.controllerVisibilityEntries.value = options.displayLabels
+        state.controllerVisibilityRawLabels.value = options.rawLabels
+        state.selectedControllerVisibility.intValue = options.selectedIndex
+    }
+
+    private fun buildControllerVisibilityConfig():
+        com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.ScopedConfig {
+        val idx = state.selectedControllerVisibility.intValue
+        val mode = state.controllerVisibilityModeValues.value.getOrElse(idx) { "" }
+        val label = state.controllerVisibilityRawLabels.value.getOrElse(idx) { "" }
+        return com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.ScopedConfig(
+            mode,
+            label,
+            state.controllerVisibilityHideVirtual.value,
+            state.controllerVisibilityNeverOverride.value,
+        )
     }
 
     private fun loadResourceArrays() {
@@ -1379,6 +1417,11 @@ class ShortcutSettingsComposeDialog private constructor(
                     InputControlsView.EXTRA_ADAPTIVE_JOYSTICKS,
                     DeviceProfileSettings.adaptiveJoysticksDefaultExtra(context),
                 ),
+            )
+
+            com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.saveShortcut(
+                shortcut,
+                buildControllerVisibilityConfig()
             )
 
             // Touchscreen mode

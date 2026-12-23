@@ -381,6 +381,169 @@ public class XServer {
     sinkKey(xKeycode, false);
   }
 
+  private static final int UNICODE_KEYCODE_START = 140;
+  private static final int UNICODE_KEYCODE_POOL_SIZE = 96;
+  private static final int UNICODE_BATCH_LIMIT = 32;
+  private static final long MAPPING_NOTIFY_SETTLE_MS = 35L;
+  private static final long UNICODE_KEY_HOLD_MS = 8L;
+  private static final long CLIPBOARD_PASTE_DELAY_MS = 45L;
+
+  private final java.util.concurrent.ExecutorService textInputExecutor =
+      java.util.concurrent.Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "XServerUnicodeInput");
+            t.setDaemon(true);
+            return t;
+          });
+  private int unicodeKeycodeCursor = 0;
+
+  public void setHostClipboardText(String text) {
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER)) {
+      selectionManager.setHostClipboardText(text, windowManager.rootWindow);
+    }
+  }
+
+  /**
+   * Injects arbitrary Unicode text (including Traditional Chinese) into the focused X11 window
+   * using a rotating pool of unused X11 keycodes mapped to standard X11 Unicode keysyms
+   * ({@code 0x01000000 | codePoint}), compatible with Proton 11.0-2's {@code winex11.drv}.
+   */
+  public void injectUnicodeText(String text) {
+    if (text == null || text.isEmpty()) return;
+    textInputExecutor.execute(() -> injectUnicodeTextBlocking(text));
+  }
+
+  /**
+   * Syncs {@code text} to both Android's clipboard and XServer's standard X11 {@code CLIPBOARD}
+   * selection, then injects {@code Ctrl+V} so games in Proton 11.0-2 X11 paste Traditional Chinese
+   * reliably even if they ignore synthetic keymap changes.
+   */
+  public void pasteText(android.content.Context context, String text) {
+    if (text == null || text.isEmpty()) return;
+    if (context != null) {
+      try {
+        android.content.ClipboardManager cm =
+            (android.content.ClipboardManager)
+                context.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+          cm.setPrimaryClip(android.content.ClipData.newPlainText("WinNative", text));
+        }
+      } catch (Exception ignored) {
+      }
+    }
+    setHostClipboardText(text);
+    textInputExecutor.execute(
+        () -> {
+          try {
+            Thread.sleep(CLIPBOARD_PASTE_DELAY_MS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+          }
+          injectKeyPress(XKeycode.KEY_CTRL_L);
+          try {
+            Thread.sleep(10L);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            injectKeyRelease(XKeycode.KEY_CTRL_L);
+            return;
+          }
+          injectKeyPress(XKeycode.KEY_V);
+          try {
+            Thread.sleep(20L);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          injectKeyRelease(XKeycode.KEY_V);
+          injectKeyRelease(XKeycode.KEY_CTRL_L);
+          if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+        });
+  }
+
+  private void injectUnicodeTextBlocking(String text) {
+    final int len = text.length();
+    int[] batchKeysyms = new int[UNICODE_BATCH_LIMIT];
+    int batchSize = 0;
+
+    for (int offset = 0; offset < len; ) {
+      int cp = text.codePointAt(offset);
+      offset += Character.charCount(cp);
+
+      if (cp == '\r') {
+        continue;
+      }
+      if (cp == '\n' || cp == '\t' || cp == '\b') {
+        if (batchSize > 0) {
+          flushUnicodeBatch(batchKeysyms, batchSize);
+          batchSize = 0;
+        }
+        XKeycode special =
+            cp == '\n'
+                ? XKeycode.KEY_ENTER
+                : (cp == '\t' ? XKeycode.KEY_TAB : XKeycode.KEY_BKSP);
+        injectKeyPress(special);
+        sleepQuietly(UNICODE_KEY_HOLD_MS);
+        injectKeyRelease(special);
+        continue;
+      }
+
+      int keysym = Keyboard.unicodeCodePointToKeysym(cp);
+      if (keysym == 0) continue;
+
+      batchKeysyms[batchSize++] = keysym;
+      if (batchSize == UNICODE_BATCH_LIMIT) {
+        flushUnicodeBatch(batchKeysyms, batchSize);
+        batchSize = 0;
+      }
+    }
+    if (batchSize > 0) {
+      flushUnicodeBatch(batchKeysyms, batchSize);
+    }
+  }
+
+  private void flushUnicodeBatch(int[] keysyms, int count) {
+    if (count <= 0) return;
+
+    int startOffset = unicodeKeycodeCursor;
+    if (startOffset + count > UNICODE_KEYCODE_POOL_SIZE) {
+      startOffset = 0;
+    }
+    int firstCode = UNICODE_KEYCODE_START + startOffset;
+    unicodeKeycodeCursor = (startOffset + count) % UNICODE_KEYCODE_POOL_SIZE;
+
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+      for (int i = 0; i < count; i++) {
+        byte kc = (byte) (firstCode + i);
+        keyboard.setKeysyms(kc, keysyms[i], keysyms[i]);
+      }
+      inputDeviceManager.sendKeyboardMappingNotify((byte) firstCode, count);
+    }
+
+    sleepQuietly(MAPPING_NOTIFY_SETTLE_MS);
+
+    for (int i = 0; i < count; i++) {
+      byte kc = (byte) (firstCode + i);
+      int ks = keysyms[i];
+      try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+        keyboard.setKeyPress(kc, ks);
+      }
+      sleepQuietly(UNICODE_KEY_HOLD_MS);
+      try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+        keyboard.setKeyRelease(kc);
+      }
+      if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+    }
+  }
+
+  private static void sleepQuietly(long ms) {
+    if (ms <= 0) return;
+    try {
+      Thread.sleep(ms);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   private void registerExtension(Extension ext, int[] nextEventId, int[] nextErrorId) {
     if (ext.getNumEvents() > 0) {
       ext.setFirstEventId((byte) nextEventId[0]);
