@@ -114,7 +114,20 @@ jobs:
               -storepass dummypass -keypass dummypass \
               -dname "CN=CI, OU=CI, O=CI, L=CI, ST=CI, C=US"
           fi
-          ./gradlew :app:${{ matrix.flavor.gradleTask }} --build-cache --parallel -x lint
+          set +e
+          ./gradlew :app:${{ matrix.flavor.gradleTask }} --build-cache --parallel -x lint 2>&1 | tee gradle.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            err_lines=$(grep -E "(^e: |error:|FAILURE:|What went wrong|Caused by:|Execution failed)" gradle.log | tail -n 30 || true)
+            if [ -z "$err_lines" ]; then
+              err_lines=$(tail -n 30 gradle.log)
+            fi
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done <<< "$err_lines"
+            exit "$rc"
+          fi
 
       - name: Prepare APK for upload
         id: package
@@ -138,3 +151,52 @@ jobs:
           retention-days: 30
           if-no-files-found: error
           compression-level: 0
+
+  publish_release:
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download built APKs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          safe_ref=$(printf '%s' "$REF_NAME" | tr '/[:space:]' '-' | tr -cd 'A-Za-z0-9._-')
+          for variant in Standard Ludashi Pubg Antutu; do
+            gh run download "$GITHUB_RUN_ID" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name "WinNative-${safe_ref}-${variant}" \
+              --dir release-assets
+          done
+          ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat <<'EOF' > release-notes.md
+          ## WinNative 自訂 Fork 版本
+
+          ### 新增功能
+          - **遊戲可見手把過濾（支援 Proton 11.0-2）**：支援全域 / 容器 / 單一遊戲（含 Retro）三層獨立設定，可指定僅讓遊戲看到單一實體手把、僅虛擬手把、全部手把或全部隱藏（含隱藏虛擬觸控手把）；全域可切換是否覆蓋獨立設定，且獨立設定提供「**獨立設定永遠不被覆蓋**」保護選項。
+          - **繁體中文注音輸入與文字送達遊戲文字欄（支援 Proton 11.0-2）**：修正 X11 Unicode keysym 映射與 `CLIPBOARD` 剪貼簿協定、支援 Wayland IME 與系統注音鍵盤，並於遊戲側邊選單新增浮動「**中文／注音輸入**」列（內建標準大千注音詞庫與螢幕注音鍵盤，支援直接輸入與 `Ctrl+V` 貼上模式切換及 `+Enter`）。
+          EOF
+
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$TAG_NAME" release-assets/*.apk \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "WinNative ${TAG_NAME}" \
+              --notes-file release-notes.md
+          fi
+
