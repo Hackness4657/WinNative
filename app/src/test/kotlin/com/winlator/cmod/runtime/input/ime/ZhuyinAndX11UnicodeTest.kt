@@ -97,4 +97,21 @@ class ZhuyinAndX11UnicodeTest {
             assertEquals(1, cand.codePointCount(0, cand.length))
         }
     }
+
+    @Test
+    fun asciiUppercaseAndShiftedSymbolsMapToRealHardwareKeycodes() {
+        assertEquals(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_A, Keyboard.asciiToXKeycode('A'.code))
+        assertTrue(Keyboard.isAsciiShifted('A'.code))
+        assertEquals(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_A, Keyboard.asciiToXKeycode('a'.code))
+        assertFalse(Keyboard.isAsciiShifted('a'.code))
+        assertEquals(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_Z, Keyboard.asciiToXKeycode('Z'.code))
+        assertTrue(Keyboard.isAsciiShifted('Z'.code))
+        assertEquals(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_1, Keyboard.asciiToXKeycode('!'.code))
+        assertTrue(Keyboard.isAsciiShifted('!'.code))
+        assertEquals(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_2, Keyboard.asciiToXKeycode('@'.code))
+        assertTrue(Keyboard.isAsciiShifted('@'.code))
+        assertEquals(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_SPACE, Keyboard.asciiToXKeycode(' '.code))
+        assertFalse(Keyboard.isAsciiShifted(' '.code))
+        assertEquals(null, Keyboard.asciiToXKeycode('你'.code))
+    }
 }

@@ -188,6 +188,7 @@ jobs:
           ### 新增功能
           - **遊戲可見手把過濾（支援 Proton 11.0-2）**：支援全域 / 容器 / 單一遊戲（含 Retro）三層獨立設定，可指定僅讓遊戲看到單一實體手把、僅虛擬手把、全部手把或全部隱藏（含隱藏虛擬觸控手把）；全域可切換是否覆蓋獨立設定，且獨立設定提供「**獨立設定永遠不被覆蓋**」保護選項；並支援 P1/P2 手把休眠喚醒記憶原槽位與指定單一手把休眠保留 P1 節點不斷線。
           - **繁體中文注音輸入與文字送達遊戲文字欄（支援 Proton 11.0-2）**：修正 X11 Unicode keysym 映射與 `CLIPBOARD` 剪貼簿協定、支援 Wayland IME 與系統注音鍵盤，並於遊戲側邊選單新增浮動「**中文／注音輸入**」列（內建標準大千注音詞庫與螢幕注音鍵盤，支援直接輸入與 `Ctrl+V` 貼上模式切換及 `+Enter`）。
+          - **修正英文大寫（Shift / Caps Lock）輸入問題**：ASCII 英數與符號改走實體 X11 Keycode + `Shift` 按鍵送出（僅中文與非 ASCII 走 Unicode keysym 動態映射），補齊 `GetModifierMapping` 與 `Caps Lock` / `Num Lock` keysym 及正確的 Caps Lock 放開事件，並在內建注音列支援按住 Shift 或 Caps Lock 直接輸入大寫英文。
           EOF
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

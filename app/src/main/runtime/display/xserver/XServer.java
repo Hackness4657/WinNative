@@ -487,6 +487,29 @@ public class XServer {
         continue;
       }
 
+      if (cp >= 0x20 && cp <= 0x7E) {
+        XKeycode asciiKey = Keyboard.asciiToXKeycode(cp);
+        if (asciiKey != null) {
+          if (batchSize > 0) {
+            flushUnicodeBatch(batchKeysyms, batchSize);
+            batchSize = 0;
+          }
+          boolean shifted = Keyboard.isAsciiShifted(cp);
+          boolean isLetter = (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+          boolean capsOn = false;
+          if (isLetter) {
+            try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
+              capsOn =
+                  keyboard.getModifiersMask().isSet(
+                      Keyboard.getModifierFlag(XKeycode.KEY_CAPS_LOCK.id));
+            }
+          }
+          boolean needShift = isLetter ? (shifted ^ capsOn) : shifted;
+          injectAsciiKeystroke(asciiKey, needShift);
+          continue;
+        }
+      }
+
       int keysym = Keyboard.unicodeCodePointToKeysym(cp);
       if (keysym == 0) continue;
 
@@ -499,6 +522,36 @@ public class XServer {
     if (batchSize > 0) {
       flushUnicodeBatch(batchKeysyms, batchSize);
     }
+  }
+
+  private void injectAsciiKeystroke(XKeycode keycode, boolean needShift) {
+    boolean alreadyShifted;
+    try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
+      alreadyShifted =
+          keyboard.getModifiersMask().isSet(Keyboard.getModifierFlag(XKeycode.KEY_SHIFT_L.id));
+    }
+    boolean pressedShift = false;
+    boolean releasedShiftTemporarily = false;
+    if (needShift && !alreadyShifted) {
+      injectKeyPress(XKeycode.KEY_SHIFT_L);
+      pressedShift = true;
+      sleepQuietly(6L);
+    } else if (!needShift && alreadyShifted) {
+      injectKeyRelease(XKeycode.KEY_SHIFT_L);
+      releasedShiftTemporarily = true;
+      sleepQuietly(6L);
+    }
+    injectKeyPress(keycode);
+    sleepQuietly(UNICODE_KEY_HOLD_MS);
+    injectKeyRelease(keycode);
+    if (pressedShift) {
+      sleepQuietly(4L);
+      injectKeyRelease(XKeycode.KEY_SHIFT_L);
+    } else if (releasedShiftTemporarily) {
+      sleepQuietly(4L);
+      injectKeyPress(XKeycode.KEY_SHIFT_L);
+    }
+    if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
   }
 
   private void flushUnicodeBatch(int[] keysyms, int count) {

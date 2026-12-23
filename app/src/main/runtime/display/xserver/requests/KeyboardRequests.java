@@ -8,6 +8,7 @@ import com.winlator.cmod.runtime.display.connector.XOutputStream;
 import com.winlator.cmod.runtime.display.connector.XStreamLock;
 import com.winlator.cmod.runtime.display.xserver.Keyboard;
 import com.winlator.cmod.runtime.display.xserver.XClient;
+import com.winlator.cmod.runtime.display.xserver.XKeycode;
 import com.winlator.cmod.runtime.display.xserver.errors.XRequestError;
 import java.io.IOException;
 
@@ -40,12 +41,29 @@ public abstract class KeyboardRequests {
       XClient client, XInputStream inputStream, XOutputStream outputStream)
       throws IOException, XRequestError {
     try (XStreamLock lock = outputStream.lock()) {
+      final byte keycodesPerModifier = 2;
       outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-      outputStream.writeByte((byte) 1);
+      outputStream.writeByte(keycodesPerModifier);
       outputStream.writeShort(client.getSequenceNumber());
-      outputStream.writeInt(2);
+      outputStream.writeInt(4); // 8 modifiers * 2 keycodes = 16 bytes = 4 words
       outputStream.writePad(24);
-      outputStream.writePad(8);
+      // Shift
+      outputStream.writeByte(XKeycode.KEY_SHIFT_L.id);
+      outputStream.writeByte(XKeycode.KEY_SHIFT_R.id);
+      // Lock (Caps Lock)
+      outputStream.writeByte(XKeycode.KEY_CAPS_LOCK.id);
+      outputStream.writeByte((byte) 0);
+      // Control
+      outputStream.writeByte(XKeycode.KEY_CTRL_L.id);
+      outputStream.writeByte(XKeycode.KEY_CTRL_R.id);
+      // Mod1 (Alt)
+      outputStream.writeByte(XKeycode.KEY_ALT_L.id);
+      outputStream.writeByte(XKeycode.KEY_ALT_R.id);
+      // Mod2 (Num Lock)
+      outputStream.writeByte(XKeycode.KEY_NUM_LOCK.id);
+      outputStream.writeByte((byte) 0);
+      // Mod3, Mod4, Mod5
+      outputStream.writePad(6);
     }
   }
 }

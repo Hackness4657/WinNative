@@ -64,15 +64,158 @@ public class Keyboard {
     return 0;
   }
 
+  public static XKeycode asciiToXKeycode(int codePoint) {
+    if (codePoint >= 'a' && codePoint <= 'z') {
+      return letterToXKeycode(codePoint - 'a');
+    }
+    if (codePoint >= 'A' && codePoint <= 'Z') {
+      return letterToXKeycode(codePoint - 'A');
+    }
+    switch (codePoint) {
+      case ' ':
+        return XKeycode.KEY_SPACE;
+      case '0':
+      case ')':
+        return XKeycode.KEY_0;
+      case '1':
+      case '!':
+        return XKeycode.KEY_1;
+      case '2':
+      case '@':
+        return XKeycode.KEY_2;
+      case '3':
+      case '#':
+        return XKeycode.KEY_3;
+      case '4':
+      case '$':
+        return XKeycode.KEY_4;
+      case '5':
+      case '%':
+        return XKeycode.KEY_5;
+      case '6':
+      case '^':
+        return XKeycode.KEY_6;
+      case '7':
+      case '&':
+        return XKeycode.KEY_7;
+      case '8':
+      case '*':
+        return XKeycode.KEY_8;
+      case '9':
+      case '(':
+        return XKeycode.KEY_9;
+      case '-':
+      case '_':
+        return XKeycode.KEY_MINUS;
+      case '=':
+      case '+':
+        return XKeycode.KEY_EQUAL;
+      case '[':
+      case '{':
+        return XKeycode.KEY_BRACKET_LEFT;
+      case ']':
+      case '}':
+        return XKeycode.KEY_BRACKET_RIGHT;
+      case '\\':
+      case '|':
+        return XKeycode.KEY_BACKSLASH;
+      case ';':
+      case ':':
+        return XKeycode.KEY_SEMICOLON;
+      case '\'':
+      case '"':
+        return XKeycode.KEY_APOSTROPHE;
+      case ',':
+      case '<':
+        return XKeycode.KEY_COMMA;
+      case '.':
+      case '>':
+        return XKeycode.KEY_PERIOD;
+      case '/':
+      case '?':
+        return XKeycode.KEY_SLASH;
+      case '`':
+      case '~':
+        return XKeycode.KEY_GRAVE;
+      default:
+        return null;
+    }
+  }
+
+  public static boolean isAsciiShifted(int codePoint) {
+    if (codePoint >= 'A' && codePoint <= 'Z') return true;
+    switch (codePoint) {
+      case '!':
+      case '@':
+      case '#':
+      case '$':
+      case '%':
+      case '^':
+      case '&':
+      case '*':
+      case '(':
+      case ')':
+      case '_':
+      case '+':
+      case '{':
+      case '}':
+      case '|':
+      case ':':
+      case '"':
+      case '<':
+      case '>':
+      case '?':
+      case '~':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private static XKeycode letterToXKeycode(int index) {
+    switch (index) {
+      case 0: return XKeycode.KEY_A;
+      case 1: return XKeycode.KEY_B;
+      case 2: return XKeycode.KEY_C;
+      case 3: return XKeycode.KEY_D;
+      case 4: return XKeycode.KEY_E;
+      case 5: return XKeycode.KEY_F;
+      case 6: return XKeycode.KEY_G;
+      case 7: return XKeycode.KEY_H;
+      case 8: return XKeycode.KEY_I;
+      case 9: return XKeycode.KEY_J;
+      case 10: return XKeycode.KEY_K;
+      case 11: return XKeycode.KEY_L;
+      case 12: return XKeycode.KEY_M;
+      case 13: return XKeycode.KEY_N;
+      case 14: return XKeycode.KEY_O;
+      case 15: return XKeycode.KEY_P;
+      case 16: return XKeycode.KEY_Q;
+      case 17: return XKeycode.KEY_R;
+      case 18: return XKeycode.KEY_S;
+      case 19: return XKeycode.KEY_T;
+      case 20: return XKeycode.KEY_U;
+      case 21: return XKeycode.KEY_V;
+      case 22: return XKeycode.KEY_W;
+      case 23: return XKeycode.KEY_X;
+      case 24: return XKeycode.KEY_Y;
+      case 25: return XKeycode.KEY_Z;
+      default: return null;
+    }
+  }
+
+  private boolean syntheticShiftDown = false;
+
   public void setKeyPress(byte keycode, int keysym) {
     if (isModifierSticky(keycode)) {
-      if (pressedKeys.contains(keycode)) {
-        pressedKeys.remove(keycode);
-        modifiersMask.unset(getModifierFlag(keycode));
-        triggerOnKeyRelease(keycode);
-      } else {
+      if (!pressedKeys.contains(keycode)) {
         pressedKeys.add(keycode);
-        modifiersMask.set(getModifierFlag(keycode));
+        int flag = getModifierFlag(keycode);
+        if (modifiersMask.isSet(flag)) {
+          modifiersMask.unset(flag);
+        } else {
+          modifiersMask.set(flag);
+        }
         triggerOnKeyPress(keycode, keysym);
       }
     } else if (!pressedKeys.contains(keycode)) {
@@ -83,9 +226,11 @@ public class Keyboard {
   }
 
   public void setKeyRelease(byte keycode) {
-    if (!isModifierSticky(keycode) && pressedKeys.contains(keycode)) {
+    if (pressedKeys.contains(keycode)) {
       pressedKeys.remove(keycode);
-      if (isModifier(keycode)) modifiersMask.unset(getModifierFlag(keycode));
+      if (isModifier(keycode) && !isModifierSticky(keycode)) {
+        modifiersMask.unset(getModifierFlag(keycode));
+      }
       triggerOnKeyRelease(keycode);
     }
   }
@@ -150,23 +295,51 @@ public class Keyboard {
       XKeycode xKeycode = keycodeMap[keyCode];
       if (xKeycode == null) return false;
 
+      boolean isShiftKey =
+          keyCode == KeyEvent.KEYCODE_SHIFT_LEFT || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT;
+      boolean isLockKey =
+          keyCode == KeyEvent.KEYCODE_CAPS_LOCK || keyCode == KeyEvent.KEYCODE_NUM_LOCK;
+
       if (action == KeyEvent.ACTION_DOWN) {
+        if (isShiftKey || isLockKey) {
+          if (isShiftKey) syntheticShiftDown = false;
+          xServer.injectKeyPress(xKeycode, 0);
+          return true;
+        }
         int unicodeChar = xKeycode != XKeycode.KEY_ENTER ? event.getUnicodeChar() : 0;
         if (unicodeChar > 0xFF) {
           xServer.injectUnicodeText(new String(Character.toChars(unicodeChar)));
           return true;
         }
-        boolean shiftPressed =
-            event.isShiftPressed()
-                || keyCode == KeyEvent.KEYCODE_AT
-                || keyCode == KeyEvent.KEYCODE_STAR
-                || keyCode == KeyEvent.KEYCODE_POUND
-                || keyCode == KeyEvent.KEYCODE_PLUS;
-        if (shiftPressed) xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+        boolean isLetter = keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z;
+        boolean shiftNeeded;
+        if (isLetter) {
+          boolean wantsUpper =
+              (unicodeChar >= 'A' && unicodeChar <= 'Z')
+                  || (event.isShiftPressed() ^ event.isCapsLockOn());
+          boolean xCapsOn = modifiersMask.isSet(getModifierFlag(XKeycode.KEY_CAPS_LOCK.id));
+          shiftNeeded = wantsUpper ^ xCapsOn;
+        } else {
+          shiftNeeded =
+              event.isShiftPressed()
+                  || keyCode == KeyEvent.KEYCODE_AT
+                  || keyCode == KeyEvent.KEYCODE_STAR
+                  || keyCode == KeyEvent.KEYCODE_POUND
+                  || keyCode == KeyEvent.KEYCODE_PLUS;
+        }
+        if (shiftNeeded && !modifiersMask.isSet(getModifierFlag(XKeycode.KEY_SHIFT_L.id))) {
+          syntheticShiftDown = true;
+          xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+        }
         xServer.injectKeyPress(xKeycode, unicodeChar);
       } else if (action == KeyEvent.ACTION_UP) {
-        xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
         xServer.injectKeyRelease(xKeycode);
+        if (isShiftKey) {
+          syntheticShiftDown = false;
+        } else if (syntheticShiftDown) {
+          syntheticShiftDown = false;
+          xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
+        }
       }
     }
     return true;
@@ -300,6 +473,8 @@ public class Keyboard {
     keyboard.setKeysyms(XKeycode.KEY_CTRL_R.id, 65508, 0);
     keyboard.setKeysyms(XKeycode.KEY_ALT_L.id, 65511, 0);
     keyboard.setKeysyms(XKeycode.KEY_ALT_R.id, 65512, 0);
+    keyboard.setKeysyms(XKeycode.KEY_CAPS_LOCK.id, 65509, 0);
+    keyboard.setKeysyms(XKeycode.KEY_NUM_LOCK.id, 65407, 0);
     keyboard.setKeysyms(XKeycode.KEY_TAB.id, 65289, 0);
     keyboard.setKeysyms(XKeycode.KEY_SPACE.id, 32, 32);
     keyboard.setKeysyms(XKeycode.KEY_A.id, 97, 65);

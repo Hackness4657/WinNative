@@ -346,6 +346,14 @@ fun ZhuyinInputBarOverlay(
                                             return@onPreviewKeyEvent false
                                         }
                                         val cp = event.utf16CodePoint
+                                        if (cp in 'A'.code..'Z'.code) {
+                                            if (composer.isComposing) {
+                                                composer.selectCandidate(0)?.let { insertAtCursor(it) }
+                                                    ?: composer.clear()
+                                                composerTick++
+                                            }
+                                            return@onPreviewKeyEvent false
+                                        }
                                         if (cp in 0x20..0x7E) {
                                             when (val res = composer.handleDaqianKey(cp.toChar())) {
                                                 ZhuyinComposer.KeyResult.Ignored -> false
