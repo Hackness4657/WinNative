@@ -387,18 +387,24 @@ class SessionPerformanceController(private val activity: Activity) {
             return
         }
 
-        // Fast-attack / smooth-release EMA so spikes are caught immediately without hunting.
+        // Fast-attack / adaptive-release EMA: catch spikes immediately, track steep load drops
+        // (e.g. exiting loading screens) quickly while staying smooth near the target ceiling.
         emaGpuLoad =
             if (emaGpuLoad < 0f) {
                 rawLoad.toFloat()
             } else {
-                val alpha = if (rawLoad > targetCap) 0.55f else 0.25f
+                val alpha =
+                    when {
+                        rawLoad > targetCap -> 0.55f
+                        rawLoad <= targetCap - 12 -> 0.40f
+                        else -> 0.30f
+                    }
                 emaGpuLoad * (1f - alpha) + rawLoad * alpha
             }
 
         val userLimit = host.readUserFpsLimit().coerceAtLeast(0)
         val ceiling = if (userLimit > 0) userLimit else 240
-        var curCap = activeGuardFpsCap
+        val curCap = activeGuardFpsCap
 
         if (rawLoad > targetCap || emaGpuLoad > targetCap + 0.5f) {
             belowTargetStreak = 0
@@ -434,17 +440,40 @@ class SessionPerformanceController(private val activity: Activity) {
             }
         } else if (curCap > 0 && emaGpuLoad < targetCap - 6f && rawLoad <= targetCap - 3) {
             belowTargetStreak++
-            if (belowTargetStreak >= 4) {
-                raiseDivider++
-                if (raiseDivider >= 2) {
-                    raiseDivider = 0
-                    val stepUp = if (emaGpuLoad < targetCap - 15f) 2 else 1
+            if (belowTargetStreak >= 2) {
+                val headroom = targetCap - max(rawLoad.toFloat(), emaGpuLoad)
+                val stepUp: Int
+                val shouldTickRaise: Boolean
+                when {
+                    headroom >= 20f -> {
+                        raiseDivider = 0
+                        stepUp =
+                            max(4, (curCap * headroom / (targetCap * 1.5f)).roundToInt())
+                                .coerceIn(4, 10)
+                        shouldTickRaise = true
+                    }
+                    headroom >= 12f -> {
+                        raiseDivider = 0
+                        stepUp = 3
+                        shouldTickRaise = true
+                    }
+                    else -> {
+                        raiseDivider++
+                        shouldTickRaise = raiseDivider >= 2
+                        if (shouldTickRaise) raiseDivider = 0
+                        stepUp = 1
+                    }
+                }
+                if (shouldTickRaise) {
                     val nextCap = curCap + stepUp
                     val shouldRelease =
                         (userLimit > 0 && nextCap >= userLimit) ||
                             (userLimit == 0 &&
-                                belowTargetStreak >= 12 &&
-                                nextCap >= max(measuredSourceFps.roundToInt() + 6, 75))
+                                ((belowTargetStreak >= 5 &&
+                                    headroom >= 12f &&
+                                    nextCap >= max(measuredSourceFps.roundToInt() + 6, 45)) ||
+                                    (belowTargetStreak >= 10 &&
+                                        nextCap >= max(measuredSourceFps.roundToInt() + 6, 75))))
                     if (shouldRelease) {
                         activeGuardFpsCap = 0
                         host.applyGuardFpsCap(0)

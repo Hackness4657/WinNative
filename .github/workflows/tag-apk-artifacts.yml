@@ -186,6 +186,7 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **加速「GPU 使用率上限鎖（XR 空間餘裕護航）」負載下降後的 FPS 回升與解除速度（custom14）**：維持 `200 ms` 防震盪輪詢與 `target - 6%..target` 穩定死區，但將大幅降載時向下 EMA 權重提升至 `0.40`、起跳延遲縮短為 `400 ms`，並依實際餘裕分級加速放寬（餘裕 `≥ 20%` 每 200ms `+4..+10 fps`、`12%..20%` 每 200ms `+3 fps`、`6%..12%` 每 400ms 微調 `+1 fps`），同時在餘裕充足且遊戲已低於護航上限滿 `1 秒` 時提早解除回待機（從過往 5–10 秒縮短至約 1–1.5 秒）。
           - **正式修正全系列 Adreno 6xx／7xx／8xx（含 XREAL Aura 與 Z Fold 7）免 Root「鎖定 GPU 最高頻率」失效與維持問題（custom13）**：依照高通 KGSL 核心機制，於 `perf_tuning.c` 建立 8-byte 通用 Type-7 `CP_NOP`（`0x70100001, 0x00000000`）零算力空指令心跳並搭配 `KGSL_CMDBATCH_PWR_CONSTRAINT` 每 `40 ms`（小於核心 80ms 逾時）提交一次，取代原本不會觸發升頻的重複 `SETPROPERTY`；同時解決 XREAL Aura 鎖不住頻停在 `319 MHz` 與 Z Fold 7（Adreno 830）需 GMU context 註冊的問題，全程維持 DCVS 開啟、絕不掉回 `222 MHz`、退出容器自動等待 retire 並完全釋放；另強化 `TouchpadView` IME 組字狀態跨執行緒同步保護。
           - **修正三星鍵盤等預測輸入法打英文需點建議字且多出空白鍵的問題（支援 X11／Wayland 與 XREAL Aura，custom12）**：於 `TouchpadView` 與 `WaylandTextInput` 區分純 ASCII（英文／數字／密碼符號）與非 ASCII（注音／中文）組字狀態；純英文組字改為即時逐字差異輸出（Live-Diff），每按一鍵即直接出現在遊戲輸入欄，無須點選建議字也不會自動附加空白鍵（避免輸入密碼失敗），切換點擊不同欄位自動重置組字緩衝而不關閉鍵盤；同時完整保留繁體中文注音組字、Shift／Caps 大小寫與 XREAL Aura（Android XR）相容性。
           - **修正 Adreno 830／Snapdragon 8 Elite 開啟「鎖定 GPU 最高頻率」反而掉回 `222 MHz` 的問題（custom11）**：移除會關閉 GPU DCVS 並將現代高通核心鎖死在最低 `default_pwrlevel`（`222 MHz`）的舊版 `KGSL_PROP_PWRCTRL=0` / `adrenotools_set_turbo(true)` 路徑，改採純 `KGSL_PROP_PWR_CONSTRAINT = KGSL_CONSTRAINT_PWR_MAX` 持續維持最高檔位同時保持 DCVS 正常運作（已修正 Z Fold 7 等 Adreno 830 裝置鎖頻異常問題）。
