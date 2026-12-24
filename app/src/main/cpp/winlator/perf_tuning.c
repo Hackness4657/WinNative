@@ -18,8 +18,6 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#include "../adrenotools/include/adrenotools/driver.h"
-
 #define PERF_TAG "PerfTuning"
 #define PERF_LOGI(...) __android_log_print(ANDROID_LOG_INFO, PERF_TAG, __VA_ARGS__)
 #define PERF_LOGW(...) __android_log_print(ANDROID_LOG_WARN, PERF_TAG, __VA_ARGS__)
@@ -107,9 +105,11 @@ static bool apply_pwr_constraint_locked(bool enable) {
     return safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_SETPROPERTY, &prop) == 0;
 }
 
-static bool try_set_pwrctrl_locked(int fd, bool turbo) {
+static bool ensure_pwrctrl_enabled_locked(int fd) {
     if (fd < 0) return false;
-    unsigned int enable_pwrctrl = turbo ? 0U : 1U;
+    // Keep DCVS enabled (1). Never write 0 (disables DCVS and freezes modern Adreno 7xx/8xx
+    // kernels such as Adreno 830 at default_pwrlevel = 222 MHz).
+    unsigned int enable_pwrctrl = 1U;
     struct wn_kgsl_device_getproperty prop;
     memset(&prop, 0, sizeof(prop));
     prop.type = WN_KGSL_PROP_PWRCTRL;
@@ -128,7 +128,6 @@ static void release_kgsl_locked(void) {
             g_kgsl_has_ctxt = false;
             g_kgsl_ctxt_id = 0;
         }
-        try_set_pwrctrl_locked(g_kgsl_fd, false);
         close(g_kgsl_fd);
         g_kgsl_fd = -1;
     }
@@ -244,15 +243,13 @@ JNIEXPORT jboolean JNICALL PERF_JNI(nativeSetGpuMaxClock)(JNIEnv *env, jclass cl
     if (!want) {
         release_kgsl_locked();
         pthread_mutex_unlock(&g_kgsl_mutex);
-        adrenotools_set_turbo(false);
         PERF_LOGI("GPU max clock lock released");
         return JNI_TRUE;
     }
 
-    // Path 1: adrenotools turbo property (KGSL_PROP_PWRCTRL = 0)
-    adrenotools_set_turbo(true);
-
-    // Path 2: Persistent non-root KGSL_PROP_PWR_CONSTRAINT = KGSL_CONSTRAINT_PWR_MAX
+    // Use pure non-root KGSL_PROP_PWR_CONSTRAINT = KGSL_CONSTRAINT_PWR_MAX while keeping
+    // KGSL DCVS enabled. Do NOT call adrenotools_set_turbo(true) / KGSL_PROP_PWRCTRL=0,
+    // which disables DCVS and drops Adreno 830 / modern Snapdragon GPUs to default_pwrlevel (222 MHz).
     if (g_kgsl_fd < 0) {
         g_kgsl_fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
     }
@@ -262,7 +259,7 @@ JNIEXPORT jboolean JNICALL PERF_JNI(nativeSetGpuMaxClock)(JNIEnv *env, jclass cl
         return JNI_FALSE;
     }
 
-    bool pwrctrl_ok = try_set_pwrctrl_locked(g_kgsl_fd, true);
+    ensure_pwrctrl_enabled_locked(g_kgsl_fd);
 
     if (!g_kgsl_has_ctxt) {
         struct wn_kgsl_drawctxt_create req;
@@ -285,10 +282,10 @@ JNIEXPORT jboolean JNICALL PERF_JNI(nativeSetGpuMaxClock)(JNIEnv *env, jclass cl
 
     bool constraint_ok = apply_pwr_constraint_locked(true);
     g_kgsl_turbo_active = true;
-    PERF_LOGI("GPU max clock enabled (pwrctrl=%d, pwr_constraint=%d, ctxt=%u)",
-              (int)pwrctrl_ok, (int)constraint_ok, g_kgsl_ctxt_id);
+    PERF_LOGI("GPU max clock enabled via PWR_CONSTRAINT (ok=%d, ctxt=%u)",
+              (int)constraint_ok, g_kgsl_ctxt_id);
     pthread_mutex_unlock(&g_kgsl_mutex);
-    return (pwrctrl_ok || constraint_ok || g_kgsl_has_ctxt) ? JNI_TRUE : JNI_FALSE;
+    return (constraint_ok || g_kgsl_has_ctxt) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL PERF_JNI(nativeRefreshGpuMaxClock)(JNIEnv *env, jclass clazz) {
