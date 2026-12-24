@@ -2969,4 +2969,13 @@ Installeret sti:
     <string name="settings_drivers_routed">Driveren blev identificeret og installeret til %1$s.</string>
     <string name="linux_child_processes_message">Android begrænser, hvor mange baggrundsprocesser en app må have, og en Linux-session bruger langt flere: Steam eller et spil kan blive lukket midt i spillet. Slå ”Deaktiver begrænsninger for underordnede processer” til i Udviklerindstillinger. Åbn dem nu?</string>
     <string name="linux_child_processes_adb">Android begrænser, hvor mange baggrundsprocesser en app må have, og en Linux-session bruger langt flere: Steam eller et spil kan blive lukket midt i spillet. Denne Android-version har ikke den indstilling. Kør fra en computer:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU-forbrugsgrænse (XR-reserve)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Bemærk: Ved brug af XR-briller påvirker 100 % GPU-forbrug rumlig beregning (3DoF/6DoF-sporing og stabilisering) og får skærmen til at hoppe. En grænse på 85 % reserverer GPU-kapacitet uden root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">Med XR/AR-briller (som XREAL Aura) forhindrer 90–100 % GPU-belastning systemets rumlige kompositor (3DoF/6DoF og Timewarp) i at følge med, så den virtuelle skærm hopper.\n\nEn GPU-grænse (anbefalet: 85 % eller 80 %) tilpasser billedhastigheden dynamisk og sænker WinNatives Vulkan-køprioritet til fordel for XR-kompositoren. Kræver ikke root; nulstilles ved afslutning.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Fra</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Aktiv · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Kerner %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Grænse %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Kerner %2$d/%3$d</string>
 </resources>

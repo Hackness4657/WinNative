@@ -62,6 +62,7 @@ internal fun PerformancePaneContent(
 ) {
     var activeHelp by remember { mutableStateOf<PerfHelpContent?>(null) }
     var gpuMhz by remember { mutableIntStateOf(0) }
+    var gpuLoad by remember { mutableIntStateOf(-1) }
 
     LaunchedEffect(state.perfAdrenoAvailable) {
         while (true) {
@@ -71,8 +72,15 @@ internal fun PerformancePaneContent(
                 } catch (_: Throwable) {
                     -1
                 }
+            val load =
+                try {
+                    SessionPerformanceController.readLiveGpuLoadPercent()
+                } catch (_: Throwable) {
+                    -1
+                }
             gpuMhz = if (mhz > 0) mhz else 0
-            delay(if (gpuMhz > 0) 1000L else 300L)
+            if (load >= 0) gpuLoad = load
+            delay(if (gpuMhz > 0 || gpuLoad >= 0) 800L else 300L)
         }
     }
 
@@ -125,22 +133,45 @@ internal fun PerformancePaneContent(
                         }
                     }
 
-                    // Live telemetry badge (GPU MHz + Big cores)
-                    if (state.perfTotalCoreCount > 0) {
+                    // Live telemetry badge (GPU % + GPU MHz + Guard / Big cores)
+                    if (state.perfTotalCoreCount > 0 || gpuLoad >= 0) {
                         val telemetryText =
-                            if (gpuMhz > 0) {
-                                stringResource(
-                                    R.string.session_drawer_performance_telemetry,
-                                    gpuMhz,
-                                    state.perfBigCoreCount,
-                                    state.perfTotalCoreCount,
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.session_drawer_performance_telemetry_cores_only,
-                                    state.perfBigCoreCount,
-                                    state.perfTotalCoreCount,
-                                )
+                            when {
+                                gpuLoad >= 0 && gpuMhz > 0 && state.perfLiveGpuGuardFps > 0 ->
+                                    stringResource(
+                                        R.string.session_drawer_performance_telemetry_with_cap,
+                                        gpuLoad,
+                                        gpuMhz,
+                                        state.perfLiveGpuGuardFps,
+                                    )
+                                gpuLoad >= 0 && gpuMhz > 0 ->
+                                    stringResource(
+                                        R.string.session_drawer_performance_telemetry_with_load,
+                                        gpuLoad,
+                                        gpuMhz,
+                                        state.perfBigCoreCount,
+                                        state.perfTotalCoreCount,
+                                    )
+                                gpuLoad >= 0 ->
+                                    stringResource(
+                                        R.string.session_drawer_performance_telemetry_load_only,
+                                        gpuLoad,
+                                        state.perfBigCoreCount,
+                                        state.perfTotalCoreCount,
+                                    )
+                                gpuMhz > 0 ->
+                                    stringResource(
+                                        R.string.session_drawer_performance_telemetry,
+                                        gpuMhz,
+                                        state.perfBigCoreCount,
+                                        state.perfTotalCoreCount,
+                                    )
+                                else ->
+                                    stringResource(
+                                        R.string.session_drawer_performance_telemetry_cores_only,
+                                        state.perfBigCoreCount,
+                                        state.perfTotalCoreCount,
+                                    )
                             }
                         Box(
                             modifier =
@@ -268,6 +299,23 @@ internal fun PerformancePaneContent(
                             listener.onPerformanceResetOverride(PerformanceTuningPolicy.EXTRA_LOCK_GPU_MAX)
                         },
                         onHelpClick = { activeHelp = PerfHelpContent(gpuTitle, gpuHelp) },
+                    )
+
+                    // 5. GPU usage cap (XR spatial computing headroom guard, no-root)
+                    val gpuCapTitle = stringResource(R.string.session_drawer_performance_gpu_cap_title)
+                    val gpuCapHelp = stringResource(R.string.session_drawer_performance_gpu_cap_help)
+                    PerfGpuCapCard(
+                        title = gpuCapTitle,
+                        description = stringResource(R.string.session_drawer_performance_gpu_cap_desc),
+                        selectedCap = state.perfGpuLoadCapPercent,
+                        activeGuardFps = state.perfLiveGpuGuardFps,
+                        usingGlobalDefault = state.perfGpuLoadCapUsingGlobal,
+                        paneScale = paneScale,
+                        onCapSelected = listener::onPerformanceGpuLoadCapChanged,
+                        onResetToGlobal = {
+                            listener.onPerformanceResetOverride(PerformanceTuningPolicy.EXTRA_GPU_LOAD_CAP)
+                        },
+                        onHelpClick = { activeHelp = PerfHelpContent(gpuCapTitle, gpuCapHelp) },
                     )
 
                     Spacer(Modifier.height((2f * paneScale).dp))
@@ -451,6 +499,144 @@ private fun PerfToggleCard(
                         uncheckedTrackColor = DrawerBackground,
                         uncheckedBorderColor = RestingCardBorder,
                     ),
+            )
+        }
+
+        val statusText =
+            if (usingGlobalDefault) {
+                "○ " + stringResource(R.string.session_drawer_performance_using_global)
+            } else {
+                "● " + stringResource(R.string.session_drawer_performance_override_reset)
+            }
+        Text(
+            text = statusText,
+            color = if (usingGlobalDefault) DrawerTextSecondary.copy(alpha = 0.72f) else DrawerAccent,
+            fontSize = (10.5f * paneScale).sp,
+            modifier =
+                if (!usingGlobalDefault) {
+                    Modifier.clickable { onResetToGlobal() }
+                } else {
+                    Modifier
+                },
+        )
+    }
+}
+
+@Composable
+private fun PerfGpuCapCard(
+    title: String,
+    description: String,
+    selectedCap: Int,
+    activeGuardFps: Int,
+    usingGlobalDefault: Boolean,
+    paneScale: Float,
+    onCapSelected: (Int) -> Unit,
+    onResetToGlobal: () -> Unit,
+    onHelpClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape((12f * paneScale).dp)
+    val active = selectedCap > 0
+    val borderColor = if (active) DrawerAccent.copy(alpha = 0.45f) else RestingCardBorder
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(PaneInnerResting)
+                .border(1.dp, borderColor, shape)
+                .padding(horizontal = (12f * paneScale).dp, vertical = (10f * paneScale).dp),
+        verticalArrangement = Arrangement.spacedBy((7f * paneScale).dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy((2f * paneScale).dp),
+            ) {
+                Text(
+                    text = title,
+                    color = DrawerTextPrimary,
+                    fontSize = (13f * paneScale).sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = description,
+                    color = DrawerTextSecondary.copy(alpha = 0.92f),
+                    fontSize = (11f * paneScale).sp,
+                    lineHeight = (15f * paneScale).sp,
+                )
+            }
+
+            Spacer(Modifier.width((6f * paneScale).dp))
+
+            Box(
+                modifier =
+                    Modifier
+                        .size((26f * paneScale).dp)
+                        .clip(CircleShape)
+                        .clickable { onHelpClick() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.HelpOutline,
+                    contentDescription = title,
+                    tint = DrawerTextSecondary,
+                    modifier = Modifier.size((17f * paneScale).dp),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy((5f * paneScale).dp),
+        ) {
+            PerformanceTuningPolicy.GPU_LOAD_CAP_OPTIONS.forEach { option ->
+                val isSelected = selectedCap == option
+                val label =
+                    if (option == 0) {
+                        stringResource(R.string.session_drawer_performance_gpu_cap_off)
+                    } else {
+                        stringResource(R.string.session_drawer_performance_gpu_cap_value, option)
+                    }
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape((8f * paneScale).dp))
+                            .background(if (isSelected) DrawerAccent.copy(alpha = 0.22f) else DrawerBackground)
+                            .border(
+                                1.dp,
+                                if (isSelected) DrawerAccent else RestingCardBorder,
+                                RoundedCornerShape((8f * paneScale).dp),
+                            )
+                            .paneNavItem(
+                                cornerRadius = (8f * paneScale).dp,
+                                onActivate = { onCapSelected(option) },
+                            )
+                            .clickable { onCapSelected(option) }
+                            .padding(vertical = (6f * paneScale).dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) DrawerAccent else DrawerTextSecondary,
+                        fontSize = (11f * paneScale).sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        if (active && activeGuardFps > 0) {
+            Text(
+                text = "● " + stringResource(R.string.session_drawer_performance_gpu_cap_active_badge, activeGuardFps),
+                color = DrawerAccent,
+                fontSize = (10.5f * paneScale).sp,
+                fontWeight = FontWeight.Medium,
             )
         }
 

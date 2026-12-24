@@ -2974,5 +2974,14 @@ Zainstalowana ścieżka:
     <string name="settings_drivers_routed">Rozpoznano sterownik i zainstalowano dla %1$s.</string>
     <string name="linux_child_processes_message">Android ogranicza liczbę procesów w tle aplikacji, a sesja Linuksa uruchamia ich znacznie więcej: Steam lub gra mogą zostać zamknięte w trakcie grania. Włącz „Wyłącz ograniczenia procesów podrzędnych” w opcjach programisty. Otworzyć je teraz?</string>
     <string name="linux_child_processes_adb">Android ogranicza liczbę procesów w tle aplikacji, a sesja Linuksa uruchamia ich znacznie więcej: Steam lub gra mogą zostać zamknięte w trakcie grania. Ta wersja Androida nie ma takiego przełącznika. Na komputerze wykonaj:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">Limit użycia GPU (zapas XR)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Uwaga: podczas korzystania z okularów XR 100% użycia GPU zakłóca obliczenia przestrzenne (śledzenie 3DoF/6DoF i stabilizację), powodując skakanie ekranu. Limit 85% zachowuje zapas bez root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">W okularach XR/AR (np. XREAL Aura) obciążenie GPU 90–100% blokuje kompozytor przestrzenny (3DoF/6DoF i Timewarp), powodując przeskoki obrazu.\n\nLimit GPU (zalecane 85% lub 80%) dynamicznie reguluje klatki i obniża priorytet kolejki Vulkan WinNative na rzecz kompozytora XR. Bez root; resetuje się po zamknięciu.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Wył.</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Ochrona · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Rdzenie %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Limit %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Rdzenie %2$d/%3$d</string>
 </resources>
 

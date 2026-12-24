@@ -2969,5 +2969,14 @@ Chemin installé :
     <string name="settings_drivers_routed">Pilote identifié et installé pour %1$s.</string>
     <string name="linux_child_processes_message">Android limite le nombre de processus en arrière-plan d’une application, et une session Linux en utilise bien plus : Steam ou un jeu peut être arrêté en cours de partie. Activez « Désactiver les restrictions des processus enfants » dans les options pour développeurs. Les ouvrir ?</string>
     <string name="linux_child_processes_adb">Android limite le nombre de processus en arrière-plan d’une application, et une session Linux en utilise bien plus : Steam ou un jeu peut être arrêté en cours de partie. Cette version d’Android n’a pas ce réglage. Depuis un ordinateur, exécutez :\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">Plafond d\'utilisation GPU (marge XR)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Remarque : avec des lunettes XR, 100 % d\'utilisation GPU perturbe le calcul spatial (suivi 3DoF/6DoF et stabilisation) et fait sauter l\'écran. Un plafond à 85 % préserve cette marge sans root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">Avec des lunettes XR/AR (comme XREAL Aura), saturer le GPU à 90–100 % prive le compositeur spatial (3DoF/6DoF et Timewarp) de ressources et provoque des saccades de l\'écran virtuel.\n\nActiver un plafond GPU (recommandé : 85 % ou 80 %) régule dynamiquement les images et abaisse la priorité Vulkan du compositeur WinNative. Sans root ; réinitialisé à la fermeture du conteneur.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Arrêt</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Actif · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Cœurs %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Cap %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Cœurs %2$d/%3$d</string>
 </resources>
 

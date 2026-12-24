@@ -2969,4 +2969,13 @@ Installierter Pfad:
     <string name="settings_drivers_routed">Treiber erkannt und für %1$s installiert.</string>
     <string name="linux_child_processes_message">Android begrenzt die Anzahl der Hintergrundprozesse einer App, und eine Linux-Sitzung nutzt weit mehr: Steam oder ein Spiel kann während des Spielens beendet werden. Aktiviere „Einschränkungen für untergeordnete Prozesse deaktivieren“ in den Entwickleroptionen. Jetzt öffnen?</string>
     <string name="linux_child_processes_adb">Android begrenzt die Anzahl der Hintergrundprozesse einer App, und eine Linux-Sitzung nutzt weit mehr: Steam oder ein Spiel kann während des Spielens beendet werden. Diese Android-Version hat dafür keinen Schalter. Führe an einem Computer aus:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU-Auslastungslimit (XR-Reserve)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Hinweis: Bei XR-Brillen beeinträchtigt 100 % GPU-Auslastung das Spatial Computing (3DoF/6DoF-Tracking &amp; Bildstabilisierung) und führt zu Rucklern/Sprüngen. Ein Limit von 85 % hält GPU-Reserve frei (ohne Root).</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">Bei XR-/AR-Brillen (z. B. XREAL Aura) entzieht eine GPU-Auslastung von 90–100 % dem Spatial-Computing-Compositor (3DoF/6DoF &amp; Timewarp) Rechenzeit, wodurch das virtuelle Bild springt.\n\nEin GPU-Limit (empfohlen: 85 % oder 80 %) regelt die Frame-Ausgabe dynamisch und senkt die Vulkan-Queue-Priorität von WinNative zugunsten des XR-Compositors. Kein Root erforderlich; wird beim Beenden automatisch zurückgesetzt.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Aus</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Schutz aktiv · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Big-Kerne %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Limit %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Big-Kerne %2$d/%3$d</string>
 </resources>

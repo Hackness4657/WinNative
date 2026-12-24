@@ -2966,4 +2966,13 @@ Asennuspolku:
     <string name="settings_drivers_routed">Ajuri tunnistettiin ja asennettiin alustalle %1$s.</string>
     <string name="linux_child_processes_message">Android rajoittaa sovelluksen taustaprosessien määrää, ja Linux-istunto käyttää niitä paljon enemmän: Steam tai peli voi sulkeutua kesken pelin. Ota käyttöön ”Poista aliprosessien rajoitukset käytöstä” kehittäjäasetuksissa. Avataanko ne nyt?</string>
     <string name="linux_child_processes_adb">Android rajoittaa sovelluksen taustaprosessien määrää, ja Linux-istunto käyttää niitä paljon enemmän: Steam tai peli voi sulkeutua kesken pelin. Tässä Android-versiossa ei ole sitä asetusta. Suorita tietokoneella:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU-käyttöraja (XR-vara)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Huom: XR-laseja käytettäessä 100 % GPU-kuorma häiritsee tilalaskentaa (3DoF/6DoF-seuranta ja vakautus) ja saa näytön hyppimään. 85 % raja varaa tilaa ilman root-oikeuksia.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">XR/AR-laseilla (kuten XREAL Aura) 90–100 % GPU-kuorma vie tehot tilalaskennan kompositorilta (3DoF/6DoF ja Timewarp), jolloin virtuaalinäyttö nykii.\n\nGPU-raja (suositus 85 % tai 80 %) säätää ruudunpäivitystä dynaamisesti ja laskee WinNativen Vulkan-jonon prioriteettia XR-kompositorin eduksi. Ei rootia; palautuu suljettaessa.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Pois</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Aktiivinen · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Ytimet %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Raja %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Ytimet %2$d/%3$d</string>
 </resources>

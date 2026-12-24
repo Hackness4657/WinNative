@@ -2779,12 +2779,21 @@
     <string name="session_drawer_performance_gpu_max_desc_adreno">Adreno：透過 /dev/kgsl-3d0 鎖定 — 免 Root 即可生效。</string>
     <string name="session_drawer_performance_gpu_max_desc_unavailable">免 Root 鎖頻需高通 Adreno GPU（/dev/kgsl-3d0）。</string>
     <string name="session_drawer_performance_gpu_max_help">將 GPU 鎖定在最高效能檔位。在 Adreno 裝置上直接透過 App 自身的 /dev/kgsl-3d0 電源約束與 Turbo 屬性運作，完全不需 Root（系統溫控保護仍會生效）。</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU 使用率上限鎖（XR 空間餘裕）</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">註記：使用 XR 眼鏡時，100% GPU 使用率會影響空間計算（3DoF／6DoF 定位與畫面穩像），導致虛擬螢幕跳動。設為 85%（或 80%）可保留空間計算餘裕（免 Root）。</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">使用 XR／AR 眼鏡（如 XREAL Aura）時，若 GPU 使用率衝到 90%–100%，會搶走系統空間計算合成器（3DoF／6DoF 追蹤與 Timewarp 穩像）的運算時間，導致虛擬螢幕跳動。\n\n開啟 GPU 使用率上限鎖（建議 85% 或 80%）後，系統會即時監控 GPU 負載並平滑動態調節遊戲送幀速度，同時在啟動時將 WinNative 合成佇列降為低優先權禮讓 XR 合成器。全程免 Root，關閉容器後自動還原。</string>
+    <string name="session_drawer_performance_gpu_cap_off">關閉</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">護航控幀中 · %1$d fps</string>
     <string name="session_drawer_performance_using_global">使用全域預設</string>
     <string name="session_drawer_performance_override_reset">此遊戲覆蓋 · 點此恢復全域預設</string>
     <string name="session_drawer_performance_save_as_global">將目前設定存為全域預設</string>
     <string name="session_drawer_performance_saved_global_toast">已儲存為全域效能預設</string>
     <string name="session_drawer_performance_got_it">知道了</string>
     <string name="session_drawer_performance_telemetry">GPU %1$d MHz · 大核 %2$d/%3$d</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · 大核 %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · 護航 %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · 大核 %2$d/%3$d</string>
     <string name="session_drawer_performance_telemetry_cores_only">大核 %1$d/%2$d</string>
     <string name="settings_other_performance_title">效能預設（免 Root）</string>
     <string name="session_drawer_frame_generation_model">LSFG 模型版本</string>

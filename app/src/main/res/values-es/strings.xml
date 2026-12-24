@@ -2969,5 +2969,14 @@ Ruta instalada:
     <string name="settings_drivers_routed">Controlador identificado e instalado para %1$s.</string>
     <string name="linux_child_processes_message">Android limita cuántos procesos en segundo plano puede tener una aplicación, y una sesión de Linux usa muchos más: Steam o un juego pueden cerrarse mientras juegas. Activa “Desactivar restricciones de procesos secundarios” en Opciones para desarrolladores. ¿Abrirlas ahora?</string>
     <string name="linux_child_processes_adb">Android limita cuántos procesos en segundo plano puede tener una aplicación, y una sesión de Linux usa muchos más: Steam o un juego pueden cerrarse mientras juegas. Esta versión de Android no tiene esa opción. Desde un ordenador, ejecuta:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">Límite de uso de GPU (margen XR)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Nota: Al usar gafas XR, un 100 % de uso de GPU afecta a la computación espacial (seguimiento 3DoF/6DoF y estabilización) y provoca saltos en la pantalla. Limitarlo al 85 % reserva margen sin root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">Con gafas XR/AR (como XREAL Aura), usar el 90–100 % de la GPU deja sin tiempo al compositor espacial (3DoF/6DoF y Timewarp) y hace que la pantalla virtual salte.\n\nActivar el límite de GPU (recomendado: 85 % u 80 %) ajusta dinámicamente el ritmo de fotogramas y baja la prioridad de cola Vulkan de WinNative para priorizar el compositor XR. Sin root; se restablece al cerrar el contenedor.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Desact.</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Protección · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Núcleos %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Límite %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Núcleos %2$d/%3$d</string>
 </resources>
 

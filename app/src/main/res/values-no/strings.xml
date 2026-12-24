@@ -2966,4 +2966,13 @@ Installert bane:
     <string name="settings_drivers_routed">Driveren ble identifisert og installert for %1$s.</string>
     <string name="linux_child_processes_message">Android begrenser hvor mange bakgrunnsprosesser en app kan ha, og en Linux-økt bruker langt flere: Steam eller et spill kan bli avsluttet mens du spiller. Slå på «Deaktiver begrensninger for underordnede prosesser» i utvikleralternativer. Åpne dem nå?</string>
     <string name="linux_child_processes_adb">Android begrenser hvor mange bakgrunnsprosesser en app kan ha, og en Linux-økt bruker langt flere: Steam eller et spill kan bli avsluttet mens du spiller. Denne Android-versjonen har ikke den innstillingen. Kjør fra en datamaskin:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU-bruksgrense (XR-margin)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Merk: Ved bruk av XR-briller påvirker 100 % GPU-bruk romlig beregning (3DoF/6DoF-sporing og stabilisering) og får skjermen til å hoppe. En grense på 85 % gir GPU-margin uten root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">Med XR/AR-briller (som XREAL Aura) fratar 90–100 % GPU-belastning den romlige kompositoren (3DoF/6DoF og Timewarp) ressurser, slik at virtuell skjerm hopper.\n\nEn GPU-grense (anbefalt: 85 % eller 80 %) regulerer bildeleveringen dynamisk og senker WinNatives Vulkan-køprioritet til fordel for XR-kompositoren. Uten root; tilbakestilles ved avslutning.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Av</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Aktiv · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Kjerner %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Grense %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Kjerner %2$d/%3$d</string>
 </resources>

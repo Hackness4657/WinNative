@@ -387,10 +387,16 @@ static bool create_device(VkRenderer* r) {
                                       VK_KHR_SPIRV_1_4_EXTENSION_NAME);
     bool has_vmm_ext = has_extension(exts, ext_count,
                                      VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME);
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    bool has_global_prio = has_extension(exts, ext_count,
+                                         VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME);
+#else
+    bool has_global_prio = false;
+#endif
 
     free(exts);
 
-    const char* enable[20];
+    const char* enable[22];
     uint32_t enable_n = 0;
     enable[enable_n++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 
@@ -404,6 +410,13 @@ static bool create_device(VkRenderer* r) {
     }
     if (has_ycbcr) enable[enable_n++] = VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME;
     if (has_cubic) enable[enable_n++] = VK_EXT_FILTER_CUBIC_EXTENSION_NAME;
+    const char* xr_low_prio_env = getenv("WINNATIVE_XR_LOW_GPU_PRIORITY");
+    bool enable_low_prio = has_global_prio && xr_low_prio_env && xr_low_prio_env[0] == '1';
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    if (enable_low_prio) {
+        enable[enable_n++] = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+    }
+#endif
     (void)has_extmem_caps;
 
     VkPhysicalDeviceProperties pd_props = {0};
@@ -480,6 +493,17 @@ static bool create_device(VkRenderer* r) {
     qci.queueFamilyIndex = r->graphics_queue_family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &qprio;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    VkDeviceQueueGlobalPriorityCreateInfoEXT global_prio = {
+        VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        NULL,
+        VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT
+    };
+    if (enable_low_prio) {
+        qci.pNext = &global_prio;
+        VK_LOGI("XR headroom guard: requesting VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT for compositor/LSFG queue");
+    }
+#endif
 
     VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr_feat = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES
@@ -510,7 +534,13 @@ static bool create_device(VkRenderer* r) {
     dci.ppEnabledExtensionNames = enable;
     dci.pEnabledFeatures = enable_lsfg4 ? &core_feat : NULL;
 
-    if (vkCreateDevice(r->physical_device, &dci, NULL, &r->device) != VK_SUCCESS) {
+    VkResult dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
+    if (dev_res != VK_SUCCESS && qci.pNext != NULL) {
+        VK_LOGW("vkCreateDevice with LOW global priority failed (%d); retrying with default priority", dev_res);
+        qci.pNext = NULL;
+        dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
+    }
+    if (dev_res != VK_SUCCESS) {
         if (enable_lsfg4) {
             VK_LOGW("vkCreateDevice with LSFG 4.0 feature chain failed; retrying without LSFG 4.0 features");
             dci.pNext = base_feature_chain;

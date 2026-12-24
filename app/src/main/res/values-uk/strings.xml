@@ -2973,5 +2973,14 @@
     <string name="settings_drivers_routed">Драйвер розпізнано й установлено для %1$s.</string>
     <string name="linux_child_processes_message">Android обмежує кількість фонових процесів додатка, а сеанс Linux запускає їх значно більше: Steam або гру може бути закрито під час гри. Увімкніть «Вимкнути обмеження дочірніх процесів» у параметрах розробника. Відкрити?</string>
     <string name="linux_child_processes_adb">Android обмежує кількість фонових процесів додатка, а сеанс Linux запускає їх значно більше: Steam або гру може бути закрито під час гри. У цій версії Android такого перемикача немає. На комп’ютері виконайте:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">Ліміт завантаження GPU (запас XR)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Примітка: під час використання XR-окулярів 100% завантаження GPU заважає просторовим обчисленням (трекінг 3DoF/6DoF і стабілізація), через що екран смикається. Ліміт 85% залишає запас без root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">В XR/AR-окулярах (наприклад, XREAL Aura) завантаження GPU 90–100% позбавляє просторовий композитор (3DoF/6DoF і Timewarp) ресурсів і спричиняє стрибки віртуального екрана.\n\nЛіміт GPU (рекомендовано 85% або 80%) динамічно регулює кадри та знижує пріоритет Vulkan-черги WinNative на користь XR-композитора. Без root; скидається після виходу.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Вимк</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Захист · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Ядра %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Ліміт %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Ядра %2$d/%3$d</string>
 </resources>
 

@@ -609,6 +609,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private XServerDrawerActionListener drawerActionListener;
     private SessionPerformanceController sessionPerformanceController;
     private PerformanceTuningPolicy.ResolvedState perfTuningState;
+    private final java.util.concurrent.atomic.AtomicLong gpuGuardSourceFrames =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     private ExternalDisplayController externalDisplayController;
     private com.winlator.cmod.runtime.display.recording.GameRecorder screenRecorder;
     private int savedRenderMode = XServerSurfaceView.RENDERMODE_WHEN_DIRTY;
@@ -1296,6 +1298,25 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private SessionPerformanceController ensurePerformanceController() {
         if (sessionPerformanceController == null) {
             sessionPerformanceController = new SessionPerformanceController(this);
+            sessionPerformanceController.setGpuCapHost(new SessionPerformanceController.GpuCapHost() {
+                @Override
+                public long readSourceFrameCount() {
+                    return gpuGuardSourceFrames.get();
+                }
+
+                @Override
+                public int readUserFpsLimit() {
+                    return runtimeFpsLimit;
+                }
+
+                @Override
+                public void applyGuardFpsCap(int fpsCap) {
+                    VulkanRenderer r = xServerView != null ? xServerView.getRenderer() : null;
+                    if (r != null) r.setGpuGuardFpsLimit(fpsCap);
+                    WaylandSession ws = waylandSession;
+                    if (ws != null) ws.setGpuGuardFpsLimit(fpsCap);
+                }
+            });
         }
         return sessionPerformanceController;
     }
@@ -1303,11 +1324,17 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private void applyPerformanceTuningLive() {
         SessionPerformanceController ctrl = ensurePerformanceController();
         perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+        int gpuCap = perfTuningState.getGpuLoadCap().getValue();
+        try {
+            android.system.Os.setenv("WINNATIVE_XR_LOW_GPU_PRIORITY", gpuCap > 0 ? "1" : "0", true);
+        } catch (Throwable ignored) {
+        }
         ctrl.applyLive(
                 perfTuningState.getSustainedMode().getEnabled(),
                 perfTuningState.getThreadPriorityBoost().getEnabled(),
                 perfTuningState.getPreferBigCores().getEnabled(),
-                perfTuningState.getLockGpuMaxClock().getEnabled());
+                perfTuningState.getLockGpuMaxClock().getEnabled(),
+                gpuCap);
     }
 
     private void saveFrameGenerationSettings() {
@@ -2681,6 +2708,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             public void onFramePresented(Window window, WindowManager.FrameSource source, int serial) {
                 if (window != null && window.id == rendererWindowId) rendererWindowPresented = true;
                 if (shouldRecordFpsFrame(window, source)) {
+                    gpuGuardSourceFrames.incrementAndGet();
                     frameRating.recordGameFrame(source == WindowManager.FrameSource.PRESENT, serial);
                     if (mangoHud != null) mangoHud.recordGameFrame(source == WindowManager.FrameSource.PRESENT);
                 }
@@ -5684,7 +5712,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 perfTuningState.getLockGpuMaxClock().getUsingGlobalDefault(),
                 perfCtrl.getAdrenoGpuAvailable(),
                 perfCtrl.getBigCoreCount(),
-                perfCtrl.getTotalCoreCount());
+                perfCtrl.getTotalCoreCount(),
+                perfTuningState.getGpuLoadCap().getValue(),
+                perfTuningState.getGpuLoadCap().getUsingGlobalDefault(),
+                perfCtrl.getActiveGuardFpsCap());
 
         // Always-present "Output" tab (live controls while swapped, otherwise a Cast entry point).
         if (externalDisplayController != null) {
@@ -6729,6 +6760,15 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         PerformanceTuningPolicy.setOverride(
                                 preferences, shortcut, container,
                                 PerformanceTuningPolicy.EXTRA_LOCK_GPU_MAX, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceGpuLoadCapChanged(int capPercent) {
+                        PerformanceTuningPolicy.setIntOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_GPU_LOAD_CAP, capPercent);
                         applyPerformanceTuningLive();
                         renderDrawerMenu();
                     }
@@ -9605,6 +9645,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
             @Override
             public void onGameFrame() {
+                gpuGuardSourceFrames.incrementAndGet();
                 if (frameRating != null && (effectiveShowFPS || controllerHudMode)) {
                     frameRating.recordGameFrame(true, waylandFrameSerial.incrementAndGet());
                 }

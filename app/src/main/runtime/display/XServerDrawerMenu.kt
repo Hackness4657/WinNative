@@ -730,6 +730,9 @@ data class XServerDrawerState(
     val perfPreferBigCoresUsingGlobal: Boolean = true,
     val perfLockGpuMaxClock: Boolean = false,
     val perfLockGpuMaxUsingGlobal: Boolean = true,
+    val perfGpuLoadCapPercent: Int = 0,
+    val perfGpuLoadCapUsingGlobal: Boolean = true,
+    val perfLiveGpuGuardFps: Int = 0,
     val perfAdrenoAvailable: Boolean = false,
     val perfBigCoreCount: Int = 0,
     val perfTotalCoreCount: Int = 0,
@@ -1223,6 +1226,8 @@ interface XServerDrawerActionListener {
     fun onPerformancePreferBigCoresChanged(enabled: Boolean)
 
     fun onPerformanceLockGpuMaxChanged(enabled: Boolean)
+
+    fun onPerformanceGpuLoadCapChanged(capPercent: Int)
 
     fun onPerformanceResetOverride(extraKey: String)
 
@@ -1721,6 +1726,9 @@ fun withPerformanceState(
     adrenoAvailable: Boolean,
     bigCoreCount: Int = 0,
     totalCoreCount: Int = 0,
+    gpuLoadCapPercent: Int = 0,
+    gpuLoadCapUsingGlobal: Boolean = true,
+    liveGpuGuardFps: Int = 0,
 ): XServerDrawerState {
     val perfItem =
         XServerDrawerItem(
@@ -1732,7 +1740,8 @@ fun withPerformanceState(
                 (sustainedMode && sustainedSupported) ||
                     threadPriorityBoost ||
                     preferBigCores ||
-                    (lockGpuMaxClock && adrenoAvailable),
+                    (lockGpuMaxClock && adrenoAvailable) ||
+                    gpuLoadCapPercent > 0,
         )
     return state.copy(
         items = state.items + perfItem,
@@ -1746,6 +1755,9 @@ fun withPerformanceState(
         perfPreferBigCoresUsingGlobal = preferBigCoresUsingGlobal,
         perfLockGpuMaxClock = lockGpuMaxClock,
         perfLockGpuMaxUsingGlobal = lockGpuMaxUsingGlobal,
+        perfGpuLoadCapPercent = gpuLoadCapPercent,
+        perfGpuLoadCapUsingGlobal = gpuLoadCapUsingGlobal,
+        perfLiveGpuGuardFps = liveGpuGuardFps,
         perfAdrenoAvailable = adrenoAvailable,
         perfBigCoreCount = bigCoreCount,
         perfTotalCoreCount = totalCoreCount,

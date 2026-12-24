@@ -9,12 +9,17 @@ object PerformanceTuningPolicy {
     const val PREF_THREAD_PRIORITY = "perf_global_thread_priority_boost"
     const val PREF_PREFER_BIG_CORES = "perf_global_prefer_big_cores"
     const val PREF_LOCK_GPU_MAX = "perf_global_lock_gpu_max_clock"
+    const val PREF_GPU_LOAD_CAP = "perf_global_gpu_load_cap_percent"
     const val PREF_PANEL_OPACITY = "perf_panel_opacity_percent"
 
     const val EXTRA_SUSTAINED = "perfSustainedMode"
     const val EXTRA_THREAD_PRIORITY = "perfThreadPriorityBoost"
     const val EXTRA_PREFER_BIG_CORES = "perfPreferBigCores"
     const val EXTRA_LOCK_GPU_MAX = "perfLockGpuMaxClock"
+    const val EXTRA_GPU_LOAD_CAP = "perfGpuLoadCapPercent"
+
+    const val GPU_LOAD_CAP_OFF = 0
+    @JvmField val GPU_LOAD_CAP_OPTIONS = intArrayOf(0, 75, 80, 85, 90)
 
     const val PANEL_OPACITY_MIN = 35
     const val PANEL_OPACITY_MAX = 100
@@ -25,10 +30,16 @@ object PerformanceTuningPolicy {
         val threadPriorityBoost: Boolean = false,
         val preferBigCores: Boolean = false,
         val lockGpuMaxClock: Boolean = false,
+        val gpuLoadCapPercent: Int = GPU_LOAD_CAP_OFF,
     )
 
     data class ToggleState(
         val enabled: Boolean,
+        val usingGlobalDefault: Boolean,
+    )
+
+    data class IntState(
+        val value: Int,
         val usingGlobalDefault: Boolean,
     )
 
@@ -37,8 +48,15 @@ object PerformanceTuningPolicy {
         val threadPriorityBoost: ToggleState,
         val preferBigCores: ToggleState,
         val lockGpuMaxClock: ToggleState,
+        val gpuLoadCap: IntState,
         val panelOpacityPercent: Int,
     )
+
+    @JvmStatic
+    fun normalizeGpuLoadCap(raw: Int): Int {
+        if (raw <= 0) return GPU_LOAD_CAP_OFF
+        return raw.coerceIn(60, 95)
+    }
 
     @JvmStatic
     fun loadGlobal(prefs: SharedPreferences?): GlobalDefaults {
@@ -48,6 +66,7 @@ object PerformanceTuningPolicy {
             threadPriorityBoost = prefs.getBoolean(PREF_THREAD_PRIORITY, false),
             preferBigCores = prefs.getBoolean(PREF_PREFER_BIG_CORES, false),
             lockGpuMaxClock = prefs.getBoolean(PREF_LOCK_GPU_MAX, false),
+            gpuLoadCapPercent = normalizeGpuLoadCap(prefs.getInt(PREF_GPU_LOAD_CAP, GPU_LOAD_CAP_OFF)),
         )
     }
 
@@ -58,6 +77,7 @@ object PerformanceTuningPolicy {
             ?.putBoolean(PREF_THREAD_PRIORITY, defaults.threadPriorityBoost)
             ?.putBoolean(PREF_PREFER_BIG_CORES, defaults.preferBigCores)
             ?.putBoolean(PREF_LOCK_GPU_MAX, defaults.lockGpuMaxClock)
+            ?.putInt(PREF_GPU_LOAD_CAP, normalizeGpuLoadCap(defaults.gpuLoadCapPercent))
             ?.apply()
     }
 
@@ -81,6 +101,9 @@ object PerformanceTuningPolicy {
             else -> null
         }
 
+    private fun parseIntOrNull(raw: String?): Int? =
+        raw?.trim()?.toIntOrNull()?.let { normalizeGpuLoadCap(it) }
+
     private fun resolveOne(
         globalValue: Boolean,
         shortcut: Shortcut?,
@@ -98,6 +121,23 @@ object PerformanceTuningPolicy {
         return ToggleState(enabled = globalValue, usingGlobalDefault = true)
     }
 
+    private fun resolveInt(
+        globalValue: Int,
+        shortcut: Shortcut?,
+        container: Container?,
+        extraKey: String,
+    ): IntState {
+        val scVal = parseIntOrNull(shortcut?.getExtra(extraKey, null))
+        if (scVal != null) {
+            return IntState(value = scVal, usingGlobalDefault = false)
+        }
+        val cVal = parseIntOrNull(container?.getExtra(extraKey, null))
+        if (cVal != null) {
+            return IntState(value = cVal, usingGlobalDefault = false)
+        }
+        return IntState(value = normalizeGpuLoadCap(globalValue), usingGlobalDefault = true)
+    }
+
     @JvmStatic
     fun resolve(
         prefs: SharedPreferences?,
@@ -110,6 +150,7 @@ object PerformanceTuningPolicy {
             threadPriorityBoost = resolveOne(g.threadPriorityBoost, shortcut, container, EXTRA_THREAD_PRIORITY),
             preferBigCores = resolveOne(g.preferBigCores, shortcut, container, EXTRA_PREFER_BIG_CORES),
             lockGpuMaxClock = resolveOne(g.lockGpuMaxClock, shortcut, container, EXTRA_LOCK_GPU_MAX),
+            gpuLoadCap = resolveInt(g.gpuLoadCapPercent, shortcut, container, EXTRA_GPU_LOAD_CAP),
             panelOpacityPercent = loadPanelOpacity(prefs),
         )
     }
@@ -162,6 +203,45 @@ object PerformanceTuningPolicy {
     }
 
     @JvmStatic
+    fun setIntOverride(
+        prefs: SharedPreferences?,
+        shortcut: Shortcut?,
+        container: Container?,
+        extraKey: String,
+        value: Int?,
+    ) {
+        val g = loadGlobal(prefs)
+        val globalValue =
+            when (extraKey) {
+                EXTRA_GPU_LOAD_CAP -> g.gpuLoadCapPercent
+                else -> 0
+            }
+        val normalized = value?.let { normalizeGpuLoadCap(it) }
+
+        if (shortcut != null) {
+            val containerVal = parseIntOrNull(container?.getExtra(extraKey, null))
+            val inherited = containerVal ?: globalValue
+            if (normalized == null || normalized == inherited) {
+                shortcut.putExtra(extraKey, null)
+            } else {
+                shortcut.putExtra(extraKey, normalized.toString())
+            }
+            shortcut.saveData()
+        } else if (container != null) {
+            if (normalized == null || normalized == globalValue) {
+                container.putExtra(extraKey, null)
+            } else {
+                container.putExtra(extraKey, normalized.toString())
+            }
+            container.saveData()
+        } else if (prefs != null && normalized != null) {
+            if (extraKey == EXTRA_GPU_LOAD_CAP) {
+                prefs.edit().putInt(PREF_GPU_LOAD_CAP, normalized).apply()
+            }
+        }
+    }
+
+    @JvmStatic
     fun resetOverrideToGlobal(
         shortcut: Shortcut?,
         container: Container?,
@@ -191,6 +271,7 @@ object PerformanceTuningPolicy {
                 threadPriorityBoost = state.threadPriorityBoost.enabled,
                 preferBigCores = state.preferBigCores.enabled,
                 lockGpuMaxClock = state.lockGpuMaxClock.enabled,
+                gpuLoadCapPercent = state.gpuLoadCap.value,
             ),
         )
         listOf(
@@ -198,6 +279,7 @@ object PerformanceTuningPolicy {
             EXTRA_THREAD_PRIORITY,
             EXTRA_PREFER_BIG_CORES,
             EXTRA_LOCK_GPU_MAX,
+            EXTRA_GPU_LOAD_CAP,
         ).forEach { key ->
             shortcut?.putExtra(key, null)
             container?.putExtra(key, null)

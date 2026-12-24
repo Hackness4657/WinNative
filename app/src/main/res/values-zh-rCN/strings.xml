@@ -3002,5 +3002,14 @@
     <string name="zhuyin_bar_game_backspace_desc">删除游戏文本框中的字（长按连删）</string>
     <string name="zhuyin_bar_game_delete">后删</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU 使用率上限锁（XR 空间余量）</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">注：使用 XR 眼镜时，100% GPU 使用率会影响空间计算（3DoF／6DoF 定位与画面稳像），导致虚拟屏幕跳动。设为 85%（或 80%）可保留空间计算余量（免 Root）。</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">使用 XR／AR 眼镜（如 XREAL Aura）时，若 GPU 使用率达到 90%–100%，会抢占系统空间计算合成器（3DoF／6DoF 追踪与 Timewarp 稳像）的算力，导致虚拟屏幕跳动。\n\n开启 GPU 使用率上限锁（建议 85% 或 80%）后，系统会实时监控 GPU 负载并平滑动态调节游戏送帧节奏，同时在启动时将 WinNative 合成队列降为低优先级礼让 XR 合成器。全程免 Root，关闭容器后自动还原。</string>
+    <string name="session_drawer_performance_gpu_cap_off">关闭</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">护航控帧中 · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · 大核 %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · 护航 %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · 大核 %2$d/%3$d</string>
 </resources>
 

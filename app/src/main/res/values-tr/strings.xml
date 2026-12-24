@@ -2966,4 +2966,13 @@ Yüklü konum:
     <string name="settings_drivers_routed">Sürücü tanımlandı ve %1$s için kuruldu.</string>
     <string name="linux_child_processes_message">Android bir uygulamanın arka plan işlem sayısını sınırlar, Linux oturumu ise çok daha fazlasını çalıştırır: Steam veya bir oyun sen oynarken kapatılabilir. Geliştirici seçeneklerinde “Alt işlem kısıtlamalarını devre dışı bırak”ı aç. Şimdi açılsın mı?</string>
     <string name="linux_child_processes_adb">Android bir uygulamanın arka plan işlem sayısını sınırlar, Linux oturumu ise çok daha fazlasını çalıştırır: Steam veya bir oyun sen oynarken kapatılabilir. Bu Android sürümünde bu seçenek yok. Bir bilgisayardan şunu çalıştır:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU Kullanım Sınırı (XR Payı)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Not: XR gözlük kullanırken %100 GPU kullanımı uzamsal hesaplamayı (3DoF/6DoF takip ve sabitleme) etkileyerek ekranın sıçramasına yol açar. %85 sınırı root olmadan pay ayırır.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">XREAL Aura gibi XR/AR gözlüklerde GPU %90–100\'e ulaştığında uzamsal birleştirici (3DoF/6DoF ve Timewarp) zaman bulamaz ve sanal ekran sıçrar.\n\nGPU sınırı (önerilen: %85 veya %80) kare hızını dinamik olarak dengeler ve WinNative Vulkan kuyruk önceliğini düşürerek XR birleştiriciye öncelik verir. Root gerekmez; çıkışta sıfırlanır.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Kapalı</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Aktif · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Çekirdek %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Sınır %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Çekirdek %2$d/%3$d</string>
 </resources>

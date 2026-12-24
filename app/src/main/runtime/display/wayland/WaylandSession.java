@@ -126,7 +126,8 @@ public final class WaylandSession {
             WaylandCompositor.nativeSetHideShell(cfg.hideShell);
             WaylandCompositor.nativeSetOutputRefreshRate(cfg.refreshHz);
             WaylandCompositor.nativeSetOutputSize(cfg.outputWidth, cfg.outputHeight);
-            WaylandCompositor.nativeSetFpsLimit(cfg.fpsLimit);
+            userFpsLimit = Math.max(0, cfg.fpsLimit);
+            applyEffectiveFpsLimit();
             // The cadence the session is aiming for, on the layer the game presents on. Left
             // unsaid, the layer is posted with a vote of zero and the system is free to read the
             // rate it is already achieving as the rate it wants - which is the wrong way round on
@@ -280,8 +281,24 @@ public final class WaylandSession {
         }, 45);
     }
 
+    private volatile int userFpsLimit = 0;
+    private volatile int gpuGuardFpsLimit = 0;
+
     public void setFpsLimit(int fps) {
-        WaylandCompositor.nativeSetFpsLimit(fps);
+        userFpsLimit = Math.max(0, fps);
+        applyEffectiveFpsLimit();
+    }
+
+    public void setGpuGuardFpsLimit(int fps) {
+        gpuGuardFpsLimit = Math.max(0, fps);
+        applyEffectiveFpsLimit();
+    }
+
+    private void applyEffectiveFpsLimit() {
+        int user = userFpsLimit;
+        int guard = gpuGuardFpsLimit;
+        int effective = (user > 0 && guard > 0) ? Math.min(user, guard) : (user > 0 ? user : guard);
+        WaylandCompositor.nativeSetFpsLimit(effective);
     }
 
     /** Mirrors the X renderer's letterbox/stretch choice so the picture and the touch map agree. */

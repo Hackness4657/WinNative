@@ -283,7 +283,7 @@ static bool fg_create_device(FgPresenter* fg) {
         VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
         VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
     };
-    const char* enable[8];
+    const char* enable[10];
     uint32_t enable_n = 0;
     for (uint32_t i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
         if (!fg_has_extension(exts, count, required[i])) {
@@ -299,6 +299,15 @@ static bool fg_create_device(FgPresenter* fg) {
     if (fg_has_extension(exts, count, VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME)) {
         enable[enable_n++] = VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME;
     }
+    const char* xr_low_prio_env = getenv("WINNATIVE_XR_LOW_GPU_PRIORITY");
+    bool enable_low_prio = false;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    if (xr_low_prio_env && xr_low_prio_env[0] == '1' &&
+        fg_has_extension(exts, count, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME)) {
+        enable[enable_n++] = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+        enable_low_prio = true;
+    }
+#endif
     free(exts);
 
     VkPhysicalDeviceShaderFloat16Int8Features f16_query = {
@@ -343,6 +352,16 @@ static bool fg_create_device(FgPresenter* fg) {
     qci.queueFamilyIndex = fg->queue_family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    VkDeviceQueueGlobalPriorityCreateInfoEXT global_prio = {
+        VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        NULL,
+        VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT
+    };
+    if (enable_low_prio) {
+        qci.pNext = &global_prio;
+    }
+#endif
 
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &enable_memory_model;
@@ -353,6 +372,10 @@ static bool fg_create_device(FgPresenter* fg) {
     dci.pEnabledFeatures = &enabled;
 
     VkResult res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
+    if (res != VK_SUCCESS && qci.pNext != NULL) {
+        qci.pNext = NULL;
+        res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
+    }
     if (res != VK_SUCCESS) {
         FG_LOGE("vkCreateDevice -> %d", res);
         return false;

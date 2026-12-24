@@ -220,6 +220,11 @@ class OtherSettingsFragment : Fragment() {
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(lockGpuMaxClock = checked))
                             refresh()
                         },
+                        onPerfGpuLoadCapChanged = { capPercent ->
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(gpuLoadCapPercent = capPercent))
+                            refresh()
+                        },
                         onRunSetupWizard = {
                             startActivity(SetupWizardActivity.createManualRerunIntent(ctx))
                         },
@@ -299,6 +304,7 @@ class OtherSettingsFragment : Fragment() {
                 perfThreadPriorityBoost = perfGlobals.threadPriorityBoost,
                 perfPreferBigCores = perfGlobals.preferBigCores,
                 perfLockGpuMaxClock = perfGlobals.lockGpuMaxClock,
+                perfGpuLoadCapPercent = perfGlobals.gpuLoadCapPercent,
                 imagefsInstallProgress = uiState.imagefsInstallProgress,
             )
     }

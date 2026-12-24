@@ -2902,4 +2902,13 @@
     <string name="settings_drivers_routed">ड्राइवर की पहचान करके %1$s के लिए इंस्टॉल किया गया।</string>
     <string name="linux_child_processes_message">Android किसी ऐप की बैकग्राउंड प्रक्रियाओं की संख्या सीमित करता है, और Linux सत्र उससे कहीं अधिक चलाता है: खेलते समय Steam या गेम बंद हो सकता है। डेवलपर विकल्पों में “चाइल्ड प्रोसेस प्रतिबंध अक्षम करें” चालू करें। अभी खोलें?</string>
     <string name="linux_child_processes_adb">Android किसी ऐप की बैकग्राउंड प्रक्रियाओं की संख्या सीमित करता है, और Linux सत्र उससे कहीं अधिक चलाता है: खेलते समय Steam या गेम बंद हो सकता है। Android के इस संस्करण में यह विकल्प नहीं है। कंप्यूटर से चलाएँ:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU उपयोग सीमा (XR हेडरूम)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">नोट: XR चश्मे का उपयोग करते समय 100% GPU उपयोग स्थानिक कंप्यूटिंग (3DoF/6DoF ट्रैकिंग और स्थिरीकरण) को प्रभावित करता है जिससे स्क्रीन हिलती है। 85% सीमा बिना रूट के GPU गुंजाइश बचाती है।</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">XREAL Aura जैसे XR/AR चश्मों के साथ 90–100% GPU लोड होने पर सिस्टम का स्थानिक कंपोज़िटर (3DoF/6DoF और Timewarp) समय पर नहीं चल पाता और वर्चुअल स्क्रीन उछलती है।\n\nGPU सीमा (सुझाव: 85% या 80%) फ़्रेम गति को गतिशील रूप से नियंत्रित करती है और WinNative की Vulkan क्यू प्राथमिकता कम करती है। रूट की आवश्यकता नहीं; बाहर निकलने पर रीसेट हो जाता है।</string>
+    <string name="session_drawer_performance_gpu_cap_off">बंद</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">सक्रिय · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · बड़े कोर %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · सीमा %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · बड़े कोर %2$d/%3$d</string>
 </resources>

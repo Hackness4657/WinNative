@@ -96,6 +96,7 @@ public class VulkanRenderer
 
     private static final int MAX_FPS_LIMIT = 1000;
     private volatile int currentFpsLimit = 0;
+    private volatile int gpuGuardFpsLimit = 0;
 
     // Must mirror VK_MAX_RENDERABLE_WINDOWS / VK_MAX_EFFECTS in vk_state.h.
     private static final int MAX_WINDOWS = 64;
@@ -1006,6 +1007,17 @@ public class VulkanRenderer
     }
 
     public int getFpsLimit() { return currentFpsLimit; }
+
+    public void setGpuGuardFpsLimit(int fps) {
+        gpuGuardFpsLimit = Math.max(0, Math.min(fps, MAX_FPS_LIMIT));
+    }
+
+    public int getEffectiveFpsLimit() {
+        int user = currentFpsLimit;
+        int guard = gpuGuardFpsLimit;
+        if (user > 0 && guard > 0) return Math.min(user, guard);
+        return user > 0 ? user : guard;
+    }
 
     // Compositor present-mode constants must mirror the switch in nativeSetPresentMode.
     public static final int PRESENT_MODE_FIFO      = 0;

@@ -2969,5 +2969,14 @@
     <string name="settings_drivers_routed">드라이버를 식별하여 %1$s용으로 설치했습니다.</string>
     <string name="linux_child_processes_message">Android는 앱의 백그라운드 프로세스 수를 제한하지만 Linux 세션은 그보다 훨씬 많이 실행합니다. 플레이 중에 Steam이나 게임이 종료될 수 있습니다. 개발자 옵션에서 “하위 프로세스 제한 해제”를 켜세요. 지금 열까요?</string>
     <string name="linux_child_processes_adb">Android는 앱의 백그라운드 프로세스 수를 제한하지만 Linux 세션은 그보다 훨씬 많이 실행합니다. 플레이 중에 Steam이나 게임이 종료될 수 있습니다. 이 Android 버전에는 해당 설정이 없습니다. 컴퓨터에서 다음을 실행하세요:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU 사용률 상한 잠금 (XR 공간 여유)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">참고: XR 글래스 사용 시 GPU 사용률이 100%에 도달하면 공간 컴퓨팅(3DoF/6DoF 추적 및 화면 안정화)에 영향을 주어 화면이 흔들릴 수 있습니다. 85%(또는 80%)로 제한하면 루팅 없이 여유를 확보합니다.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">XREAL Aura 같은 XR/AR 글래스 사용 시 GPU 사용률이 90%–100%에 도달하면 시스템 공간 컴퓨팅 컴포지터(3DoF/6DoF 추적 및 Timewarp)가 GPU 시간을 확보하지 못해 가상 화면이 튈 수 있습니다.\n\nGPU 상한 잠금(권장 85% 또는 80%)을 켜면 실시간 GPU 부하에 맞춰 프레임 제출을 부드럽게 조절하고, 시작 시 WinNative 컴포지터 Vulkan 큐 우선순위를 낮춰 XR 컴포지터를 우선합니다. 루팅 불필요, 컨테이너 종료 시 자동 복원.</string>
+    <string name="session_drawer_performance_gpu_cap_off">끄기</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">보호 작동 중 · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · 빅코어 %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · 제한 %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · 빅코어 %2$d/%3$d</string>
 </resources>
 

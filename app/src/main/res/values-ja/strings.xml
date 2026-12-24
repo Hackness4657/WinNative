@@ -2966,4 +2966,13 @@
     <string name="settings_drivers_routed">ドライバーを識別し、%1$s用としてインストールしました。</string>
     <string name="linux_child_processes_message">Android はアプリのバックグラウンドプロセス数を制限しますが、Linux セッションはそれを大きく上回ります。プレイ中に Steam やゲームが終了されることがあります。開発者向けオプションで「子プロセスの制限を無効にする」をオンにしてください。今開きますか？</string>
     <string name="linux_child_processes_adb">Android はアプリのバックグラウンドプロセス数を制限しますが、Linux セッションはそれを大きく上回ります。プレイ中に Steam やゲームが終了されることがあります。この Android バージョンにその設定はありません。パソコンから次を実行してください:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU 使用率上限ロック（XR 空間余裕）</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">注意：XR グラス使用時、GPU 使用率が 100% に達すると空間計算（3DoF／6DoF トラッキング・画面安定化）に影響し画面がブレます。85%（または 80%）に制限すると余裕を確保できます（Root 不要）。</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">XREAL Aura などの XR／AR グラス使用時に GPU 使用率が 90%–100% に達すると、システムの空間計算コンポジター（3DoF／6DoF 追跡や Timewarp）の処理時間が不足し、仮想画面が跳ねる原因になります。\n\nGPU 上限ロック（推奨 85% または 80%）を有効にすると、GPU 負荷を監視してフレーム送信を滑らかに調整し、起動時に WinNative のコンポジター Vulkan キュー優先度を下げて XR 側を優先します。Root 不要でコンテナ終了時に自動解除されます。</string>
+    <string name="session_drawer_performance_gpu_cap_off">オフ</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">制限中 · %1$d fps</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · 大コア %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · 制限 %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · 大コア %2$d/%3$d</string>
 </resources>
