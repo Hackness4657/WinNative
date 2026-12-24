@@ -260,6 +260,7 @@ class TouchpadView(
     }
 
     private fun handleStylusLeftClick(event: MotionEvent) {
+        resetImeComposingSession()
         val transformedPoint = XForm.transformPoint(xform, event.x, event.y)
         xServer.injectPointerMove(transformedPoint[0].toInt(), transformedPoint[1].toInt())
         xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
@@ -307,6 +308,7 @@ class TouchpadView(
                 }
                 if (simTouchScreen && tapToClickEnabled) {
                     val clickDelay = Runnable { if (continueClick) {
+                        resetImeComposingSession()
                         xServer.injectPointerMove(lastTouchedPosX, lastTouchedPosY)
                         xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
                     } }
@@ -504,6 +506,7 @@ class TouchpadView(
     }
 
     private fun pressAt(x: Float, y: Float, rawX: Float, rawY: Float) {
+        if (tapToClickEnabled) resetImeComposingSession()
         if (tapToClickEnabled && sinkTouchDown(rawX, rawY)) return
         val transformedPoint = XForm.transformPoint(xform, x, y)
         var tx = transformedPoint[0].toInt()
@@ -720,6 +723,7 @@ class TouchpadView(
     private fun pressPointerButtonLeft(finger: Finger) {
         if (isInputSuspended) return
         if (pointerButtonLeftEnabled && !xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+            resetImeComposingSession()
             xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
             fingerPointerButtonLeft = finger
         }
@@ -796,6 +800,7 @@ class TouchpadView(
             }
             11 -> {
                 if (actionButton == 1) {
+                    resetImeComposingSession()
                     if (xServer.isRelativeMouseMovement) xServer.winHandler.mouseEvent(MouseEventFlags.LEFTDOWN, 0, 0, 0) else xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
                 } else if (actionButton == 2) {
                     if (xServer.isRelativeMouseMovement) xServer.winHandler.mouseEvent(MouseEventFlags.RIGHTDOWN, 0, 0, 0) else xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
@@ -946,10 +951,97 @@ class TouchpadView(
     }
 
     var onImeTextCommit: ((String) -> Unit)? = null
+    var onImeDelete: ((Int, Int) -> Unit)? = null
+    var onImeEnter: (() -> Unit)? = null
+
+    private var liveAsciiComposing: String = ""
+    private var bufferedNonAsciiComposing: String? = null
+
+    fun resetImeComposingSession() {
+        val hadComposing = liveAsciiComposing.isNotEmpty() || !bufferedNonAsciiComposing.isNullOrEmpty()
+        liveAsciiComposing = ""
+        bufferedNonAsciiComposing = null
+        if (hadComposing) {
+            val imm =
+                context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                    as? android.view.inputmethod.InputMethodManager
+            imm?.updateSelection(this, 0, 0, -1, -1)
+        }
+    }
+
+    override fun onFocusChanged(
+        gainFocus: Boolean,
+        direction: Int,
+        previouslyFocusedRect: android.graphics.Rect?,
+    ) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) {
+            liveAsciiComposing = ""
+            bufferedNonAsciiComposing = null
+        }
+    }
+
+    private fun isPurePrintableAscii(text: String): Boolean =
+        text.isNotEmpty() && text.all { ch -> ch in ' '..'~' }
+
+    private fun commonPrefixLength(a: String, b: String): Int {
+        val max = minOf(a.length, b.length)
+        var i = 0
+        while (i < max && a[i] == b[i]) i++
+        return i
+    }
+
+    private fun deliverImeText(text: String) {
+        if (text.isEmpty()) return
+        val cb = onImeTextCommit
+        if (cb != null) {
+            cb(text)
+        } else {
+            xServer.injectUnicodeText(text)
+        }
+    }
+
+    private fun deliverImeDelete(before: Int, after: Int) {
+        if (before <= 0 && after <= 0) return
+        val cb = onImeDelete
+        if (cb != null) {
+            cb(before, after)
+        } else {
+            if (before > 0) {
+                xServer.injectUnicodeText("\b".repeat(before))
+            }
+            repeat(after) {
+                xServer.injectSpecialKey(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)
+            }
+        }
+    }
+
+    private fun deliverImeEnter() {
+        val cb = onImeEnter
+        if (cb != null) {
+            cb()
+        } else {
+            xServer.injectSpecialKey(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_ENTER)
+        }
+    }
+
+    private fun applyLiveAsciiDiff(prev: String, next: String) {
+        val common = commonPrefixLength(prev, next)
+        val deleteCount = prev.length - common
+        val toAppend = next.substring(common)
+        if (deleteCount > 0) {
+            deliverImeDelete(deleteCount, 0)
+        }
+        if (toAppend.isNotEmpty()) {
+            deliverImeText(toAppend)
+        }
+    }
 
     override fun onCheckIsTextEditor(): Boolean = isFocused
 
     override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+        liveAsciiComposing = ""
+        bufferedNonAsciiComposing = null
         outAttrs.inputType =
             android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -958,61 +1050,108 @@ class TouchpadView(
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
         return object : android.view.inputmethod.BaseInputConnection(this, false) {
-            private var composingText: String? = null
-
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                composingText = null
-                val str = text?.toString()
-                if (!str.isNullOrEmpty()) {
-                    val cb = onImeTextCommit
-                    if (cb != null) {
-                        cb(str)
+                bufferedNonAsciiComposing = null
+                val str = text?.toString().orEmpty()
+                if (liveAsciiComposing.isNotEmpty()) {
+                    val prev = liveAsciiComposing
+                    liveAsciiComposing = ""
+                    if (str.isEmpty()) {
+                        deliverImeDelete(prev.length, 0)
                     } else {
-                        xServer.injectUnicodeText(str)
+                        applyLiveAsciiDiff(prev, str)
                     }
+                } else if (str.isNotEmpty()) {
+                    deliverImeText(str)
                 }
                 return true
             }
 
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                composingText = text?.toString()
+                val str = text?.toString().orEmpty()
+                if (str.isEmpty()) {
+                    bufferedNonAsciiComposing = null
+                    if (liveAsciiComposing.isNotEmpty()) {
+                        val deleteCount = liveAsciiComposing.length
+                        liveAsciiComposing = ""
+                        deliverImeDelete(deleteCount, 0)
+                    }
+                    return true
+                }
+                if (isPurePrintableAscii(str)) {
+                    bufferedNonAsciiComposing = null
+                    applyLiveAsciiDiff(liveAsciiComposing, str)
+                    liveAsciiComposing = str
+                } else {
+                    if (liveAsciiComposing.isNotEmpty()) {
+                        val deleteCount = liveAsciiComposing.length
+                        liveAsciiComposing = ""
+                        deliverImeDelete(deleteCount, 0)
+                    }
+                    bufferedNonAsciiComposing = str
+                }
                 return true
             }
 
+            override fun setComposingRegion(start: Int, end: Int): Boolean = true
+
             override fun finishComposingText(): Boolean {
-                val pending = composingText
-                composingText = null
+                // Pure-ASCII composing text was already live-echoed; do not re-send it.
+                liveAsciiComposing = ""
+                val pending = bufferedNonAsciiComposing
+                bufferedNonAsciiComposing = null
                 if (!pending.isNullOrEmpty()) {
-                    val cb = onImeTextCommit
-                    if (cb != null) {
-                        cb(pending)
-                    } else {
-                        xServer.injectUnicodeText(pending)
-                    }
+                    deliverImeText(pending)
                 }
                 return true
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                composingText = null
-                val before = beforeLength.coerceIn(0, 32)
-                val after = afterLength.coerceIn(0, 32)
-                if (before > 0) {
-                    xServer.injectUnicodeText("\b".repeat(before))
+                bufferedNonAsciiComposing = null
+                val before = beforeLength.coerceIn(0, 64)
+                val after = afterLength.coerceIn(0, 64)
+                if (before > 0 && liveAsciiComposing.isNotEmpty()) {
+                    liveAsciiComposing =
+                        if (before >= liveAsciiComposing.length) ""
+                        else liveAsciiComposing.substring(0, liveAsciiComposing.length - before)
                 }
-                repeat(after) {
-                    xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)
-                    xServer.injectKeyRelease(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)
-                }
+                deliverImeDelete(before, after)
                 return true
             }
 
             override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
                 deleteSurroundingText(beforeLength, afterLength)
 
+            override fun sendKeyEvent(event: android.view.KeyEvent): Boolean {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                    when (event.keyCode) {
+                        android.view.KeyEvent.KEYCODE_DEL -> {
+                            if (liveAsciiComposing.isNotEmpty()) {
+                                liveAsciiComposing = liveAsciiComposing.dropLast(1)
+                            }
+                            bufferedNonAsciiComposing = null
+                        }
+                        android.view.KeyEvent.KEYCODE_ENTER,
+                        android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        android.view.KeyEvent.KEYCODE_SPACE,
+                        android.view.KeyEvent.KEYCODE_TAB,
+                        android.view.KeyEvent.KEYCODE_ESCAPE,
+                        android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                        android.view.KeyEvent.KEYCODE_DPAD_UP,
+                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            liveAsciiComposing = ""
+                            bufferedNonAsciiComposing = null
+                        }
+                    }
+                }
+                return super.sendKeyEvent(event)
+            }
+
             override fun performEditorAction(actionCode: Int): Boolean {
-                xServer.injectKeyPress(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_ENTER)
-                xServer.injectKeyRelease(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_ENTER)
+                liveAsciiComposing = ""
+                bufferedNonAsciiComposing = null
+                deliverImeEnter()
                 return true
             }
         }

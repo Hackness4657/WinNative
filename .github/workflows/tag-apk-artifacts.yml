@@ -186,6 +186,7 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **修正三星鍵盤等預測輸入法打英文需點建議字且多出空白鍵的問題（支援 X11／Wayland 與 XREAL Aura，custom12）**：於 `TouchpadView` 與 `WaylandTextInput` 區分純 ASCII（英文／數字／密碼符號）與非 ASCII（注音／中文）組字狀態；純英文組字改為即時逐字差異輸出（Live-Diff），每按一鍵即直接出現在遊戲輸入欄，無須點選建議字也不會自動附加空白鍵（避免輸入密碼失敗），切換點擊不同欄位自動重置組字緩衝而不關閉鍵盤；同時完整保留繁體中文注音組字、Shift／Caps 大小寫與 XREAL Aura（Android XR）相容性。
           - **修正 Adreno 830／Snapdragon 8 Elite 開啟「鎖定 GPU 最高頻率」反而掉回 `222 MHz` 的問題（custom11）**：移除會關閉 GPU DCVS 並將現代高通核心鎖死在最低 `default_pwrlevel`（`222 MHz`）的舊版 `KGSL_PROP_PWRCTRL=0` / `adrenotools_set_turbo(true)` 路徑，改採純 `KGSL_PROP_PWR_CONSTRAINT = KGSL_CONSTRAINT_PWR_MAX` 持續維持最高檔位同時保持 DCVS 正常運作（已修正 Z Fold 7 等 Adreno 830 裝置鎖頻異常問題）。
           - **GPU 使用率上限鎖（XR 空間計算餘裕保護）＋ Vulkan 低優先權禮讓（免 Root，custom10）**：於效能側邊欄與全域預設新增 **GPU 使用率上限鎖（關閉 / 75% / 80% / 85% / 90%）**，並在全部 23 種語系明確註記「使用 XR 眼鏡時 100% GPU 使用率會影響空間計算（3DoF/6DoF 定位與畫面穩像）導致虛擬螢幕跳動」；啟用後每 200ms 閉迴路平滑調控 X11 / Wayland 遊戲送幀節奏將 GPU 負載壓在設定上限以內（絕不覆寫使用者原本的 FPS 鎖），並於啟動時自動申請 `VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT` 禮讓 XREAL Aura 等裝置的系統空間合成器；全程免 Root，關閉容器自動還原。
           - **LSFG 4.0 原生 Vulkan Compute 引擎（與 LSFG 3.1 並存 + 混合 FP16，custom9）**：基於 GPL-3.0 Clean-Room 架構實作 32-pass LSFG 4.0 計算管線、PE32+ `RT_RCDATA`（401..432）SHA-256 驗證與磁碟 `VkPipelineCache` 持久化；匯入 Steam 預設正式版 `Lossless.dll`（4.0）絕不會覆蓋原本的 3.1 快取，遊戲內側邊欄「影格生成」頁面可即時熱切換 **LSFG 3.1 / LSFG 4.0** 及 **FP32 / 混合 FP16** 精度（支援 X11、DRI3、Wayland，每個遊戲／容器獨立記憶）。

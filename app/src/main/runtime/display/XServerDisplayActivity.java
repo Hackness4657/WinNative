@@ -9833,6 +9833,25 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     false);
             return kotlin.Unit.INSTANCE;
         });
+        touchpadView.setOnImeDelete((before, after) -> {
+            if (waylandMode && waylandSession != null) {
+                com.winlator.cmod.runtime.display.wayland.WaylandCompositor.textInputDelete(before, after);
+            } else if (xServer != null) {
+                if (before > 0) {
+                    StringBuilder sb = new StringBuilder(before);
+                    for (int i = 0; i < before; i++) sb.append('\b');
+                    xServer.injectUnicodeText(sb.toString());
+                }
+                for (int i = 0; i < after; i++) {
+                    xServer.injectSpecialKey(XKeycode.KEY_DEL);
+                }
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+        touchpadView.setOnImeEnter(() -> {
+            sendGameControlKey(com.winlator.cmod.runtime.input.ime.GameControlKey.ENTER);
+            return kotlin.Unit.INSTANCE;
+        });
         touchpadView.setTouchscreenSink((action, rawX, rawY) ->
                 waylandSession != null && waylandSession.sendTouch(action, rawX, rawY));
         touchpadView.setTapToClickEnabled(isTapToClickEnabled);

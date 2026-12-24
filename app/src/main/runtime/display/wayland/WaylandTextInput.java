@@ -119,6 +119,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
             textActive = enabled;
             caretKnown = enabled && w > 0 && h > 0;
             if (textMode() && !wasTextMode) {
+                resetComposingState();
                 if (!autoShown && !userForced && !hardwareKeyboardPresent()) {
                     takeFocus();
                     if (imm != null && imm.showSoftInput(view, 0)) autoShown = true;
@@ -128,6 +129,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
                 }
                 if (imm != null) imm.restartInput(view);
             } else if (!textMode() && wasTextMode) {
+                resetComposingState();
                 if (autoShown) {
                     if (imm != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
                     autoShown = false;
@@ -139,23 +141,100 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         });
     }
 
+    private String liveAsciiComposing = "";
+    private String bufferedNonAsciiComposing;
+
+    private void resetComposingState() {
+        liveAsciiComposing = "";
+        bufferedNonAsciiComposing = null;
+    }
+
+    private static boolean isPurePrintableAscii(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c > 0x7E) return false;
+        }
+        return true;
+    }
+
+    private static int commonPrefixLength(String a, String b) {
+        int max = Math.min(a.length(), b.length());
+        int i = 0;
+        while (i < max && a.charAt(i) == b.charAt(i)) i++;
+        return i;
+    }
+
     /** What the IME types goes to the guest as text; keys it sends go the wl_keyboard way. */
     final class GuestInputConnection extends BaseInputConnection {
-        private String composing;
+        GuestInputConnection(View target) {
+            super(target, true);
+            resetComposingState();
+        }
 
-        GuestInputConnection(View target) { super(target, true); }
+        private void applyLiveAsciiDiff(String prev, String next) {
+            int common = commonPrefixLength(prev, next);
+            int deleteCount = prev.length() - common;
+            String toAppend = next.substring(common);
+            if (deleteCount > 0) {
+                WaylandCompositor.textInputDelete(deleteCount, 0);
+            }
+            if (!toAppend.isEmpty()) {
+                WaylandCompositor.textInputCommit(toAppend);
+            }
+        }
 
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
-            composing = null;
-            WaylandCompositor.textInputCommit(text == null ? "" : text.toString());
+            String str = text == null ? "" : text.toString();
+            bufferedNonAsciiComposing = null;
+            if (!liveAsciiComposing.isEmpty()) {
+                String prev = liveAsciiComposing;
+                liveAsciiComposing = "";
+                if (str.isEmpty()) {
+                    WaylandCompositor.textInputDelete(prev.length(), 0);
+                } else {
+                    applyLiveAsciiDiff(prev, str);
+                }
+            } else if (!str.isEmpty()) {
+                WaylandCompositor.textInputCommit(str);
+            } else {
+                WaylandCompositor.textInputPreedit("", 0);
+            }
             return true;
         }
 
         @Override
         public boolean setComposingText(CharSequence text, int newCursorPosition) {
-            composing = text == null ? "" : text.toString();
-            WaylandCompositor.textInputPreedit(composing, -1);
+            String str = text == null ? "" : text.toString();
+            if (str.isEmpty()) {
+                if (bufferedNonAsciiComposing != null) {
+                    bufferedNonAsciiComposing = null;
+                    WaylandCompositor.textInputPreedit("", 0);
+                }
+                if (!liveAsciiComposing.isEmpty()) {
+                    int deleteCount = liveAsciiComposing.length();
+                    liveAsciiComposing = "";
+                    WaylandCompositor.textInputDelete(deleteCount, 0);
+                }
+                return true;
+            }
+            if (isPurePrintableAscii(str)) {
+                if (bufferedNonAsciiComposing != null) {
+                    bufferedNonAsciiComposing = null;
+                    WaylandCompositor.textInputPreedit("", 0);
+                }
+                applyLiveAsciiDiff(liveAsciiComposing, str);
+                liveAsciiComposing = str;
+            } else {
+                if (!liveAsciiComposing.isEmpty()) {
+                    int deleteCount = liveAsciiComposing.length();
+                    liveAsciiComposing = "";
+                    WaylandCompositor.textInputDelete(deleteCount, 0);
+                }
+                bufferedNonAsciiComposing = str;
+                WaylandCompositor.textInputPreedit(str, -1);
+            }
             return true;
         }
 
@@ -164,16 +243,30 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean finishComposingText() {
-            if (composing != null && !composing.isEmpty()) WaylandCompositor.textInputCommit(composing);
-            else if (composing != null) WaylandCompositor.textInputPreedit("", 0);
-            composing = null;
+            // Pure-ASCII composing text was already live-echoed; do not re-commit it.
+            liveAsciiComposing = "";
+            String pending = bufferedNonAsciiComposing;
+            bufferedNonAsciiComposing = null;
+            if (pending != null && !pending.isEmpty()) {
+                WaylandCompositor.textInputCommit(pending);
+            } else if (pending != null) {
+                WaylandCompositor.textInputPreedit("", 0);
+            }
             return true;
         }
 
         @Override
         public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-            composing = null;
-            WaylandCompositor.textInputDelete(beforeLength, afterLength);
+            bufferedNonAsciiComposing = null;
+            int before = Math.max(0, Math.min(beforeLength, 64));
+            int after = Math.max(0, Math.min(afterLength, 64));
+            if (before > 0 && !liveAsciiComposing.isEmpty()) {
+                liveAsciiComposing =
+                        before >= liveAsciiComposing.length()
+                                ? ""
+                                : liveAsciiComposing.substring(0, liveAsciiComposing.length() - before);
+            }
+            WaylandCompositor.textInputDelete(before, after);
             return true;
         }
 
@@ -184,11 +277,31 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
+            if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+                int code = event.getKeyCode();
+                if (code == KeyEvent.KEYCODE_DEL) {
+                    if (!liveAsciiComposing.isEmpty()) {
+                        liveAsciiComposing = liveAsciiComposing.substring(0, liveAsciiComposing.length() - 1);
+                    }
+                    bufferedNonAsciiComposing = null;
+                } else if (code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+                        || code == KeyEvent.KEYCODE_SPACE
+                        || code == KeyEvent.KEYCODE_TAB
+                        || code == KeyEvent.KEYCODE_ESCAPE
+                        || code == KeyEvent.KEYCODE_DPAD_LEFT
+                        || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                        || code == KeyEvent.KEYCODE_DPAD_UP
+                        || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    resetComposingState();
+                }
+            }
             return activity.dispatchKeyEvent(event);
         }
 
         @Override
         public boolean performEditorAction(int actionCode) {
+            resetComposingState();
             long t = System.currentTimeMillis();
             activity.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
             activity.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
