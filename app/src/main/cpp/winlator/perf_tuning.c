@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -22,12 +23,16 @@
 #define PERF_LOGI(...) __android_log_print(ANDROID_LOG_INFO, PERF_TAG, __VA_ARGS__)
 #define PERF_LOGW(...) __android_log_print(ANDROID_LOG_WARN, PERF_TAG, __VA_ARGS__)
 
-// Exact Qualcomm KGSL UAPI definitions (verified against libadrenotools kgsl.h)
+// Exact Qualcomm KGSL UAPI definitions (verified against qualcomm-linux/kgsl msm_kgsl.h)
 #define WN_KGSL_IOC_TYPE                 0x09
 #define WN_KGSL_CONTEXT_SAVE_GMEM        0x00000001U
 #define WN_KGSL_CONTEXT_NO_GMEM_ALLOC    0x00000002U
 #define WN_KGSL_CONTEXT_PREAMBLE         0x00000010U
 #define WN_KGSL_CONTEXT_PWR_CONSTRAINT   0x00000800U
+
+#define WN_KGSL_CMDBATCH_SUBMIT_IB_LIST  0x00000004U
+#define WN_KGSL_CMDBATCH_PWR_CONSTRAINT  0x00000800U
+#define WN_KGSL_CMDLIST_IB               0x00000001U
 
 #define WN_KGSL_PROP_PWRCTRL             0x0EU
 #define WN_KGSL_PROP_PWR_CONSTRAINT      0x12U
@@ -36,10 +41,19 @@
 #define WN_KGSL_CONSTRAINT_PWRLEVEL      1U
 #define WN_KGSL_CONSTRAINT_PWR_MAX       1U
 
+// Universal Adreno Type-7 PM4 CP_NOP (opcode 0x10, count 1, odd parity verified across A5xx/A6xx/A7xx/A8xx)
+#define WN_PM4_CP_NOP_CNT1               0x70100001U
+
 struct wn_kgsl_device_getproperty {
     unsigned int type;
     void *value;
     size_t sizebytes;
+};
+
+struct wn_kgsl_device_waittimestamp_ctxtid {
+    unsigned int context_id;
+    unsigned int timestamp;
+    unsigned int timeout;
 };
 
 struct wn_kgsl_drawctxt_create {
@@ -62,18 +76,68 @@ struct wn_kgsl_device_constraint_pwrlevel {
     unsigned int level;
 };
 
+struct wn_kgsl_gpumem_alloc_id {
+    unsigned int id;
+    unsigned int flags;
+    size_t size;
+    size_t mmapsize;
+    unsigned long gpuaddr;
+    unsigned long __pad[2];
+};
+
+struct wn_kgsl_gpumem_free_id {
+    unsigned int id;
+    unsigned int __pad;
+};
+
+struct wn_kgsl_command_object {
+    uint64_t offset;
+    uint64_t gpuaddr;
+    uint64_t size;
+    unsigned int flags;
+    unsigned int id;
+};
+
+struct wn_kgsl_gpu_command {
+    uint64_t flags;
+    uint64_t cmdlist;
+    unsigned int cmdsize;
+    unsigned int numcmds;
+    uint64_t objlist;
+    unsigned int objsize;
+    unsigned int numobjs;
+    uint64_t synclist;
+    unsigned int syncsize;
+    unsigned int numsyncs;
+    unsigned int context_id;
+    unsigned int timestamp;
+};
+
+#define WN_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID \
+    _IOW(WN_KGSL_IOC_TYPE, 0x07, struct wn_kgsl_device_waittimestamp_ctxtid)
 #define WN_IOCTL_KGSL_DRAWCTXT_CREATE \
     _IOWR(WN_KGSL_IOC_TYPE, 0x13, struct wn_kgsl_drawctxt_create)
 #define WN_IOCTL_KGSL_DRAWCTXT_DESTROY \
     _IOW(WN_KGSL_IOC_TYPE, 0x14, struct wn_kgsl_drawctxt_destroy)
 #define WN_IOCTL_KGSL_SETPROPERTY \
     _IOW(WN_KGSL_IOC_TYPE, 0x32, struct wn_kgsl_device_getproperty)
+#define WN_IOCTL_KGSL_GPUMEM_ALLOC_ID \
+    _IOWR(WN_KGSL_IOC_TYPE, 0x34, struct wn_kgsl_gpumem_alloc_id)
+#define WN_IOCTL_KGSL_GPUMEM_FREE_ID \
+    _IOWR(WN_KGSL_IOC_TYPE, 0x35, struct wn_kgsl_gpumem_free_id)
+#define WN_IOCTL_KGSL_GPU_COMMAND \
+    _IOWR(WN_KGSL_IOC_TYPE, 0x4A, struct wn_kgsl_gpu_command)
 
 static pthread_mutex_t g_kgsl_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int g_kgsl_fd = -1;
 static unsigned int g_kgsl_ctxt_id = 0;
 static bool g_kgsl_has_ctxt = false;
 static bool g_kgsl_turbo_active = false;
+static struct wn_kgsl_gpumem_alloc_id g_kgsl_nop_ib;
+static bool g_kgsl_has_nop_ib = false;
+static bool g_kgsl_nop_failed = false;
+static unsigned int g_kgsl_last_ts = 0;
+static bool g_kgsl_has_last_ts = false;
 
 static int safe_ioctl(int fd, unsigned long req, void *arg) {
     int ret;
@@ -118,9 +182,112 @@ static bool ensure_pwrctrl_enabled_locked(int fd) {
     return safe_ioctl(fd, WN_IOCTL_KGSL_SETPROPERTY, &prop) == 0;
 }
 
+static bool ensure_nop_ib_locked(void) {
+    if (g_kgsl_has_nop_ib) return true;
+    if (g_kgsl_fd < 0 || g_kgsl_nop_failed) return false;
+
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) page_size = 4096;
+
+    memset(&g_kgsl_nop_ib, 0, sizeof(g_kgsl_nop_ib));
+    g_kgsl_nop_ib.size = (size_t)page_size;
+    if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_GPUMEM_ALLOC_ID, &g_kgsl_nop_ib) != 0 ||
+        g_kgsl_nop_ib.id == 0 || g_kgsl_nop_ib.gpuaddr == 0 || g_kgsl_nop_ib.mmapsize == 0) {
+        PERF_LOGW("KGSL GPUMEM_ALLOC_ID for CP_NOP IB failed: %s", strerror(errno));
+        memset(&g_kgsl_nop_ib, 0, sizeof(g_kgsl_nop_ib));
+        g_kgsl_nop_failed = true;
+        return false;
+    }
+
+    uint32_t *map = (uint32_t *)mmap(NULL, g_kgsl_nop_ib.mmapsize, PROT_READ | PROT_WRITE,
+                                     MAP_SHARED, g_kgsl_fd,
+                                     (off_t)g_kgsl_nop_ib.id * (off_t)page_size);
+    if (map == MAP_FAILED) {
+        PERF_LOGW("KGSL mmap for CP_NOP IB failed: %s", strerror(errno));
+        struct wn_kgsl_gpumem_free_id free_req;
+        memset(&free_req, 0, sizeof(free_req));
+        free_req.id = g_kgsl_nop_ib.id;
+        safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
+        memset(&g_kgsl_nop_ib, 0, sizeof(g_kgsl_nop_ib));
+        g_kgsl_nop_failed = true;
+        return false;
+    }
+
+    map[0] = WN_PM4_CP_NOP_CNT1;
+    map[1] = 0U;
+    __sync_synchronize();
+    munmap(map, g_kgsl_nop_ib.mmapsize);
+
+    g_kgsl_has_nop_ib = true;
+    return true;
+}
+
+static bool submit_nop_keepalive_locked(void) {
+    if (g_kgsl_fd < 0 || !g_kgsl_has_ctxt || g_kgsl_nop_failed) return false;
+    if (!ensure_nop_ib_locked()) return false;
+
+    // Backpressure guard: if the previous CP_NOP hasn't retired within 8ms (e.g. GPU busy
+    // or suspended), skip this tick rather than queuing redundant submissions.
+    if (g_kgsl_has_last_ts) {
+        struct wn_kgsl_device_waittimestamp_ctxtid wait_req;
+        memset(&wait_req, 0, sizeof(wait_req));
+        wait_req.context_id = g_kgsl_ctxt_id;
+        wait_req.timestamp = g_kgsl_last_ts;
+        wait_req.timeout = 8;
+        if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wait_req) != 0) {
+            if (errno == ETIMEDOUT) {
+                return true;
+            }
+            if (errno == EPROTO || errno == EDEADLK || errno == EINVAL || errno == ENODEV) {
+                PERF_LOGW("KGSL wait for CP_NOP failed fatally (%s); disabling keepalive", strerror(errno));
+                g_kgsl_nop_failed = true;
+                return false;
+            }
+        }
+        g_kgsl_has_last_ts = false;
+    }
+
+    struct wn_kgsl_command_object cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.offset = 0;
+    cmd.gpuaddr = (uint64_t)g_kgsl_nop_ib.gpuaddr;
+    cmd.size = 2U * sizeof(uint32_t);
+    cmd.flags = WN_KGSL_CMDLIST_IB;
+    cmd.id = g_kgsl_nop_ib.id;
+
+    struct wn_kgsl_gpu_command submit;
+    memset(&submit, 0, sizeof(submit));
+    submit.flags = WN_KGSL_CMDBATCH_SUBMIT_IB_LIST | WN_KGSL_CMDBATCH_PWR_CONSTRAINT;
+    submit.cmdlist = (uint64_t)(uintptr_t)&cmd;
+    submit.cmdsize = sizeof(cmd);
+    submit.numcmds = 1;
+    submit.context_id = g_kgsl_ctxt_id;
+
+    if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_GPU_COMMAND, &submit) != 0) {
+        PERF_LOGW("KGSL CP_NOP keepalive submission failed (%s); disabling keepalive", strerror(errno));
+        g_kgsl_nop_failed = true;
+        return false;
+    }
+
+    g_kgsl_last_ts = submit.timestamp;
+    g_kgsl_has_last_ts = true;
+    return true;
+}
+
 static void release_kgsl_locked(void) {
     if (g_kgsl_fd >= 0) {
         if (g_kgsl_has_ctxt) {
+            if (g_kgsl_has_last_ts) {
+                // Ensure the last CP_NOP IB retired before freeing GPU memory.
+                struct wn_kgsl_device_waittimestamp_ctxtid wait_req;
+                memset(&wait_req, 0, sizeof(wait_req));
+                wait_req.context_id = g_kgsl_ctxt_id;
+                wait_req.timestamp = g_kgsl_last_ts;
+                wait_req.timeout = 80;
+                safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wait_req);
+                g_kgsl_has_last_ts = false;
+                g_kgsl_last_ts = 0;
+            }
             apply_pwr_constraint_locked(false);
             struct wn_kgsl_drawctxt_destroy destroy_req;
             destroy_req.drawctxt_id = g_kgsl_ctxt_id;
@@ -128,9 +295,18 @@ static void release_kgsl_locked(void) {
             g_kgsl_has_ctxt = false;
             g_kgsl_ctxt_id = 0;
         }
+        if (g_kgsl_has_nop_ib) {
+            struct wn_kgsl_gpumem_free_id free_req;
+            memset(&free_req, 0, sizeof(free_req));
+            free_req.id = g_kgsl_nop_ib.id;
+            safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_GPUMEM_FREE_ID, &free_req);
+            memset(&g_kgsl_nop_ib, 0, sizeof(g_kgsl_nop_ib));
+            g_kgsl_has_nop_ib = false;
+        }
         close(g_kgsl_fd);
         g_kgsl_fd = -1;
     }
+    g_kgsl_nop_failed = false;
     g_kgsl_turbo_active = false;
 }
 
@@ -281,11 +457,12 @@ JNIEXPORT jboolean JNICALL PERF_JNI(nativeSetGpuMaxClock)(JNIEnv *env, jclass cl
     }
 
     bool constraint_ok = apply_pwr_constraint_locked(true);
+    bool nop_ok = submit_nop_keepalive_locked();
     g_kgsl_turbo_active = true;
-    PERF_LOGI("GPU max clock enabled via PWR_CONSTRAINT (ok=%d, ctxt=%u)",
-              (int)constraint_ok, g_kgsl_ctxt_id);
+    PERF_LOGI("GPU max clock enabled via PWR_CONSTRAINT + CP_NOP (constraint=%d, nop=%d, ctxt=%u)",
+              (int)constraint_ok, (int)nop_ok, g_kgsl_ctxt_id);
     pthread_mutex_unlock(&g_kgsl_mutex);
-    return (constraint_ok || g_kgsl_has_ctxt) ? JNI_TRUE : JNI_FALSE;
+    return (constraint_ok || nop_ok || g_kgsl_has_ctxt) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL PERF_JNI(nativeRefreshGpuMaxClock)(JNIEnv *env, jclass clazz) {
@@ -293,7 +470,10 @@ JNIEXPORT void JNICALL PERF_JNI(nativeRefreshGpuMaxClock)(JNIEnv *env, jclass cl
     (void)clazz;
     pthread_mutex_lock(&g_kgsl_mutex);
     if (g_kgsl_turbo_active && g_kgsl_fd >= 0 && g_kgsl_has_ctxt) {
-        apply_pwr_constraint_locked(true);
+        // Submit 8-byte CP_NOP with KGSL_CMDBATCH_PWR_CONSTRAINT every 40ms (< 80ms KGSL
+        // interval_timeout). Do NOT re-call SETPROPERTY(KGSL_PROP_PWR_CONSTRAINT) here because
+        // adreno.c cancels any active constraint owned by context->id on SETPROPERTY.
+        submit_nop_keepalive_locked();
     }
     pthread_mutex_unlock(&g_kgsl_mutex);
 }

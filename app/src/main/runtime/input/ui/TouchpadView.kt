@@ -954,18 +954,25 @@ class TouchpadView(
     var onImeDelete: ((Int, Int) -> Unit)? = null
     var onImeEnter: (() -> Unit)? = null
 
+    private val imeLock = Any()
     private var liveAsciiComposing: String = ""
     private var bufferedNonAsciiComposing: String? = null
 
     fun resetImeComposingSession() {
-        val hadComposing = liveAsciiComposing.isNotEmpty() || !bufferedNonAsciiComposing.isNullOrEmpty()
-        liveAsciiComposing = ""
-        bufferedNonAsciiComposing = null
+        val hadComposing = synchronized(imeLock) {
+            val active = liveAsciiComposing.isNotEmpty() || !bufferedNonAsciiComposing.isNullOrEmpty()
+            liveAsciiComposing = ""
+            bufferedNonAsciiComposing = null
+            active
+        }
         if (hadComposing) {
-            val imm =
-                context.getSystemService(Context.INPUT_METHOD_SERVICE)
-                    as? android.view.inputmethod.InputMethodManager
-            imm?.updateSelection(this, 0, 0, -1, -1)
+            try {
+                val imm =
+                    context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                        as? android.view.inputmethod.InputMethodManager
+                imm?.updateSelection(this, 0, 0, -1, -1)
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -976,8 +983,10 @@ class TouchpadView(
     ) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
-            liveAsciiComposing = ""
-            bufferedNonAsciiComposing = null
+            synchronized(imeLock) {
+                liveAsciiComposing = ""
+                bufferedNonAsciiComposing = null
+            }
         }
     }
 
@@ -1040,8 +1049,10 @@ class TouchpadView(
     override fun onCheckIsTextEditor(): Boolean = isFocused
 
     override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
-        liveAsciiComposing = ""
-        bufferedNonAsciiComposing = null
+        synchronized(imeLock) {
+            liveAsciiComposing = ""
+            bufferedNonAsciiComposing = null
+        }
         outAttrs.inputType =
             android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -1051,11 +1062,14 @@ class TouchpadView(
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
         return object : android.view.inputmethod.BaseInputConnection(this, false) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                bufferedNonAsciiComposing = null
                 val str = text?.toString().orEmpty()
-                if (liveAsciiComposing.isNotEmpty()) {
-                    val prev = liveAsciiComposing
+                val prev = synchronized(imeLock) {
+                    bufferedNonAsciiComposing = null
+                    val p = liveAsciiComposing
                     liveAsciiComposing = ""
+                    p
+                }
+                if (prev.isNotEmpty()) {
                     if (str.isEmpty()) {
                         deliverImeDelete(prev.length, 0)
                     } else {
@@ -1070,25 +1084,35 @@ class TouchpadView(
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 val str = text?.toString().orEmpty()
                 if (str.isEmpty()) {
-                    bufferedNonAsciiComposing = null
-                    if (liveAsciiComposing.isNotEmpty()) {
-                        val deleteCount = liveAsciiComposing.length
+                    val deleteCount = synchronized(imeLock) {
+                        bufferedNonAsciiComposing = null
+                        val count = liveAsciiComposing.length
                         liveAsciiComposing = ""
+                        count
+                    }
+                    if (deleteCount > 0) {
                         deliverImeDelete(deleteCount, 0)
                     }
                     return true
                 }
                 if (isPurePrintableAscii(str)) {
-                    bufferedNonAsciiComposing = null
-                    applyLiveAsciiDiff(liveAsciiComposing, str)
-                    liveAsciiComposing = str
+                    val prev = synchronized(imeLock) {
+                        bufferedNonAsciiComposing = null
+                        val p = liveAsciiComposing
+                        liveAsciiComposing = str
+                        p
+                    }
+                    applyLiveAsciiDiff(prev, str)
                 } else {
-                    if (liveAsciiComposing.isNotEmpty()) {
-                        val deleteCount = liveAsciiComposing.length
+                    val deleteCount = synchronized(imeLock) {
+                        val count = liveAsciiComposing.length
                         liveAsciiComposing = ""
+                        bufferedNonAsciiComposing = str
+                        count
+                    }
+                    if (deleteCount > 0) {
                         deliverImeDelete(deleteCount, 0)
                     }
-                    bufferedNonAsciiComposing = str
                 }
                 return true
             }
@@ -1097,9 +1121,12 @@ class TouchpadView(
 
             override fun finishComposingText(): Boolean {
                 // Pure-ASCII composing text was already live-echoed; do not re-send it.
-                liveAsciiComposing = ""
-                val pending = bufferedNonAsciiComposing
-                bufferedNonAsciiComposing = null
+                val pending = synchronized(imeLock) {
+                    liveAsciiComposing = ""
+                    val p = bufferedNonAsciiComposing
+                    bufferedNonAsciiComposing = null
+                    p
+                }
                 if (!pending.isNullOrEmpty()) {
                     deliverImeText(pending)
                 }
@@ -1107,13 +1134,15 @@ class TouchpadView(
             }
 
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                bufferedNonAsciiComposing = null
                 val before = beforeLength.coerceIn(0, 64)
                 val after = afterLength.coerceIn(0, 64)
-                if (before > 0 && liveAsciiComposing.isNotEmpty()) {
-                    liveAsciiComposing =
-                        if (before >= liveAsciiComposing.length) ""
-                        else liveAsciiComposing.substring(0, liveAsciiComposing.length - before)
+                synchronized(imeLock) {
+                    bufferedNonAsciiComposing = null
+                    if (before > 0 && liveAsciiComposing.isNotEmpty()) {
+                        liveAsciiComposing =
+                            if (before >= liveAsciiComposing.length) ""
+                            else liveAsciiComposing.substring(0, liveAsciiComposing.length - before)
+                    }
                 }
                 deliverImeDelete(before, after)
                 return true
@@ -1124,24 +1153,26 @@ class TouchpadView(
 
             override fun sendKeyEvent(event: android.view.KeyEvent): Boolean {
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) {
-                    when (event.keyCode) {
-                        android.view.KeyEvent.KEYCODE_DEL -> {
-                            if (liveAsciiComposing.isNotEmpty()) {
-                                liveAsciiComposing = liveAsciiComposing.dropLast(1)
+                    synchronized(imeLock) {
+                        when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DEL -> {
+                                if (liveAsciiComposing.isNotEmpty()) {
+                                    liveAsciiComposing = liveAsciiComposing.dropLast(1)
+                                }
+                                bufferedNonAsciiComposing = null
                             }
-                            bufferedNonAsciiComposing = null
-                        }
-                        android.view.KeyEvent.KEYCODE_ENTER,
-                        android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
-                        android.view.KeyEvent.KEYCODE_SPACE,
-                        android.view.KeyEvent.KEYCODE_TAB,
-                        android.view.KeyEvent.KEYCODE_ESCAPE,
-                        android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
-                        android.view.KeyEvent.KEYCODE_DPAD_UP,
-                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            liveAsciiComposing = ""
-                            bufferedNonAsciiComposing = null
+                            android.view.KeyEvent.KEYCODE_ENTER,
+                            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+                            android.view.KeyEvent.KEYCODE_SPACE,
+                            android.view.KeyEvent.KEYCODE_TAB,
+                            android.view.KeyEvent.KEYCODE_ESCAPE,
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                liveAsciiComposing = ""
+                                bufferedNonAsciiComposing = null
+                            }
                         }
                     }
                 }
@@ -1149,8 +1180,10 @@ class TouchpadView(
             }
 
             override fun performEditorAction(actionCode: Int): Boolean {
-                liveAsciiComposing = ""
-                bufferedNonAsciiComposing = null
+                synchronized(imeLock) {
+                    liveAsciiComposing = ""
+                    bufferedNonAsciiComposing = null
+                }
                 deliverImeEnter()
                 return true
             }

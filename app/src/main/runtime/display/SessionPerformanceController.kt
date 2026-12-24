@@ -28,7 +28,7 @@ class SessionPerformanceController(private val activity: Activity) {
     companion object {
         private const val TAG = "SessionPerfController"
         private const val TARGET_BOOST_NICE = -8
-        private const val GPU_REFRESH_INTERVAL_MS = 250L
+        private const val GPU_REFRESH_INTERVAL_MS = 40L
         private const val CPU_SWEEP_INTERVAL_MS = 2000L
         private const val GPU_CAP_TICK_MS = 200L
         private const val MIN_GUARD_FPS = 18
