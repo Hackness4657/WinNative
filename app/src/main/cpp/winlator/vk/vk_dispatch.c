@@ -118,6 +118,9 @@ bool vkd_load_instance(VkInstance instance) {
     // Pipeline
     LOAD(CreatePipelineLayout);
     LOAD(DestroyPipelineLayout);
+    LOAD(CreatePipelineCache);
+    LOAD(DestroyPipelineCache);
+    LOAD(GetPipelineCacheData);
     LOAD(CreateGraphicsPipelines);
     LOAD(CreateComputePipelines);
     LOAD(DestroyPipeline);
@@ -160,6 +163,7 @@ bool vkd_load_instance(VkInstance instance) {
     LOAD(CmdCopyBufferToImage);
     LOAD(CmdBlitImage);
     LOAD(CmdCopyImage);
+    LOAD(CmdClearColorImage);
     LOAD(CmdDispatch);
 
     // Queue

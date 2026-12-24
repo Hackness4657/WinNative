@@ -3,6 +3,8 @@
 #include "lsfg_chain.hpp"
 #include "lsfg_pacer.hpp"
 #include "lsfg_shaders.hpp"
+#include "lsfg4_chain.hpp"
+#include "lsfg4_model.h"
 
 #include <algorithm>
 #include <cmath>
@@ -89,9 +91,17 @@ void CopyPresentedFrame(VkCommandBuffer cmd, VkImage source, lsfg::LsfgImage& de
 
 struct VkrLsfg {
     lsfg::Device device;
+    VkPhysicalDevice physical_device{VK_NULL_HANDLE};
     std::string cache_path;
+    bool is_v4{false};
+    bool prefer_fp16{false};
+
     std::unique_ptr<lsfg::LsfgShaders> shaders;
     std::unique_ptr<lsfg::LsfgChain> chain;
+
+    std::unique_ptr<lsfg4::Lsfg4Shaders> shaders4;
+    std::unique_ptr<lsfg4::Lsfg4Chain> chain4;
+
     lsfg::LsfgPacer pacer;
     lsfg::LsfgPlan plan{};
 
@@ -136,18 +146,44 @@ VkrLsfg* vkr_lsfg_create(VkDevice device, VkPhysicalDevice physical_device,
         return nullptr;
     }
 
+    std::string real_path(cache_path);
+    bool prefer_fp16 = false;
+    const std::string fp16_suffix = "#fp16";
+    if (real_path.size() > fp16_suffix.size() &&
+        real_path.compare(real_path.size() - fp16_suffix.size(), fp16_suffix.size(), fp16_suffix) ==
+            0) {
+        real_path.resize(real_path.size() - fp16_suffix.size());
+        prefer_fp16 = true;
+    }
+
     auto* lsfg = new VkrLsfg();
     lsfg->device = lsfg::Device(device, physical_device);
-    lsfg->cache_path = cache_path;
+    lsfg->physical_device = physical_device;
+    lsfg->cache_path = real_path;
+    lsfg->prefer_fp16 = prefer_fp16;
 
-    lsfg->shaders = std::make_unique<lsfg::LsfgShaders>(lsfg->device, lsfg->cache_path.c_str());
+    if (lsfg4_is_v4_cache(real_path.c_str())) {
+        lsfg->is_v4 = true;
+        lsfg->shaders4 = std::make_unique<lsfg4::Lsfg4Shaders>(device, physical_device,
+                                                               real_path.c_str(), prefer_fp16);
+        if (!lsfg->shaders4->IsValid()) {
+            LSFG_LOGW("LSFG 4.0 shader cache at %s unavailable on this device", real_path.c_str());
+            delete lsfg;
+            return nullptr;
+        }
+        LSFG_LOGI("LSFG 4.0 frame generation shaders ready (%s)",
+                  lsfg->shaders4->IsMixedFp16() ? "Mixed FP16" : "FP32");
+        return lsfg;
+    }
+
+    lsfg->shaders = std::make_unique<lsfg::LsfgShaders>(lsfg->device, real_path.c_str());
     if (!lsfg->shaders->IsValid()) {
-        LSFG_LOGW("shader cache at %s did not yield all modules", cache_path);
+        LSFG_LOGW("shader cache at %s did not yield all modules", real_path.c_str());
         delete lsfg;
         return nullptr;
     }
 
-    LSFG_LOGI("frame generation shaders ready");
+    LSFG_LOGI("LSFG 3.1 frame generation shaders ready");
     return lsfg;
 }
 
@@ -186,7 +222,9 @@ void vkr_lsfg_set_refresh_rate(VkrLsfg* lsfg, float refresh_rate) {
 bool vkr_lsfg_needs_rebuild(const VkrLsfg* lsfg, uint32_t width, uint32_t height,
                             VkFormat format) {
     if (!lsfg || lsfg->unavailable) return false;
-    return !lsfg->chain || lsfg->built_extent.width != width
+    const bool has_chain = lsfg->is_v4 ? static_cast<bool>(lsfg->chain4)
+                                       : static_cast<bool>(lsfg->chain);
+    return !has_chain || lsfg->built_extent.width != width
         || lsfg->built_extent.height != height || lsfg->built_format != format
         || lsfg->built_flow_scale != lsfg_effective_flow_scale(lsfg, width);
 }
@@ -196,19 +234,34 @@ bool vkr_lsfg_prepare(VkrLsfg* lsfg, uint32_t width, uint32_t height, VkFormat f
     if (width == 0 || height == 0 || format == VK_FORMAT_UNDEFINED) return false;
 
     if (!vkr_lsfg_needs_rebuild(lsfg, width, height, format)) {
-        return lsfg->chain && lsfg->chain->Valid();
+        return lsfg->is_v4 ? (lsfg->chain4 && lsfg->chain4->Valid())
+                           : (lsfg->chain && lsfg->chain->Valid());
     }
 
     const float scale = lsfg_effective_flow_scale(lsfg, width);
 
-    lsfg->chain.reset();
-    lsfg->chain = std::make_unique<lsfg::LsfgChain>(
-        lsfg->device, *lsfg->shaders, VkExtent2D{width, height}, format, scale);
-    if (!lsfg->chain->Valid()) {
-        LSFG_LOGW("chain build failed at %ux%u; frame generation unavailable", width, height);
+    if (lsfg->is_v4) {
+        lsfg->chain4.reset();
+        lsfg->chain4 = std::make_unique<lsfg4::Lsfg4Chain>(
+            lsfg->device, lsfg->physical_device, *lsfg->shaders4, VkExtent2D{width, height},
+            format, scale);
+        if (!lsfg->chain4->Valid()) {
+            LSFG_LOGW("LSFG 4.0 chain build failed at %ux%u; frame generation unavailable", width,
+                      height);
+            lsfg->chain4.reset();
+            lsfg->unavailable = true;
+            return false;
+        }
+    } else {
         lsfg->chain.reset();
-        lsfg->unavailable = true;
-        return false;
+        lsfg->chain = std::make_unique<lsfg::LsfgChain>(
+            lsfg->device, *lsfg->shaders, VkExtent2D{width, height}, format, scale);
+        if (!lsfg->chain->Valid()) {
+            LSFG_LOGW("chain build failed at %ux%u; frame generation unavailable", width, height);
+            lsfg->chain.reset();
+            lsfg->unavailable = true;
+            return false;
+        }
     }
 
     lsfg->built_extent = VkExtent2D{width, height};
@@ -221,8 +274,9 @@ bool vkr_lsfg_prepare(VkrLsfg* lsfg, uint32_t width, uint32_t height, VkFormat f
     lsfg->generated = false;
     lsfg->trace = lsfg_trace_requested();
     lsfg->pacer.Reset();
-    LSFG_LOGI("chain built at %ux%u, flow %ux%u scale %.2f (preset %.2f, guest %ux%u)", width,
-              height, (unsigned)(width * lsfg->built_flow_scale),
+    LSFG_LOGI("LSFG %s chain built at %ux%u, flow %ux%u scale %.2f (preset %.2f, guest %ux%u)",
+              lsfg->is_v4 ? "4.0" : "3.1", width, height,
+              (unsigned)(width * lsfg->built_flow_scale),
               (unsigned)(height * lsfg->built_flow_scale), (double)lsfg->built_flow_scale,
               (double)lsfg->flow_scale, lsfg->peak_guest_extent.width,
               lsfg->peak_guest_extent.height);
@@ -260,8 +314,9 @@ uint32_t vkr_lsfg_plan(VkrLsfg* lsfg, uint32_t capacity, uint64_t source_frames)
     if ((lsfg->plan_calls++ % LSFG_TELEMETRY_INTERVAL) == 0) {
         const float wanted =
             stats.source_rate * static_cast<float>(lsfg->plan.generations + 1);
-        LSFG_LOGI("pace gen=%zu max=%zu cost=%zu cap=%u guest=%.1f loop=%.1f refresh=%.1f "
+        LSFG_LOGI("pace(%s) gen=%zu max=%zu cost=%zu cap=%u guest=%.1f loop=%.1f refresh=%.1f "
                   "target=%.0f slots=%.2f drawn=%llu needs=%.1fHz%s%s",
+                  lsfg->is_v4 ? "v4" : "v3",
                   lsfg->plan.generations, lsfg->pacer.MaxGenerations(), stats.cost_limit, capacity,
                   (double)stats.source_rate, (double)stats.loop_rate,
                   (double)stats.refresh_rate, (double)stats.target_rate, (double)stats.slots,
@@ -283,7 +338,20 @@ void vkr_lsfg_note_frame(VkrLsfg* lsfg, uint64_t draw_ns, uint32_t delivered) {
 
 void vkr_lsfg_process(VkrLsfg* lsfg, VkCommandBuffer cmd, VkImage source, uint32_t width,
                       uint32_t height, uint32_t generations) {
-    if (!lsfg || !lsfg->chain || !lsfg->chain->Valid()) return;
+    if (!lsfg) return;
+
+    if (lsfg->is_v4) {
+        if (!lsfg->chain4 || !lsfg->chain4->Valid()) return;
+        const uint64_t count = lsfg->frame_count++;
+        lsfg->last_count = count;
+        lsfg->last_generations = generations;
+
+        CopyPresentedFrame(cmd, source, lsfg->chain4->Input(count), VkExtent2D{width, height});
+        lsfg->chain4->DispatchShared(cmd, count, lsfg->warm ? generations : 0u);
+        return;
+    }
+
+    if (!lsfg->chain || !lsfg->chain->Valid()) return;
 
     const uint64_t count = lsfg->frame_count++;
     lsfg->last_count = count;
@@ -298,8 +366,18 @@ void vkr_lsfg_process(VkrLsfg* lsfg, VkCommandBuffer cmd, VkImage source, uint32
 void vkr_lsfg_generate_into(VkrLsfg* lsfg, VkCommandBuffer cmd, uint32_t generation,
                             uint32_t target_index, VkImage target_image, VkImageView target_view,
                             uint32_t width, uint32_t height) {
-    if (!lsfg || !lsfg->chain || !lsfg->chain->Valid()) return;
-    if (target_index >= lsfg::LSFG_MAX_TARGETS) return;
+    if (!lsfg || target_index >= lsfg::LSFG_MAX_TARGETS) return;
+
+    if (lsfg->is_v4) {
+        if (!lsfg->chain4 || !lsfg->chain4->Valid()) return;
+        lsfg->chain4->SetTarget(lsfg->device, lsfg->last_generations, generation, target_index,
+                                target_view);
+        lsfg->chain4->DispatchGeneration(cmd, lsfg->last_count, lsfg->last_generations, generation,
+                                         target_index, target_image, VkExtent2D{width, height});
+        return;
+    }
+
+    if (!lsfg->chain || !lsfg->chain->Valid()) return;
 
     lsfg->chain->SetTarget(lsfg->device, lsfg->last_generations, generation, target_index,
                            target_view);
@@ -308,8 +386,9 @@ void vkr_lsfg_generate_into(VkrLsfg* lsfg, VkCommandBuffer cmd, uint32_t generat
 }
 
 void vkr_lsfg_forget_targets(VkrLsfg* lsfg) {
-    if (!lsfg || !lsfg->chain) return;
-    lsfg->chain->ForgetTargets();
+    if (!lsfg) return;
+    if (lsfg->chain4) lsfg->chain4->ForgetTargets();
+    if (lsfg->chain) lsfg->chain->ForgetTargets();
 }
 
 void vkr_lsfg_reset(VkrLsfg* lsfg) {
@@ -320,4 +399,5 @@ void vkr_lsfg_reset(VkrLsfg* lsfg) {
     lsfg->warm = false;
     lsfg->generated = false;
     lsfg->plan = {};
+    if (lsfg->chain4) lsfg->chain4->ResetHistory();
 }

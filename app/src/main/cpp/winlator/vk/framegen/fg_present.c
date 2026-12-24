@@ -301,9 +301,13 @@ static bool fg_create_device(FgPresenter* fg) {
     }
     free(exts);
 
+    VkPhysicalDeviceShaderFloat16Int8Features f16_query = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
+    };
     VkPhysicalDeviceVulkanMemoryModelFeatures memory_model = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
     };
+    memory_model.pNext = &f16_query;
     VkPhysicalDeviceFeatures2 features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.pNext = &memory_model;
     vkGetPhysicalDeviceFeatures2(fg->physical_device, &features);
@@ -317,12 +321,22 @@ static bool fg_create_device(FgPresenter* fg) {
     VkPhysicalDeviceFeatures enabled = {0};
     enabled.shaderStorageImageWriteWithoutFormat = VK_TRUE;
     enabled.shaderStorageImageExtendedFormats = VK_TRUE;
+    if (features.features.robustBufferAccess) {
+        enabled.robustBufferAccess = VK_TRUE;
+    }
 
+    VkPhysicalDeviceShaderFloat16Int8Features enable_f16 = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
+    };
     VkPhysicalDeviceVulkanMemoryModelFeatures enable_memory_model = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
     };
     enable_memory_model.vulkanMemoryModel = VK_TRUE;
     enable_memory_model.vulkanMemoryModelDeviceScope = memory_model.vulkanMemoryModelDeviceScope;
+    if (f16_query.shaderFloat16) {
+        enable_f16.shaderFloat16 = VK_TRUE;
+        enable_memory_model.pNext = &enable_f16;
+    }
 
     float priority = 1.0f;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};

@@ -2787,6 +2787,14 @@
     <string name="session_drawer_performance_telemetry">GPU %1$d MHz · 大核 %2$d/%3$d</string>
     <string name="session_drawer_performance_telemetry_cores_only">大核 %1$d/%2$d</string>
     <string name="settings_other_performance_title">效能預設（免 Root）</string>
+    <string name="session_drawer_frame_generation_model">LSFG 模型版本</string>
+    <string name="session_drawer_frame_generation_model_3_1">LSFG 3.1</string>
+    <string name="session_drawer_frame_generation_model_4_0">LSFG 4.0</string>
+    <string name="session_drawer_frame_generation_model_4_0_missing">請在遊戲設定中匯入 Steam 預設正式版的 Lossless.dll 以啟用 LSFG 4.0（會保留原本的 3.1）。</string>
+    <string name="session_drawer_frame_generation_precision">4.0 運算精度</string>
+    <string name="session_drawer_frame_generation_precision_fp32">FP32</string>
+    <string name="session_drawer_frame_generation_precision_fp16">混合 FP16</string>
+    <string name="session_drawer_frame_generation_precision_note">預設為 FP32；Adreno 8xx／750 開混合 FP16 通常更快（部分 Adreno 740 反而是 FP32 較快）。</string>
     <string name="settings_frame_generation_title">影格生成</string>
     <string name="settings_frame_generation_importing">正在尋找 Lossless Scaling…</string>
     <string name="settings_frame_generation_ready">Lossless Scaling 著色器已就緒。</string>

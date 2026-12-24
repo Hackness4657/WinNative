@@ -507,6 +507,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private int frameGenTargetRate = 0;
     private int frameGenFlowScale = 70;
     private boolean frameGenContainerRes = true;
+    private String frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+    private boolean frameGenFp16 = false;
+    private boolean frameGenV3Available = false;
+    private boolean frameGenV4Available = false;
     private String frameGenCachePath = null;
     private float frameGenRefreshRate = 0f;
     private boolean disFrameGenEnabled = false;
@@ -893,6 +897,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String containerTargetRate = container != null ? container.getExtra("frameGenTargetRate", "0") : "0";
         String containerFlowScale = container != null ? container.getExtra("frameGenFlowScale", "70") : "70";
         String containerResMode = container != null ? container.getExtra("frameGenContainerRes", "1") : "1";
+        String containerModel = container != null
+                ? container.getExtra("frameGenModel", com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1)
+                : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+        String containerFp16 = container != null ? container.getExtra("frameGenFp16", "0") : "0";
 
         frameGenEnabled = "1".equals(getFrameGenSetting("frameGen", containerValue));
         frameGenMultiplier = clampFrameGenMultiplier(
@@ -902,6 +910,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         frameGenFlowScale = clampFrameGenFlowScale(
                 parseSettingInt(getFrameGenSetting("frameGenFlowScale", containerFlowScale), 70));
         frameGenContainerRes = !"0".equals(getFrameGenSetting("frameGenContainerRes", containerResMode));
+        String savedModel = getFrameGenSetting("frameGenModel", containerModel);
+        frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(savedModel)
+                ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0
+                : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+        frameGenFp16 = "1".equals(getFrameGenSetting("frameGenFp16", containerFp16));
 
         if (frameGenEnabled) {
             int result = com.winlator.cmod.feature.library.LosslessAutoImport.INSTANCE.sync(this).getResult();
@@ -915,17 +928,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 Log.i("XServerDisplayActivity",
                         "Lossless shader discovery (frame generation off): result=" + discovery);
                 runOnUiThread(() -> {
-                    if (frameGenCachePath != null || isFinishing() || isDestroyed()) return;
-                    java.io.File found = com.winlator.cmod.runtime.display.lsfg.LosslessScaling
-                            .resolveCacheFile(this, true);
-                    if (found != null) frameGenCachePath = found.getAbsolutePath();
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshFrameGenCachePath();
+                    renderDrawerMenu();
                 });
             }, "LosslessDiscovery").start();
         }
 
-        java.io.File cache = com.winlator.cmod.runtime.display.lsfg.LosslessScaling
-                .resolveCacheFile(this, true);
-        frameGenCachePath = cache != null ? cache.getAbsolutePath() : null;
+        refreshFrameGenCachePath();
         if (frameGenCachePath == null) {
             if (frameGenEnabled) {
                 Log.w("XServerDisplayActivity", "frameGen requested but no Lossless shader cache");
@@ -934,6 +944,20 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
 
         applyFrameGeneration(renderer);
+    }
+
+    private void refreshFrameGenCachePath() {
+        frameGenV3Available = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.isV3Installed(this);
+        frameGenV4Available = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.isV4Installed(this);
+        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(frameGenModel)
+                && !frameGenV4Available && frameGenV3Available) {
+            frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+        } else if (!com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(frameGenModel)
+                && !frameGenV3Available && frameGenV4Available) {
+            frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0;
+        }
+        frameGenCachePath = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.resolveCachePath(
+                this, frameGenModel, frameGenFp16);
     }
 
     private void applyFrameGeneration(VulkanRenderer renderer) {
@@ -953,7 +977,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         renderer.setFrameGenerationRefreshRate(refreshRate);
         renderer.setFrameGenerationEnabled(true);
         syncFrameGenerationHud();
-        Log.i("XServerDisplayActivity", "Frame generation on: multiplier=" + frameGenMultiplier
+        Log.i("XServerDisplayActivity", "Frame generation on: model=" + frameGenModel
+                + " fp16=" + frameGenFp16 + " multiplier=" + frameGenMultiplier
                 + " targetRate=" + frameGenTargetRate + " flowScale=" + frameGenFlowScale
                 + " containerRes=" + frameGenContainerRes + " refreshRate=" + refreshRate);
     }
@@ -1296,6 +1321,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     String.valueOf(frameGenFlowScale), "70");
             overridden |= saveFrameGenOverride("frameGenContainerRes",
                     frameGenContainerRes ? "1" : "0", "1");
+            overridden |= saveFrameGenOverride("frameGenModel",
+                    frameGenModel, com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1);
+            overridden |= saveFrameGenOverride("frameGenFp16",
+                    frameGenFp16 ? "1" : "0", "0");
             if (overridden) shortcut.putExtra("use_container_defaults", "0");
             shortcut.saveData();
         } else if (container != null) {
@@ -1304,6 +1333,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             container.putExtra("frameGenTargetRate", String.valueOf(frameGenTargetRate));
             container.putExtra("frameGenFlowScale", String.valueOf(frameGenFlowScale));
             container.putExtra("frameGenContainerRes", frameGenContainerRes ? "1" : "0");
+            container.putExtra("frameGenModel", frameGenModel);
+            container.putExtra("frameGenFp16", frameGenFp16 ? "1" : "0");
             container.saveData();
         }
     }
@@ -5621,7 +5652,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 frameGenTargetRate,
                 frameGenFlowScale,
                 getString(R.string.session_drawer_frame_generation),
-                frameGenContainerRes);
+                frameGenContainerRes,
+                frameGenModel,
+                frameGenV3Available,
+                frameGenV4Available,
+                frameGenFp16);
 
         state = XServerDrawerMenuKt.withDisFrameGenState(
                 state,
@@ -6059,6 +6094,33 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     @Override
                     public void onFrameGenContainerResChanged(boolean enabled) {
                         frameGenContainerRes = enabled;
+                        applyFrameGenerationLive();
+                    }
+
+                    @Override
+                    public void onFrameGenModelSelected(String model) {
+                        String normalized = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(model)
+                                ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0
+                                : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+                        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(normalized)
+                                && !frameGenV4Available) {
+                            return;
+                        }
+                        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1.equals(normalized)
+                                && !frameGenV3Available) {
+                            return;
+                        }
+                        if (normalized.equals(frameGenModel)) return;
+                        frameGenModel = normalized;
+                        refreshFrameGenCachePath();
+                        applyFrameGenerationLive();
+                    }
+
+                    @Override
+                    public void onFrameGenFp16Changed(boolean enabled) {
+                        if (frameGenFp16 == enabled) return;
+                        frameGenFp16 = enabled;
+                        refreshFrameGenCachePath();
                         applyFrameGenerationLive();
                     }
 

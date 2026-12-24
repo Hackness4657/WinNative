@@ -82,6 +82,10 @@ internal fun FrameGenPaneContent(
                     multiplier = state.frameGenMultiplier,
                     flowScale = state.frameGenFlowScale,
                     containerRes = state.frameGenContainerRes,
+                    lsfgModel = state.frameGenModel,
+                    lsfgV3Available = state.frameGenV3Available,
+                    lsfgV4Available = state.frameGenV4Available,
+                    lsfgFp16 = state.frameGenFp16,
                     disScale = state.disFrameGenScale,
                     disTargetFps = state.disFrameGenTargetFps,
                     disDebugFlow = state.disFrameGenDebugFlow,
@@ -92,6 +96,8 @@ internal fun FrameGenPaneContent(
                     onMultiplierSelected = listener::onFrameGenMultiplierSelected,
                     onFlowScaleChanged = listener::onFrameGenFlowScaleChanged,
                     onContainerResChanged = listener::onFrameGenContainerResChanged,
+                    onModelSelected = listener::onFrameGenModelSelected,
+                    onFp16Changed = listener::onFrameGenFp16Changed,
                     onDisScaleChanged = listener::onDisFrameGenScaleChanged,
                     onDisTargetFpsSelected = listener::onDisFrameGenTargetFpsSelected,
                     onDisDebugFlowChanged = listener::onDisDebugFlowChanged,
@@ -144,6 +150,10 @@ internal fun FrameGenEngineSection(
     multiplier: Int,
     flowScale: Int,
     containerRes: Boolean = true,
+    lsfgModel: String = "3.1",
+    lsfgV3Available: Boolean = lsfgAvailable,
+    lsfgV4Available: Boolean = false,
+    lsfgFp16: Boolean = false,
     disScale: Int,
     disTargetFps: Int,
     disDebugFlow: Boolean,
@@ -154,6 +164,8 @@ internal fun FrameGenEngineSection(
     onMultiplierSelected: (Int) -> Unit,
     onFlowScaleChanged: (Int) -> Unit,
     onContainerResChanged: (Boolean) -> Unit = {},
+    onModelSelected: (String) -> Unit = {},
+    onFp16Changed: (Boolean) -> Unit = {},
     onDisScaleChanged: (Int) -> Unit,
     onDisTargetFpsSelected: (Int) -> Unit,
     onDisDebugFlowChanged: (Boolean) -> Unit,
@@ -194,12 +206,19 @@ internal fun FrameGenEngineSection(
                 flowScale = flowScale,
                 showContainerRes = true,
                 containerRes = containerRes,
+                showModelSelector = true,
+                lsfgModel = lsfgModel,
+                lsfgV3Available = lsfgV3Available,
+                lsfgV4Available = lsfgV4Available,
+                lsfgFp16 = lsfgFp16,
                 maxRefreshRate = maxRefreshRate,
                 paneScale = paneScale,
                 onTargetRateSelected = onTargetRateSelected,
                 onMultiplierSelected = onMultiplierSelected,
                 onFlowScaleChanged = onFlowScaleChanged,
                 onContainerResChanged = onContainerResChanged,
+                onModelSelected = onModelSelected,
+                onFp16Changed = onFp16Changed,
             )
         }
 
@@ -392,14 +411,87 @@ private fun LosslessFrameGenOptions(
     flowScale: Int,
     showContainerRes: Boolean = false,
     containerRes: Boolean = true,
+    showModelSelector: Boolean = false,
+    lsfgModel: String = "3.1",
+    lsfgV3Available: Boolean = true,
+    lsfgV4Available: Boolean = false,
+    lsfgFp16: Boolean = false,
     maxRefreshRate: Int,
     paneScale: Float,
     onTargetRateSelected: (Int) -> Unit,
     onMultiplierSelected: (Int) -> Unit,
     onFlowScaleChanged: (Int) -> Unit,
     onContainerResChanged: (Boolean) -> Unit = {},
+    onModelSelected: (String) -> Unit = {},
+    onFp16Changed: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy((8f * paneScale).dp)) {
+        if (showModelSelector) {
+            FrameGenFieldLabel(
+                stringResource(R.string.session_drawer_frame_generation_model),
+                paneScale,
+            )
+
+            ChipFlow {
+                if (lsfgV3Available || !lsfgV4Available) {
+                    HUDToggleChip(
+                        label = stringResource(R.string.session_drawer_frame_generation_model_3_1),
+                        checked = lsfgModel != "4.0",
+                        onClick = { onModelSelected("3.1") },
+                        modifier = Modifier.paneNavItem(
+                            cornerRadius = (16f * paneScale).dp,
+                            onActivate = { onModelSelected("3.1") },
+                        ),
+                    )
+                }
+                HUDToggleChip(
+                    label = stringResource(R.string.session_drawer_frame_generation_model_4_0),
+                    checked = lsfgModel == "4.0" && lsfgV4Available,
+                    onClick = { if (lsfgV4Available) onModelSelected("4.0") },
+                    modifier = Modifier.paneNavItem(
+                        cornerRadius = (16f * paneScale).dp,
+                        onActivate = { if (lsfgV4Available) onModelSelected("4.0") },
+                    ),
+                )
+            }
+
+            if (!lsfgV4Available) {
+                FrameGenNote(
+                    stringResource(R.string.session_drawer_frame_generation_model_4_0_missing),
+                    paneScale,
+                )
+            } else if (lsfgModel == "4.0") {
+                FrameGenFieldLabel(
+                    stringResource(R.string.session_drawer_frame_generation_precision),
+                    paneScale,
+                )
+                ChipFlow {
+                    HUDToggleChip(
+                        label = stringResource(R.string.session_drawer_frame_generation_precision_fp32),
+                        checked = !lsfgFp16,
+                        onClick = { onFp16Changed(false) },
+                        modifier = Modifier.paneNavItem(
+                            cornerRadius = (16f * paneScale).dp,
+                            onActivate = { onFp16Changed(false) },
+                        ),
+                    )
+                    HUDToggleChip(
+                        label = stringResource(R.string.session_drawer_frame_generation_precision_fp16),
+                        checked = lsfgFp16,
+                        onClick = { onFp16Changed(true) },
+                        modifier = Modifier.paneNavItem(
+                            cornerRadius = (16f * paneScale).dp,
+                            onActivate = { onFp16Changed(true) },
+                        ),
+                    )
+                }
+                FrameGenNote(
+                    stringResource(R.string.session_drawer_frame_generation_precision_note),
+                    paneScale,
+                )
+            }
+        }
+
         FrameGenFieldLabel(
             stringResource(R.string.session_drawer_frame_generation_target),
             paneScale,

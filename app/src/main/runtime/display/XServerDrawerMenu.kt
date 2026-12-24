@@ -634,6 +634,10 @@ data class XServerDrawerState(
     val frameGenTargetRate: Int = 0,
     val frameGenFlowScale: Int = 70,
     val frameGenContainerRes: Boolean = true,
+    val frameGenModel: String = "3.1",
+    val frameGenV3Available: Boolean = false,
+    val frameGenV4Available: Boolean = false,
+    val frameGenFp16: Boolean = false,
     val disFrameGenEnabled: Boolean = false,
     val disFrameGenScale: Int = 180,
     val disFrameGenTargetFps: Int = 0,
@@ -1063,6 +1067,10 @@ interface XServerDrawerActionListener {
     fun onFrameGenFlowScaleChanged(percent: Int)
 
     fun onFrameGenContainerResChanged(enabled: Boolean)
+
+    fun onFrameGenModelSelected(model: String)
+
+    fun onFrameGenFp16Changed(enabled: Boolean)
 
     fun onDisFrameGenEnabledChanged(enabled: Boolean)
 
@@ -1552,6 +1560,10 @@ fun withFrameGenState(
     flowScale: Int,
     frameGenTitle: String,
     containerRes: Boolean = true,
+    model: String = "3.1",
+    v3Available: Boolean = available,
+    v4Available: Boolean = false,
+    fp16: Boolean = false,
 ): XServerDrawerState =
     state.copy(
         items =
@@ -1569,6 +1581,10 @@ fun withFrameGenState(
         frameGenTargetRate = targetRate.coerceAtLeast(0),
         frameGenFlowScale = flowScale.coerceIn(FrameGenFlowScaleMin, FrameGenFlowScaleMax),
         frameGenContainerRes = containerRes,
+        frameGenModel = model,
+        frameGenV3Available = v3Available,
+        frameGenV4Available = v4Available,
+        frameGenFp16 = fp16,
     )
 
 fun withDisFrameGenState(

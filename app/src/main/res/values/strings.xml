@@ -943,6 +943,14 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="session_drawer_frame_generation_flow_scale_note">Motion estimated at %1$d%% resolution. Lower values reduce GPU load (25%%–40%% recommended for heavy games).</string>
     <string name="session_drawer_frame_generation_container_res">Native-Res Frame Gen</string>
     <string name="session_drawer_frame_generation_container_res_note">Runs LSFG at container resolution before upscaling to the display (cuts GPU load by over half on 720p→1080p). When SGSR 1 is enabled, it upscales after LSFG.</string>
+    <string name="session_drawer_frame_generation_model">LSFG model</string>
+    <string name="session_drawer_frame_generation_model_3_1">LSFG 3.1</string>
+    <string name="session_drawer_frame_generation_model_4_0">LSFG 4.0</string>
+    <string name="session_drawer_frame_generation_model_4_0_missing">Import Lossless.dll from Steam\'s default branch in Game Settings to enable LSFG 4.0 (keeps 3.1 intact).</string>
+    <string name="session_drawer_frame_generation_precision">4.0 precision</string>
+    <string name="session_drawer_frame_generation_precision_fp32">FP32</string>
+    <string name="session_drawer_frame_generation_precision_fp16">Mixed FP16</string>
+    <string name="session_drawer_frame_generation_precision_note">FP32 is the default; Mixed FP16 is faster on Adreno 8xx/750 (some Adreno 740 chips run FP32 faster).</string>
     <string name="session_drawer_rail_label_performance">Perf</string>
     <string name="session_drawer_performance_title">Performance</string>
     <string name="session_drawer_performance_subtitle">Applies live to this session · auto-reverts on exit</string>

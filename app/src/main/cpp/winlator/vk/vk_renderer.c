@@ -232,7 +232,7 @@ static bool create_instance(VkRenderer* r) {
     app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     app.pEngineName = "WinNativeVk";
     app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    app.apiVersion = VK_API_VERSION_1_1;
+    app.apiVersion = VK_API_VERSION_1_3;
 
     VkInstanceCreateInfo ic = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ic.pApplicationInfo = &app;
@@ -242,6 +242,10 @@ static bool create_instance(VkRenderer* r) {
     ic.ppEnabledLayerNames = enabled_layers;
 
     VkResult res = vkCreateInstance(&ic, NULL, &r->instance);
+    if (res == VK_ERROR_INCOMPATIBLE_DRIVER) {
+        app.apiVersion = VK_API_VERSION_1_1;
+        res = vkCreateInstance(&ic, NULL, &r->instance);
+    }
     if (res != VK_SUCCESS) {
         VK_LOGE("vkCreateInstance failed: %d", res);
         return false;
@@ -377,10 +381,16 @@ static bool create_device(VkRenderer* r) {
     bool has_cubic = has_extension(exts, ext_count, VK_EXT_FILTER_CUBIC_EXTENSION_NAME);
     bool has_shader_f16 = has_extension(exts, ext_count,
                                         VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
+    bool has_float_ctrl = has_extension(exts, ext_count,
+                                        VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
+    bool has_spirv_14 = has_extension(exts, ext_count,
+                                      VK_KHR_SPIRV_1_4_EXTENSION_NAME);
+    bool has_vmm_ext = has_extension(exts, ext_count,
+                                     VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME);
 
     free(exts);
 
-    const char* enable[16];
+    const char* enable[20];
     uint32_t enable_n = 0;
     enable[enable_n++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 
@@ -396,25 +406,65 @@ static bool create_device(VkRenderer* r) {
     if (has_cubic) enable[enable_n++] = VK_EXT_FILTER_CUBIC_EXTENSION_NAME;
     (void)has_extmem_caps;
 
+    VkPhysicalDeviceProperties pd_props = {0};
+    vkGetPhysicalDeviceProperties(r->physical_device, &pd_props);
+
     VkPhysicalDeviceShaderFloat16Int8FeaturesKHR f16_feat = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR
     };
+    VkPhysicalDeviceVulkanMemoryModelFeatures vmm_feat = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
+    };
+    VkPhysicalDeviceFeatures core_feat = {0};
     bool enable_f16 = false;
-    if (has_shader_f16) {
-        VkPhysicalDeviceShaderFloat16Int8FeaturesKHR probe = {
+    bool enable_lsfg4 = false;
+    uint32_t base_enable_n = enable_n;
+    {
+        VkPhysicalDeviceShaderFloat16Int8FeaturesKHR q_f16 = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR
         };
+        VkPhysicalDeviceVulkanMemoryModelFeatures q_vmm = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
+        };
+        q_vmm.pNext = &q_f16;
         VkPhysicalDeviceFeatures2 probe2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-        probe2.pNext = &probe;
+        probe2.pNext = &q_vmm;
         vkGetPhysicalDeviceFeatures2(r->physical_device, &probe2);
-        enable_f16 = probe.shaderFloat16 == VK_TRUE;
-        if (enable_f16) {
+
+        if ((pd_props.apiVersion >= VK_API_VERSION_1_2 || has_shader_f16) &&
+            q_f16.shaderFloat16 == VK_TRUE) {
+            enable_f16 = true;
             f16_feat.shaderFloat16 = VK_TRUE;
-            enable[enable_n++] = VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME;
+            if (pd_props.apiVersion < VK_API_VERSION_1_2 && has_shader_f16) {
+                enable[enable_n++] = VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME;
+            }
+        }
+        base_enable_n = enable_n;
+
+        bool v11_exts_ok = (pd_props.apiVersion >= VK_API_VERSION_1_2) ||
+                           (has_float_ctrl && has_spirv_14 && has_vmm_ext);
+        if (v11_exts_ok && q_vmm.vulkanMemoryModel == VK_TRUE &&
+            probe2.features.robustBufferAccess == VK_TRUE &&
+            probe2.features.shaderStorageImageExtendedFormats == VK_TRUE &&
+            probe2.features.shaderStorageImageWriteWithoutFormat == VK_TRUE) {
+            enable_lsfg4 = true;
+            core_feat.robustBufferAccess = VK_TRUE;
+            core_feat.shaderStorageImageExtendedFormats = VK_TRUE;
+            core_feat.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+            vmm_feat.vulkanMemoryModel = VK_TRUE;
+            vmm_feat.vulkanMemoryModelDeviceScope = q_vmm.vulkanMemoryModelDeviceScope;
+            if (pd_props.apiVersion < VK_API_VERSION_1_2) {
+                enable[enable_n++] = VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME;
+                enable[enable_n++] = VK_KHR_SPIRV_1_4_EXTENSION_NAME;
+                enable[enable_n++] = VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME;
+            }
         }
     }
     r->ext_shader_float16 = enable_f16;
-    VK_LOGI("shaderFloat16: extension=%d enabled=%d", has_shader_f16, enable_f16);
+    VK_LOGI("shaderFloat16: extension=%d enabled=%d; lsfg4_features=%d (Vulkan %u.%u)",
+            has_shader_f16, enable_f16, enable_lsfg4,
+            VK_API_VERSION_MAJOR(pd_props.apiVersion),
+            VK_API_VERSION_MINOR(pd_props.apiVersion));
 
     r->ext_ahb = ahb_ok;
     r->ext_ycbcr = has_ycbcr;
@@ -436,14 +486,20 @@ static bool create_device(VkRenderer* r) {
     };
     ycbcr_feat.samplerYcbcrConversion = has_ycbcr ? VK_TRUE : VK_FALSE;
 
-    void* feature_chain = NULL;
+    void* base_feature_chain = NULL;
     if (has_ycbcr) {
-        ycbcr_feat.pNext = feature_chain;
-        feature_chain = &ycbcr_feat;
+        ycbcr_feat.pNext = base_feature_chain;
+        base_feature_chain = &ycbcr_feat;
     }
     if (enable_f16) {
-        f16_feat.pNext = feature_chain;
-        feature_chain = &f16_feat;
+        f16_feat.pNext = base_feature_chain;
+        base_feature_chain = &f16_feat;
+    }
+
+    void* feature_chain = base_feature_chain;
+    if (enable_lsfg4) {
+        vmm_feat.pNext = feature_chain;
+        feature_chain = &vmm_feat;
     }
 
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
@@ -452,10 +508,22 @@ static bool create_device(VkRenderer* r) {
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = enable_n;
     dci.ppEnabledExtensionNames = enable;
+    dci.pEnabledFeatures = enable_lsfg4 ? &core_feat : NULL;
 
     if (vkCreateDevice(r->physical_device, &dci, NULL, &r->device) != VK_SUCCESS) {
-        VK_LOGE("vkCreateDevice failed");
-        return false;
+        if (enable_lsfg4) {
+            VK_LOGW("vkCreateDevice with LSFG 4.0 feature chain failed; retrying without LSFG 4.0 features");
+            dci.pNext = base_feature_chain;
+            dci.enabledExtensionCount = base_enable_n;
+            dci.pEnabledFeatures = NULL;
+            if (vkCreateDevice(r->physical_device, &dci, NULL, &r->device) != VK_SUCCESS) {
+                VK_LOGE("vkCreateDevice failed");
+                return false;
+            }
+        } else {
+            VK_LOGE("vkCreateDevice failed");
+            return false;
+        }
     }
     vkGetDeviceQueue(r->device, r->graphics_queue_family, 0, &r->graphics_queue);
 

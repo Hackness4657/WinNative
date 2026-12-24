@@ -94,6 +94,9 @@ typedef struct VkDispatch {
     // Pipeline
     PFN_vkCreatePipelineLayout CreatePipelineLayout;
     PFN_vkDestroyPipelineLayout DestroyPipelineLayout;
+    PFN_vkCreatePipelineCache CreatePipelineCache;
+    PFN_vkDestroyPipelineCache DestroyPipelineCache;
+    PFN_vkGetPipelineCacheData GetPipelineCacheData;
     PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
     PFN_vkCreateComputePipelines CreateComputePipelines;
     PFN_vkDestroyPipeline DestroyPipeline;
@@ -136,6 +139,7 @@ typedef struct VkDispatch {
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
     PFN_vkCmdBlitImage CmdBlitImage;
     PFN_vkCmdCopyImage CmdCopyImage;
+    PFN_vkCmdClearColorImage CmdClearColorImage;
     PFN_vkCmdDispatch CmdDispatch;
 
     // Queue
@@ -239,7 +243,11 @@ bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
 
 #define vkCreatePipelineLayout vkd.CreatePipelineLayout
 #define vkDestroyPipelineLayout vkd.DestroyPipelineLayout
+#define vkCreatePipelineCache vkd.CreatePipelineCache
+#define vkDestroyPipelineCache vkd.DestroyPipelineCache
+#define vkGetPipelineCacheData vkd.GetPipelineCacheData
 #define vkCreateGraphicsPipelines vkd.CreateGraphicsPipelines
+#define vkCreateComputePipelines vkd.CreateComputePipelines
 #define vkDestroyPipeline vkd.DestroyPipeline
 #define vkCreateShaderModule vkd.CreateShaderModule
 #define vkDestroyShaderModule vkd.DestroyShaderModule
@@ -276,6 +284,9 @@ bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
 #define vkCmdPipelineBarrier vkd.CmdPipelineBarrier
 #define vkCmdCopyBufferToImage vkd.CmdCopyBufferToImage
 #define vkCmdBlitImage vkd.CmdBlitImage
+#define vkCmdCopyImage vkd.CmdCopyImage
+#define vkCmdClearColorImage vkd.CmdClearColorImage
+#define vkCmdDispatch vkd.CmdDispatch
 
 #define vkQueueSubmit vkd.QueueSubmit
 #define vkQueueWaitIdle vkd.QueueWaitIdle

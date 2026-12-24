@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "lsfg_dll.h"
+#include "lsfg4_model.h"
 #include "lsfg_probe.h"
 
 #define LSFG_FN(name) Java_com_winlator_cmod_runtime_display_lsfg_LosslessScaling_##name
@@ -86,6 +87,50 @@ JNIEXPORT jint JNICALL LSFG_FN(nativeCacheVariant)(JNIEnv* env, jclass clazz, js
     }
     free(cache);
     return (jint)variant;
+}
+
+JNIEXPORT jint JNICALL LSFG_FN(nativeValidateV4Dll)(JNIEnv* env, jclass clazz, jstring dllPath) {
+    (void)clazz;
+    char* path = copy_utf(env, dllPath);
+    if (!path) return (jint)LSFG_NOT_INSTALLED;
+    const LsfgStatus status = lsfg4_validate_dll(path);
+    free(path);
+    return (jint)status;
+}
+
+JNIEXPORT jint JNICALL LSFG_FN(nativeBuildV4Cache)(JNIEnv* env, jclass clazz, jstring dllPath,
+                                                   jstring cachePath) {
+    (void)clazz;
+    char* dll = copy_utf(env, dllPath);
+    char* cache = copy_utf(env, cachePath);
+    LsfgStatus status = LSFG_NOT_INSTALLED;
+    if (dll && cache) status = lsfg4_build_cache(dll, cache);
+    free(dll);
+    free(cache);
+    return (jint)status;
+}
+
+JNIEXPORT jint JNICALL LSFG_FN(nativeInspectV4Cache)(JNIEnv* env, jclass clazz, jstring cachePath) {
+    (void)clazz;
+    char* cache = copy_utf(env, cachePath);
+    if (!cache) return (jint)LSFG_NOT_INSTALLED;
+    const LsfgStatus status = lsfg4_inspect_cache(cache);
+    free(cache);
+    return (jint)status;
+}
+
+JNIEXPORT jboolean JNICALL LSFG_FN(nativeV4CacheMatchesSource)(JNIEnv* env, jclass clazz,
+                                                               jstring cachePath, jstring dllPath) {
+    (void)clazz;
+    char* cache = copy_utf(env, cachePath);
+    char* dll = copy_utf(env, dllPath);
+    bool matches = false;
+    if (cache && dll) {
+        if (lsfg4_cache_matches_source(cache, dll, &matches) != LSFG_OK) matches = false;
+    }
+    free(cache);
+    free(dll);
+    return matches ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL LSFG_FN(nativeSupportsFrameGeneration)(JNIEnv* env, jclass clazz,

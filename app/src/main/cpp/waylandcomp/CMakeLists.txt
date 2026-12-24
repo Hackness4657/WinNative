@@ -62,6 +62,8 @@ if (TARGET dxbc AND TARGET wfg)
             ${FRAMEGEN_DIR}/lsfg/lsfg_gamma.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_delta.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_chain.cpp
+            ${FRAMEGEN_DIR}/lsfg/lsfg4_model.cpp
+            ${FRAMEGEN_DIR}/lsfg/lsfg4_chain.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_pacer.cpp
             ${FRAMEGEN_DIR}/lsfg/vkr_lsfg.cpp
     )

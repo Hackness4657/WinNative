@@ -71,7 +71,50 @@ const void *fge_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
     g_caps_dis = 1;
     g_reason = g_caps_lsfg ? "supported" : "the driver has no storage half-float images";
 
-    /* Neither engine needs a feature enabled at device creation. */
+    /* Probe features needed by LSFG 4.0 (vulkanMemoryModel, robustBufferAccess,
+     * storage-image features, optional shaderFloat16). vk_present.c retries without
+     * this chain if a driver ever rejects it. */
+    if (g_caps_lsfg && vkd.GetPhysicalDeviceFeatures2) {
+        static VkPhysicalDeviceShaderFloat16Int8Features s_f16;
+        static VkPhysicalDeviceVulkanMemoryModelFeatures s_vmm;
+        static VkPhysicalDeviceFeatures2 s_feat2;
+
+        VkPhysicalDeviceShaderFloat16Int8Features q_f16 = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
+        };
+        VkPhysicalDeviceVulkanMemoryModelFeatures q_vmm = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
+        };
+        q_vmm.pNext = &q_f16;
+        VkPhysicalDeviceFeatures2 q_feat2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        q_feat2.pNext = &q_vmm;
+        vkd.GetPhysicalDeviceFeatures2(pd, &q_feat2);
+
+        if (q_vmm.vulkanMemoryModel && q_feat2.features.robustBufferAccess &&
+            q_feat2.features.shaderStorageImageExtendedFormats &&
+            q_feat2.features.shaderStorageImageWriteWithoutFormat) {
+            memset(&s_feat2, 0, sizeof(s_feat2));
+            memset(&s_vmm, 0, sizeof(s_vmm));
+            memset(&s_f16, 0, sizeof(s_f16));
+
+            s_feat2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            s_feat2.features.robustBufferAccess = VK_TRUE;
+            s_feat2.features.shaderStorageImageExtendedFormats = VK_TRUE;
+            s_feat2.features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+
+            s_vmm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES;
+            s_vmm.vulkanMemoryModel = VK_TRUE;
+            s_vmm.vulkanMemoryModelDeviceScope = q_vmm.vulkanMemoryModelDeviceScope;
+            s_feat2.pNext = &s_vmm;
+
+            if (q_f16.shaderFloat16) {
+                s_f16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
+                s_f16.shaderFloat16 = VK_TRUE;
+                s_vmm.pNext = &s_f16;
+            }
+            return &s_feat2;
+        }
+    }
     return NULL;
 }
 
