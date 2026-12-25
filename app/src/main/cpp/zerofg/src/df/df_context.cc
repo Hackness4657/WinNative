@@ -450,12 +450,14 @@ class DfContext final : public AlgorithmContext, public DenseFlowSource {
     const VkImageView view_b = crop ? tight_[1].view() : current.view;
     const VkImageLayout layout_a = crop ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : previous.layout;
     const VkImageLayout layout_b = crop ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : current.layout;
-    for (Stage stage : {Stage::kDown, Stage::kDownB}) {
-      if (stage == Stage::kDownB && !retain_pyramid_) continue;
-      for (uint32_t level = 0; level < uint32_t(levels_.size()); ++level) {
-        const uint32_t set = Copy(stage, PyramidSet(level));
-        BindSampled(stage, set, 13, view_a, layout_a);
-        BindSampled(stage, set, 14, view_b, layout_b);
+    if (!repeat) {
+      for (Stage stage : {Stage::kDown, Stage::kDownB}) {
+        if (stage == Stage::kDownB && !retain_pyramid_) continue;
+        for (uint32_t level = 0; level < uint32_t(levels_.size()); ++level) {
+          const uint32_t set = Copy(stage, PyramidSet(level));
+          BindSampled(stage, set, 13, view_a, layout_a);
+          BindSampled(stage, set, 14, view_b, layout_b);
+        }
       }
     }
     BindSampled(Stage::kFinal, Copy(Stage::kFinal, 0), 13, picture_a ? picture_a->view : view_a, picture_a ? picture_a->layout : layout_a);
@@ -1213,11 +1215,27 @@ class DfContext final : public AlgorithmContext, public DenseFlowSource {
   // `first`: the pair's first picture (its flow was recorded with it): only then do we decide cuts and advance the HUD runs.
   void RecordPicturePart(VkCommandBuffer cmd, const Image& output, bool write_direct, bool first) {
     const VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    // The output (or the internal image that is blitted to it): the final pass writes it, the cleanup goes back over the tiles with a doubt within reach.
+    const VkPipelineStageFlags2 kTargetPrevStages =
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const VkAccessFlags2 kTargetPrevAccess =
+        VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT |
+        VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+        VK_ACCESS_2_SHADER_WRITE_BIT;
+    const VkPipelineStageFlags2 kTargetNextStages =
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT |
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    const VkAccessFlags2 kTargetNextAccess =
+        VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+        VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT |
+        VK_ACCESS_2_SHADER_WRITE_BIT;
+    // The output (or the internal image that is blitted to it): the final pass writes every pixel, so transitioning from UNDEFINED is
+    // always valid regardless of the caller's actual prior layout (fresh swapchain, TRANSFER_SRC, or SHADER_READ_ONLY) and lets Adreno's
+    // UBWC controller discard stale tile metadata without decompressing old pixels.
     VkImage target = write_direct ? output.image : fallback_output_.image();
     if (write_direct) {
-      ImageBarrier(cmd, target, output.layout, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+      ImageBarrier(cmd, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, kTargetPrevStages,
+                   kTargetPrevAccess, kCompute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
     } else {
       ImageBarrier(cmd, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0, kCompute,
                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
@@ -1327,12 +1345,12 @@ class DfContext final : public AlgorithmContext, public DenseFlowSource {
     }
     if (write_direct) {
       ImageBarrier(cmd, output.image, VK_IMAGE_LAYOUT_GENERAL, output.layout, kCompute, VK_ACCESS_2_SHADER_WRITE_BIT,
-                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+                   kTargetNextStages, kTargetNextAccess);
     } else {
       ImageBarrier(cmd, fallback_output_.image(), VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kCompute,
                    VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-      ImageBarrier(cmd, output.image, output.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+      ImageBarrier(cmd, output.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kTargetPrevStages,
+                   kTargetPrevAccess, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
       VkImageBlit blit{};
       blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
       blit.srcSubresource.layerCount = 1;
@@ -1343,8 +1361,7 @@ class DfContext final : public AlgorithmContext, public DenseFlowSource {
       dispatch_.cmd_blit_image(cmd, fallback_output_.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, output.image,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
       ImageBarrier(cmd, output.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, output.layout, VK_PIPELINE_STAGE_2_BLIT_BIT,
-                   VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT, kTargetNextStages, kTargetNextAccess);
     }
   }
 

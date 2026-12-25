@@ -64,6 +64,8 @@ static uint32_t g_ring_n, g_ring_w, g_ring_h;
 static VkFormat g_ring_fmt;
 
 static uint64_t g_source_frames;
+static uint64_t g_content_serial, g_last_fg_serial;
+static int g_last_frame_dup;
 static uint32_t g_planned;          /* generations planned for the current source frame */
 static int g_was_armed, g_generating_logged;
 static uint32_t g_built_w, g_built_h;
@@ -328,6 +330,7 @@ static int ensure_engine(int kind) {
     g_engine_ok = 1; g_engine_kind = kind; g_engine_cache_gen = cache_gen;
     atomic_store(&g_cfg_dirty, 1);
     g_built_w = g_built_h = 0;
+    g_last_fg_serial = 0;
     FGLOG("%s engine ready (%s)", fge_engine_name(kind), fge_build_info());
     return 1;
 }
@@ -351,7 +354,12 @@ static void log_arm_transition(int armed, int kind, int mult) {
     } else {
         FGLOG("frame generation off (%llu frames generated this session)", (unsigned long long)atomic_load(&g_total_generated));
         g_generating_logged = 0;
+        g_last_fg_serial = 0;
     }
+}
+
+void vkp_framegen_set_content_serial(uint64_t serial) {
+    g_content_serial = serial;
 }
 
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
@@ -361,6 +369,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     int armed = atomic_load(&g_armed);
     int mult = atomic_load(&g_mult);
     g_planned = 0;
+    g_last_frame_dup = 0;
     if (!armed || !engine_usable() || w <= 0 || h <= 0) { log_arm_transition(0, kind, mult); return 0; }
     if (!ensure_engine(kind)) { log_arm_transition(0, kind, mult); return 0; }
     log_arm_transition(1, kind, mult);
@@ -385,7 +394,16 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     if (g_built_w != (uint32_t)w || g_built_h != (uint32_t)h || g_built_fmt != fmt) {
         g_built_w = (uint32_t)w; g_built_h = (uint32_t)h; g_built_fmt = fmt;
         g_generating_logged = 0;
+        g_last_fg_serial = 0;
     }
+    if (g_content_serial != 0 && g_content_serial == g_last_fg_serial) {
+        /* Non-content compositor redraw (e.g. effect toggle or window restack without a new client
+         * buffer): present the real scene directly so duplicate prev==cur frames never collapse flow. */
+        g_last_frame_dup = 1;
+        return 0;
+    }
+    g_last_fg_serial = g_content_serial;
+
     uint32_t want = generation_slots();
     if (!ensure_ring((uint32_t)w, (uint32_t)h, fmt, want)) {
         if (fmt != VK_FORMAT_R8G8B8A8_UNORM) { refuse_format(fmt, kind, w, h, "make its generation ring"); return 0; }
@@ -460,7 +478,8 @@ void vkp_framegen_presented(int generated) {
     int64_t now = now_ns();
     if (!g_window_start_ns) { g_window_start_ns = now; g_present_accum = 0; g_source_accum = 0; }
     g_present_accum += (uint32_t)generated + 1u;
-    g_source_accum += 1u;
+    if (!g_last_frame_dup) g_source_accum += 1u;
+    g_last_frame_dup = 0;
     atomic_fetch_add(&g_total_presented, (uint64_t)generated + 1u);
     if (generated) {
         atomic_fetch_add(&g_stat_generated, (unsigned)generated);

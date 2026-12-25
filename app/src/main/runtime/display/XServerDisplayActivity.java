@@ -6221,12 +6221,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         if (!enabled) {
                             sgsrRuntimeEnabled = false;
                             logDeferredSGSRRestoreIfNeeded(wasEnabled || wasRuntimeEnabled);
-                        } else if (!wasEnabled) {
-                            sgsrRuntimeEnabled = canEnableSGSRLiveWithoutResize();
-                            if (sgsrRuntimeEnabled) {
-                                Log.i("SGSRResize", "SGSR enabled mid-session without XServer resize");
-                            } else {
-                                Log.i("SGSRResize", "SGSR enabled mid-session; live SGSR pass and render-size reduction are deferred until next launch");
+                        } else {
+                            sgsrRuntimeEnabled = true;
+                            if (!wasEnabled) {
+                                if (canEnableSGSRLiveWithoutResize()) {
+                                    Log.i("SGSRResize", "SGSR enabled mid-session without XServer resize");
+                                } else {
+                                    Log.i("SGSRResize", "SGSR enabled mid-session; live SGSR upscaler active now, render-size reduction applies on next launch");
+                                }
                             }
                         }
                         applyScreenEffects();
@@ -7131,7 +7133,46 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
     }
 
+    private void applyWaylandScreenEffects() {
+        if (!waylandMode) return;
+        try {
+            // scaling: 1 = Linear, 2 = Nearest, 3 = SGSR
+            int waylandScaling = (sgsrEnabled || sgsrRuntimeEnabled)
+                    ? 3
+                    : (scaleFilter == 1 ? 2 : 1);
+            WaylandCompositor.nativeSetUpscaler(waylandScaling);
+            WaylandCompositor.nativeSetUpscaleSharpness(Math.max(0, Math.min(100, sgsrSharpness)));
+            WaylandCompositor.nativeSetCas(sharpenEnabled, Math.max(0, Math.min(100, sharpenStrength)));
+            WaylandCompositor.nativeSetHdr(colorProfile == 1);
+
+            float effBrightness = brightness;
+            float effContrast = contrast;
+            float effSaturation = saturation;
+            if (vividEnabled) {
+                float boost = Math.max(0, Math.min(100, vividStrength));
+                effSaturation = Math.min(200.0f, effSaturation + boost * 0.35f);
+                effContrast = Math.min(100.0f, effContrast + boost * 0.15f);
+            }
+            if (colorProfile == 2) {
+                effSaturation = Math.min(200.0f, effSaturation * 1.08f);
+                effContrast = Math.min(100.0f, effContrast + 6.0f);
+            }
+            WaylandCompositor.nativeSetScreenEffects(
+                    effBrightness,
+                    effContrast,
+                    Math.max(10, gammaPercent) / 100.0f,
+                    effSaturation,
+                    false,
+                    colorProfile == 4,
+                    colorProfile == 3,
+                    colorProfile == 5 || colorProfile == 6);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply Wayland screen effects", t);
+        }
+    }
+
     private void applyScreenEffects() {
+        applyWaylandScreenEffects();
         VulkanRenderer renderer = xServerView != null ? xServerView.getRenderer() : null;
         if (renderer == null) return;
         EffectComposer composer = renderer.getEffectComposer();

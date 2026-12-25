@@ -31,7 +31,7 @@ layout(binding = 19, rg16f) uniform image2D fineBwd;
 layout(binding = 20, r8) uniform image2D staticMask;
 layout(binding = 21, r8) uniform image2D shieldState;
 
-shared vec2 s_vf[16][16];
+shared vec2 s_vf[18][18];
 
 float diff3(vec3 a, vec3 b) {
     vec3 c = abs(a - b);
@@ -44,32 +44,53 @@ void main() {
     ivec2 mvSize = imageSize(mvFwd);
     bool inBounds = all(lessThan(p, mvSize));
 
-    vec2 vf = inBounds ? imageLoad(mvFwd, p).xy : vec2(0.0);
-    s_vf[lp.y][lp.x] = vf;
+    // Cooperatively populate 18x18 shared tile + 1-texel apron halo so workgroup-border texels
+    // have true 8-neighbor spatial motion shear & surrounding world motion with zero tile seams.
+    ivec2 base = ivec2(gl_WorkGroupID.xy) * 16 - ivec2(1, 1);
+    ivec2 maxCoord = max(mvSize - ivec2(1), ivec2(0));
+    bool validSize = (mvSize.x > 0 && mvSize.y > 0);
+    for (int idx = int(gl_LocalInvocationIndex); idx < 18 * 18; idx += 256) {
+        int hy = idx / 18;
+        int hx = idx - hy * 18;
+        ivec2 sp = clamp(base + ivec2(hx, hy), ivec2(0), maxCoord);
+        s_vf[hy][hx] = validSize ? imageLoad(mvFwd, sp).xy : vec2(0.0);
+    }
     barrier();
 
     if (!inBounds) return;
 
+    int sx = lp.x + 1;
+    int sy = lp.y + 1;
+    vec2 vf = s_vf[sy][sx];
     vec2 vb = imageLoad(mvBwd, p).xy;
     vec2 ff = imageLoad(fineFwd, p).xy;
     vec2 fb = imageLoad(fineBwd, p).xy;
     float prevState = imageLoad(shieldState, p).r;
 
-    // Race-free spatial motion shear & surrounding motion magnitude from on-chip shared memory.
-    vec2 vfL = s_vf[lp.y][max(lp.x - 1, 0)];
-    vec2 vfR = s_vf[lp.y][min(lp.x + 1, 15)];
-    vec2 vfU = s_vf[max(lp.y - 1, 0)][lp.x];
-    vec2 vfD = s_vf[min(lp.y + 1, 15)][lp.x];
+    // Race-free 8-neighbor spatial motion shear & surrounding motion magnitude from on-chip shared memory.
+    vec2 vfL  = s_vf[sy][sx - 1];
+    vec2 vfR  = s_vf[sy][sx + 1];
+    vec2 vfU  = s_vf[sy - 1][sx];
+    vec2 vfD  = s_vf[sy + 1][sx];
+    vec2 vfUL = s_vf[sy - 1][sx - 1];
+    vec2 vfUR = s_vf[sy - 1][sx + 1];
+    vec2 vfDL = s_vf[sy + 1][sx - 1];
+    vec2 vfDR = s_vf[sy + 1][sx + 1];
 
     float mag = max(length(vf), length(vb));
-    float neighborMag = max(max(length(vfL), length(vfR)), max(length(vfU), length(vfD)));
+    float orthoMag = max(max(length(vfL), length(vfR)), max(length(vfU), length(vfD)));
+    float diagMag  = max(max(length(vfUL), length(vfUR)), max(length(vfDL), length(vfDR)));
+    float neighborMag = max(orthoMag, diagMag);
     float refMag = max(mag, neighborMag);
     float invMag = 1.0 / max(refMag, 0.0005);
     float moveGate = smoothstep(0.0005, 0.003, refMag);
 
     float fbBad = smoothstep(0.28, 0.85, length(vf + vb) * invMag) * moveGate;
-    float shear = max(max(length(vf - vfL), length(vf - vfR)),
-                      max(length(vf - vfU), length(vf - vfD)));
+    float orthoShear = max(max(length(vf - vfL), length(vf - vfR)),
+                           max(length(vf - vfU), length(vf - vfD)));
+    float diagShear  = 0.70710678 * max(max(length(vf - vfUL), length(vf - vfUR)),
+                                        max(length(vf - vfDL), length(vf - vfDR)));
+    float shear = max(orthoShear, diagShear);
     float shearBad = smoothstep(0.32, 0.95, shear * invMag) * moveGate;
 
     // 5-point mini-footprint inside this flow/4 cell to measure temporal stillness and detail.
@@ -98,7 +119,7 @@ void main() {
         existingMask = imageLoad(staticMask, mp0).r;
     }
 
-    // Recurrent temporal HUD / static foreground lock (fast ramp when world pans, fast decay on motion).
+    // Recurrent temporal HUD / static foreground lock (fast ramp when world pans, instant drop on UI/scene cuts).
     float isStill = 1.0 - smoothstep(0.016, 0.070, cellDiff);
     float hasDetail = smoothstep(0.025, 0.14, cellContrast);
     float worldMoving = smoothstep(0.0015, 0.012, neighborMag);
@@ -109,17 +130,23 @@ void main() {
         float ramp = mix(0.18, 0.48, worldMoving);
         nextState = clamp(mix(prevState, max(prevState, stillEvidence), ramp) + 0.14 * stillEvidence * worldMoving, 0.0, 1.0);
     } else {
-        nextState = prevState * (1.0 - 0.60 * (1.0 - isStill));
+        float cutRelease = 1.0 - smoothstep(0.18, 0.28, cellDiff);
+        nextState = prevState * (1.0 - 0.65 * (1.0 - isStill)) * cutRelease;
     }
     imageStore(shieldState, p, vec4(nextState, 0.0, 0.0, 0.0));
 
     // Pre-synthesis flow purification:
     // 1) hudLock: zeroes background-bleed vectors on locked HUD & static foreground cells.
     // 2) bleedDamp: damps conflicting/high-shear background vectors bleeding across rotating
-    //    characters regardless of color (even when cellDiff is moderate).
+    //    characters regardless of color — including high-contrast silhouettes when BOTH forward/
+    //    backward disagreement (fbBad) and spatial motion discontinuity (shearBad) confirm broken
+    //    occlusion flow while leaving coherent fast camera motion (low fbBad) untouched.
     float hudLock = smoothstep(0.32, 0.80, nextState) * isStill;
-    float bleedDamp = 0.72 * smoothstep(0.42, 0.90, max(fbBad, shearBad))
-                    * (1.0 - smoothstep(0.12, 0.34, cellDiff));
+    float singleBreak = 0.72 * smoothstep(0.42, 0.90, max(fbBad, shearBad))
+                      * (1.0 - smoothstep(0.14, 0.36, cellDiff));
+    float jointBreak  = 0.80 * smoothstep(0.36, 0.84, min(fbBad, shearBad))
+                      * (1.0 - 0.35 * smoothstep(0.35, 0.75, cellDiff));
+    float bleedDamp = max(singleBreak, jointBreak);
     float suppress = max(hudLock, bleedDamp);
 
     if (suppress > 0.02) {

@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import com.winlator.cmod.app.config.DeviceProfileSettings
 import com.winlator.cmod.runtime.display.environment.components.NetworkingSettings
+import com.winlator.cmod.runtime.display.lsfg.LosslessScaling
 import com.winlator.cmod.runtime.wine.WineThemeManager
 import com.winlator.cmod.BuildConfig
 import com.winlator.cmod.R
@@ -635,6 +636,12 @@ class ShortcutSettingsComposeDialog private constructor(
                 ?: 70
         state.frameGenContainerRes.value =
             getShortcutSetting("frameGenContainerRes", container.getExtra("frameGenContainerRes", "1")) != "0"
+        state.frameGenModel.value =
+            LosslessScaling.normalizeModel(
+                getShortcutSetting("frameGenModel", container.getExtra("frameGenModel", LosslessScaling.MODEL_3_1))
+            )
+        state.frameGenFp16.value =
+            getShortcutSetting("frameGenFp16", container.getExtra("frameGenFp16", "0")) == "1"
 
         // shortcut override else container value; legacy single reshadeEffect/flat params migrated in parse
         val reshadeEffects = com.winlator.cmod.runtime.reshade.ReshadeManager.scanEffects(context)
@@ -1474,25 +1481,40 @@ class ShortcutSettingsComposeDialog private constructor(
                 }
             }
 
-            // FPS Limit
-            val fpsLimit = state.fpsLimit.intValue
-            val containerFpsLimit = container.getExtra("fpsLimit", "0").toIntOrNull() ?: 0
-            shortcut.putExtra(
+            // FPS Limit (use saveOverride so an FPS-limit-only shortcut sets use_container_defaults=0)
+            val fpsLimit = state.fpsLimit.intValue.coerceAtLeast(0)
+            val containerFpsLimit = container.getExtra("fpsLimit", "0").toIntOrNull()?.coerceAtLeast(0) ?: 0
+            hasContainerOverride = hasContainerOverride or saveOverride(
                 "fpsLimit",
-                if (fpsLimit == containerFpsLimit) null else fpsLimit.toString(),
+                fpsLimit.toString(),
+                containerFpsLimit.toString(),
             )
 
-            // SGSR 1
-            val containerSgsrOn = container.getExtra("sgsrEnabled", "0") == "1"
-            if (state.sgsrEnabled.value) {
-                shortcut.putExtra("sgsrEnabled", "1")
-                shortcut.putExtra("sgsrUpscaleMode", state.sgsrUpscaleMode.intValue.coerceIn(1, 6).toString())
-                shortcut.putExtra("sgsrSharpness", state.sgsrSharpness.intValue.coerceIn(0, 100).toString())
-            } else {
-                shortcut.putExtra("sgsrEnabled", if (containerSgsrOn) "0" else null)
-                shortcut.putExtra("sgsrUpscaleMode", null)
-                shortcut.putExtra("sgsrSharpness", state.sgsrSharpness.intValue.coerceIn(0, 100).toString())
-            }
+            // SGSR 1 (use saveOverride so SGSR-only overrides are never wiped by use_container_defaults=1)
+            val containerSgsrRaw = container.getExtra("sgsrEnabled", container.getExtra("sgsr_enabled", "0"))
+            val containerSgsrOn =
+                if (containerSgsrRaw == "1" || containerSgsrRaw.equals("true", ignoreCase = true)) "1" else "0"
+            val containerSgsrMode =
+                (container.getExtra("sgsrUpscaleMode", container.getExtra("sgsr_upscale_mode", "1"))
+                    .toIntOrNull()?.coerceIn(1, 6) ?: 1).toString()
+            val containerSgsrSharpness =
+                (container.getExtra("sgsrSharpness", container.getExtra("sgsr_sharpness", "35"))
+                    .toIntOrNull()?.coerceIn(0, 100) ?: 35).toString()
+            hasContainerOverride = hasContainerOverride or saveOverride(
+                "sgsrEnabled",
+                if (state.sgsrEnabled.value) "1" else "0",
+                containerSgsrOn,
+            )
+            hasContainerOverride = hasContainerOverride or saveOverride(
+                "sgsrUpscaleMode",
+                state.sgsrUpscaleMode.intValue.coerceIn(1, 6).toString(),
+                containerSgsrMode,
+            )
+            hasContainerOverride = hasContainerOverride or saveOverride(
+                "sgsrSharpness",
+                state.sgsrSharpness.intValue.coerceIn(0, 100).toString(),
+                containerSgsrSharpness,
+            )
 
             hasContainerOverride = hasContainerOverride or saveOverride(
                 NetworkingSettings.EXTRA_DRIVER,
@@ -1535,6 +1557,16 @@ class ShortcutSettingsComposeDialog private constructor(
                 "frameGenContainerRes",
                 if (state.frameGenContainerRes.value) "1" else "0",
                 container.getExtra("frameGenContainerRes", "1"),
+            )
+            hasContainerOverride = hasContainerOverride or saveOverride(
+                "frameGenModel",
+                LosslessScaling.normalizeModel(state.frameGenModel.value),
+                LosslessScaling.normalizeModel(container.getExtra("frameGenModel", LosslessScaling.MODEL_3_1)),
+            )
+            hasContainerOverride = hasContainerOverride or saveOverride(
+                "frameGenFp16",
+                if (state.frameGenFp16.value) "1" else "0",
+                if (container.getExtra("frameGenFp16", "0") == "1") "1" else "0",
             )
 
             // saveOverride not putExtra: putExtra leaves hasContainerOverride false, so a reshade-only shortcut gets use_container_defaults=1 and reads back the container's extras

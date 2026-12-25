@@ -91,6 +91,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.winlator.cmod.runtime.container.Container
+import com.winlator.cmod.runtime.display.lsfg.LosslessScaling
 import com.winlator.cmod.runtime.display.wayland.WineWaylandSupport
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -466,6 +467,8 @@ class GameSettingsStateHolder {
     val frameGenTargetRate = mutableIntStateOf(0)
     val frameGenFlowScale = mutableIntStateOf(70)
     val frameGenContainerRes = mutableStateOf(true)
+    val frameGenModel = mutableStateOf(LosslessScaling.MODEL_3_1)
+    val frameGenFp16 = mutableStateOf(false)
     val frameGenShaderState = mutableIntStateOf(FRAMEGEN_SHADERS_CHECKING)
     val frameGenSourceName = mutableStateOf("")
 
@@ -1795,48 +1798,46 @@ private fun GeneralSection(
         }
     }
 
-    if (!isContainer) {
-        Spacer(Modifier.height(SettingSectionGap))
-        SettingGroup(verticalPadding = SettingTightGap) {
-            val fpsMin = 15
-            // Cap the slider at the panel's highest supported refresh rate (parsed from entries like "120 Hz"); fall back to 60.
-            val supportedMax = state.refreshRateEntries.value
-                .mapNotNull { it.trim().substringBefore(" ").toIntOrNull() }
-                .maxOrNull() ?: 60
-            val maxFps = supportedMax.coerceAtLeast(fpsMin)
-            val enabled = state.fpsLimit.intValue > 0
-            // Remember the last enabled value so off→on restores it; re-seed when the supported max changes.
-            var lastFps by remember(maxFps) {
-                mutableStateOf(
-                    (if (state.fpsLimit.intValue > 0) state.fpsLimit.intValue else 60)
-                        .coerceIn(fpsMin, maxFps)
-                )
-            }
+    Spacer(Modifier.height(SettingSectionGap))
+    SettingGroup(verticalPadding = SettingTightGap) {
+        val fpsMin = 15
+        // Cap the slider at the panel's highest supported refresh rate (parsed from entries like "120 Hz"); fall back to 60.
+        val supportedMax = state.refreshRateEntries.value
+            .mapNotNull { it.trim().substringBefore(" ").toIntOrNull() }
+            .maxOrNull() ?: 60
+        val maxFps = supportedMax.coerceAtLeast(fpsMin)
+        val enabled = state.fpsLimit.intValue > 0
+        // Remember the last enabled value so off→on restores it; re-seed when the supported max changes.
+        var lastFps by remember(maxFps, state.fpsLimit.intValue) {
+            mutableStateOf(
+                (if (state.fpsLimit.intValue > 0) state.fpsLimit.intValue else 60)
+                    .coerceIn(fpsMin, maxFps)
+            )
+        }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SettingSwitch(
-                    label = "FPS Limiter",
-                    checked = enabled,
-                    onCheckedChange = { on -> state.fpsLimit.intValue = if (on) lastFps else 0 }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SettingSwitch(
+                label = stringResource(R.string.session_drawer_fps_limiter),
+                checked = enabled,
+                onCheckedChange = { on -> state.fpsLimit.intValue = if (on) lastFps else 0 }
+            )
+            AnimatedVisibility(
+                visible = enabled,
+                enter = graphicsCardExpandEnter(),
+                exit = graphicsCardExpandExit()
+            ) {
+                SettingSlider(
+                    label = stringResource(R.string.fps_limiter_limit),
+                    value = lastFps,
+                    range = fpsMin..maxFps,
+                    valueText = "$lastFps FPS",
+                    steps = (maxFps - fpsMin - 1).coerceAtLeast(0),
+                    onValueChange = {
+                        val v = it.coerceIn(fpsMin, maxFps)
+                        lastFps = v
+                        state.fpsLimit.intValue = v
+                    }
                 )
-                AnimatedVisibility(
-                    visible = enabled,
-                    enter = graphicsCardExpandEnter(),
-                    exit = graphicsCardExpandExit()
-                ) {
-                    SettingSlider(
-                        label = "Limit",
-                        value = lastFps,
-                        range = fpsMin..maxFps,
-                        valueText = "$lastFps FPS",
-                        steps = (maxFps - fpsMin - 1).coerceAtLeast(0),
-                        onValueChange = {
-                            val v = it.coerceIn(fpsMin, maxFps)
-                            lastFps = v
-                            state.fpsLimit.intValue = v
-                        }
-                    )
-                }
             }
         }
     }
@@ -1916,6 +1917,10 @@ private fun DisplaySection(
 
     Spacer(Modifier.height(SettingItemGap))
 
+    SGSR1Card(state)
+
+    Spacer(Modifier.height(SettingItemGap))
+
     val dxWrapperEntries = state.dxWrapperEntries.value
     val dxWrapperIdx = state.selectedDxWrapper.intValue
     val selectedDxWrapper = if (dxWrapperIdx in dxWrapperEntries.indices)
@@ -1971,6 +1976,86 @@ private fun GamescopeDisplaySection(
     Spacer(Modifier.height(SettingItemGap))
 
     FrameGenerationCard(state)
+
+    Spacer(Modifier.height(SettingItemGap))
+
+    SGSR1Card(state)
+}
+
+@Composable
+private fun SGSR1Card(state: GameSettingsStateHolder) {
+    val modeEntries = listOf(
+        stringResource(R.string.sgsr_upscale_mode_1),
+        stringResource(R.string.sgsr_upscale_mode_2),
+        stringResource(R.string.sgsr_upscale_mode_3),
+        stringResource(R.string.sgsr_upscale_mode_4),
+        stringResource(R.string.sgsr_upscale_mode_5),
+        stringResource(R.string.sgsr_upscale_mode_6),
+    )
+    val selectedModeIdx = (state.sgsrUpscaleMode.intValue.coerceIn(1, 6) - 1)
+
+    SettingGroup {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Outlined.AutoAwesome,
+                contentDescription = null,
+                tint = AccentBlue,
+                modifier = Modifier.size(SettingIconSize),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(R.string.shortcuts_graphics_sgsr_full_title),
+                color = TextPrimary,
+                fontSize = SettingValueSize,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        Spacer(Modifier.height(SettingItemGap))
+
+        SettingSwitch(
+            label = stringResource(R.string.session_drawer_upscaler_fsr),
+            checked = state.sgsrEnabled.value,
+            onCheckedChange = { state.sgsrEnabled.value = it },
+        )
+
+        AnimatedVisibility(
+            visible = state.sgsrEnabled.value,
+            enter = graphicsCardExpandEnter(),
+            exit = graphicsCardExpandExit(),
+        ) {
+            Column {
+                Spacer(Modifier.height(SettingItemGap))
+
+                SettingDropdown(
+                    label = stringResource(R.string.sgsr_upscale_mode_label),
+                    entries = modeEntries,
+                    selectedIndex = selectedModeIdx,
+                    onSelected = { idx -> state.sgsrUpscaleMode.intValue = (idx + 1).coerceIn(1, 6) },
+                )
+
+                Spacer(Modifier.height(SettingItemGap))
+
+                SettingSlider(
+                    label = stringResource(R.string.session_drawer_sgsr_edge_sharpness),
+                    value = state.sgsrSharpness.intValue.coerceIn(0, 100),
+                    range = 0..100,
+                    valueText = "${state.sgsrSharpness.intValue.coerceIn(0, 100)}%",
+                    steps = 99,
+                    onValueChange = { state.sgsrSharpness.intValue = it.coerceIn(0, 100) },
+                )
+
+                Spacer(Modifier.height(SettingItemGap))
+
+                Text(
+                    text = stringResource(R.string.sgsr_upscale_mode_note),
+                    color = TextSecondary,
+                    fontSize = SettingLabelSize,
+                    lineHeight = SettingLabelSize * 1.4f,
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -2105,9 +2190,35 @@ private fun FrameGenerationCard(state: GameSettingsStateHolder) {
 
     val shaders = state.frameGenShaderState.intValue
     val ready = shaders == FRAMEGEN_SHADERS_READY || shaders == FRAMEGEN_SHADERS_UPDATED
+    val v3Ready = remember(shaders) { LosslessScaling.isV3Installed(context) }
+    val v4Ready = remember(shaders) { LosslessScaling.isV4Installed(context) }
+    val zeroFgReady = remember { LosslessScaling.isSupportedByGpu(context, "System") }
+    val anyReady = ready || v3Ready || v4Ready || zeroFgReady
     val busy = shaders == FRAMEGEN_SHADERS_IMPORTING || shaders == FRAMEGEN_SHADERS_CHECKING
-    val enabled = ready && state.frameGenEnabled.value
+    val enabled = anyReady && state.frameGenEnabled.value
     val targetRate = state.frameGenTargetRate.intValue
+
+    val rawModel = LosslessScaling.normalizeModel(state.frameGenModel.value)
+    val activeModel = when {
+        rawModel == LosslessScaling.MODEL_ZEROFG -> LosslessScaling.MODEL_ZEROFG
+        rawModel == LosslessScaling.MODEL_4_0 && v4Ready -> LosslessScaling.MODEL_4_0
+        rawModel == LosslessScaling.MODEL_3_1 && v3Ready -> LosslessScaling.MODEL_3_1
+        v4Ready -> LosslessScaling.MODEL_4_0
+        v3Ready -> LosslessScaling.MODEL_3_1
+        else -> LosslessScaling.MODEL_ZEROFG
+    }
+    LaunchedEffect(activeModel, enabled) {
+        if (enabled && state.frameGenModel.value != activeModel) {
+            state.frameGenModel.value = activeModel
+        }
+    }
+
+    val modelPairs = buildList {
+        if (v3Ready) add(LosslessScaling.MODEL_3_1 to stringResource(R.string.session_drawer_frame_generation_model_3_1))
+        if (v4Ready) add(LosslessScaling.MODEL_4_0 to stringResource(R.string.session_drawer_frame_generation_model_4_0))
+        add(LosslessScaling.MODEL_ZEROFG to stringResource(R.string.session_drawer_frame_generation_model_zerofg))
+    }
+    val selectedModelIdx = modelPairs.indexOfFirst { it.first == activeModel }.coerceAtLeast(0)
 
     SettingGroup {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2131,8 +2242,13 @@ private fun FrameGenerationCard(state: GameSettingsStateHolder) {
         SettingSwitch(
             label = stringResource(R.string.session_drawer_frame_generation_enable),
             checked = enabled,
-            enabled = ready,
-            onCheckedChange = { state.frameGenEnabled.value = it },
+            enabled = anyReady,
+            onCheckedChange = { on ->
+                state.frameGenEnabled.value = on
+                if (on && state.frameGenModel.value != activeModel) {
+                    state.frameGenModel.value = activeModel
+                }
+            },
         )
 
 
@@ -2157,7 +2273,12 @@ private fun FrameGenerationCard(state: GameSettingsStateHolder) {
                         )
                     FRAMEGEN_SHADERS_NOT_OWNED -> stringResource(R.string.settings_frame_generation_not_owned)
                     FRAMEGEN_SHADERS_FAILED -> stringResource(R.string.settings_frame_generation_failed)
-                    else -> stringResource(R.string.settings_frame_generation_not_found)
+                    else ->
+                        if (zeroFgReady) {
+                            stringResource(R.string.session_drawer_frame_generation_model_zerofg_note)
+                        } else {
+                            stringResource(R.string.settings_frame_generation_not_found)
+                        }
                 },
             color = TextSecondary,
             fontSize = SettingLabelSize,
@@ -2174,6 +2295,62 @@ private fun FrameGenerationCard(state: GameSettingsStateHolder) {
         }
 
         if (enabled) {
+            Spacer(Modifier.height(SettingItemGap))
+
+            if (activeModel == LosslessScaling.MODEL_4_0) {
+                SettingPairRow {
+                    Box(Modifier.weight(1f)) {
+                        SettingDropdown(
+                            label = stringResource(R.string.session_drawer_frame_generation_model),
+                            entries = modelPairs.map { it.second },
+                            selectedIndex = selectedModelIdx,
+                            onSelected = { idx ->
+                                state.frameGenModel.value = modelPairs[idx].first
+                            },
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        SettingDropdown(
+                            label = stringResource(R.string.session_drawer_frame_generation_precision),
+                            entries = listOf(
+                                stringResource(R.string.session_drawer_frame_generation_precision_fp32),
+                                stringResource(R.string.session_drawer_frame_generation_precision_fp16),
+                            ),
+                            selectedIndex = if (state.frameGenFp16.value) 1 else 0,
+                            onSelected = { idx -> state.frameGenFp16.value = (idx == 1) },
+                        )
+                    }
+                }
+            } else {
+                SettingDropdown(
+                    label = stringResource(R.string.session_drawer_frame_generation_model),
+                    entries = modelPairs.map { it.second },
+                    selectedIndex = selectedModelIdx,
+                    onSelected = { idx ->
+                        state.frameGenModel.value = modelPairs[idx].first
+                    },
+                )
+            }
+
+            val modelNote = when {
+                activeModel == LosslessScaling.MODEL_ZEROFG ->
+                    stringResource(R.string.session_drawer_frame_generation_model_zerofg_note)
+                activeModel == LosslessScaling.MODEL_4_0 ->
+                    stringResource(R.string.session_drawer_frame_generation_precision_note)
+                !v4Ready ->
+                    stringResource(R.string.session_drawer_frame_generation_model_4_0_missing)
+                else -> ""
+            }
+            if (modelNote.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = modelNote,
+                    color = TextSecondary,
+                    fontSize = SettingLabelSize,
+                    lineHeight = SettingLabelSize * 1.4f,
+                )
+            }
+
             Spacer(Modifier.height(SettingItemGap))
 
             SettingPairRow {
@@ -2214,12 +2391,14 @@ private fun FrameGenerationCard(state: GameSettingsStateHolder) {
                 }
             }
 
-            Spacer(Modifier.height(SettingItemGap))
+            if (activeModel != LosslessScaling.MODEL_ZEROFG) {
+                Spacer(Modifier.height(SettingItemGap))
 
-            FrameGenFlowScaleSlider(
-                flowScale = state.frameGenFlowScale.intValue,
-                onFlowScaleChanged = { state.frameGenFlowScale.intValue = it },
-            )
+                FrameGenFlowScaleSlider(
+                    flowScale = state.frameGenFlowScale.intValue,
+                    onFlowScaleChanged = { state.frameGenFlowScale.intValue = it },
+                )
+            }
 
             Spacer(Modifier.height(SettingItemGap))
 

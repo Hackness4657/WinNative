@@ -3049,4 +3049,13 @@ Asennuspolku:
     <string name="zhuyin_bar_game_backspace_desc">Poista pelikentässä (pidä pohjassa)</string>
     <string name="zhuyin_bar_game_delete">Del→</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="fps_limiter_limit">Raja</string>
+    <string name="sgsr_upscale_mode_label">Renderöintiskaala</string>
+    <string name="sgsr_upscale_mode_1">Natiivi (1.0x → Näyttö)</string>
+    <string name="sgsr_upscale_mode_2">Ultralaatu (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">Laatu (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">Tasapainoinen (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">Suorituskyky (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">Ultrasuorituskyky (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">Laskee renderöintitarkkuutta käynnistyksessä ja skaalaa näytölle Snapdragon™ Game Super Resolution 1:llä.</string>
 </resources>

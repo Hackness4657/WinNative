@@ -3050,5 +3050,14 @@ Percorso installato:
     <string name="zhuyin_bar_game_backspace_desc">Elimina nel campo del gioco (tieni premuto)</string>
     <string name="zhuyin_bar_game_delete">Canc→</string>
     <string name="zhuyin_bar_game_enter">↵ Invio</string>
+    <string name="fps_limiter_limit">Limite</string>
+    <string name="sgsr_upscale_mode_label">Scala di rendering</string>
+    <string name="sgsr_upscale_mode_1">Nativo (1.0x → Schermo)</string>
+    <string name="sgsr_upscale_mode_2">Qualità ultra (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">Qualità (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">Bilanciato (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">Prestazioni (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">Ultra prestazioni (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">Riduce la risoluzione di rendering all\'avvio e la adatta allo schermo con Snapdragon™ Game Super Resolution 1.</string>
 </resources>
 

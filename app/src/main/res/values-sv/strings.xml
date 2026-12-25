@@ -3049,4 +3049,13 @@ Installerad sökväg:
     <string name="zhuyin_bar_game_backspace_desc">Radera i spelfältet (håll inne för upprepning)</string>
     <string name="zhuyin_bar_game_delete">Del→</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="fps_limiter_limit">Gräns</string>
+    <string name="sgsr_upscale_mode_label">Renderingsskala</string>
+    <string name="sgsr_upscale_mode_1">Nativ (1.0x → Skärm)</string>
+    <string name="sgsr_upscale_mode_2">Ultrakvalitet (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">Kvalitet (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">Balanserad (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">Prestanda (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">Ultraprestanda (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">Skalar ned renderingsupplösningen vid start och skalar upp till skärmen med Snapdragon™ Game Super Resolution 1.</string>
 </resources>

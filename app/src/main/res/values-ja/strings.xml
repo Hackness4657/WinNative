@@ -3049,4 +3049,13 @@
     <string name="zhuyin_bar_game_backspace_desc">ゲーム入力欄で削除（長押し連続）</string>
     <string name="zhuyin_bar_game_delete">Del→</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="fps_limiter_limit">上限</string>
+    <string name="sgsr_upscale_mode_label">レンダースケール</string>
+    <string name="sgsr_upscale_mode_1">ネイティブ (1.0x → ディスプレイ)</string>
+    <string name="sgsr_upscale_mode_2">最高画質 (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">画質優先 (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">バランス (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">パフォーマンス優先 (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">ウルトラパフォーマンス (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">起動時にコンテナの描画解像度を下げ、Snapdragon™ Game Super Resolution 1 で画面解像度へアップスケールします。</string>
 </resources>

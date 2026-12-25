@@ -186,6 +186,19 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **全鏈路極致打磨版：ZeroFG 1.3 UBWC 零管線停頓優化 + LSFG 4.0 `18×18` 無接縫光暈護盾 + Wayland 13 道畫面特效即時串接與防閃爍去重 + 容器／捷徑設定全面補齊（custom22）**：
+            1. **ZeroFG 1.3 Adreno UBWC 佈局修正與零管線停頓優化（`df_context.cc`）**：
+               - 修正 `RecordPicturePart` 直寫 Swapchain／合成目標時誤以 `oldLayout = GENERAL` 轉換（實際取得之影像可能為 `UNDEFINED` / `PRESENT_SRC_KHR` / `TRANSFER_SRC_OPTIMAL` / `SHADER_READ_ONLY_OPTIMAL`）可能導致的 Adreno UBWC 壓縮標頭錯亂風險；改為 `VK_IMAGE_LAYOUT_UNDEFINED -> VK_IMAGE_LAYOUT_GENERAL`，同時讓 Adreno UBWC 控制器直接捨棄舊圖塊中繼資料、免除無謂的 LPDDR5X 解壓讀取頻寬。
+               - 移除每張生成影格前後的 `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`（會觸發 Adreno `CP_WAIT_FOR_IDLE` 全 GPU 管線清空停頓），精確收斂至 `COMPUTE / TRANSFER / FRAGMENT / COLOR_ATTACHMENT` 階段；並於 3×/4× 多相推論（`repeat == true`）時跳過多餘的 `kDown` / `kDownB` 全金字塔 `vkUpdateDescriptorSets` 驅動呼叫。
+            2. **LSFG 4.0 Pass 434 升級為 `18×18` 共享記憶體光暈＋瞬間場景切換解鎖＋高對比輪廓抗撕裂（`lsfg4_shield.comp` / `.vkpipe.v7`）**：
+               - 將 `16×16` 工作群組共享記憶體擴充為含 1 像素邊界光暈的 `18×18` 協作載入，徹底消除原本 23.4% 圖塊邊界像素的鄰域剪切盲區並支援完整 8 鄰域（含對角線）光流剪切偵測。
+               - 新增全螢幕選單／過場動畫切換（`cellDiff >= 0.28`）瞬間解鎖機制，避免舊 HUD 鎖定殘影；並在「前後向光流不一致＋空間運動剪切」同時成立時保留最高 `0.80` 遮蔽衰減，保護旋轉視角下的高對比角色髮絲與武器輪廓不被背景光流撕裂。
+            3. **Wayland 合成器 13 道 Vulkan 畫面特效即時串接＋游標／非內容重繪防閃爍去重（`XServerDisplayActivity.java`、`effects_chain.c`、`compositor.c`、`framegen_bridge.c`）**：
+               - 正式串接 Wayland 端先前從未被呼叫的完整 Vulkan 後處理管線（**SGSR1 超解析度、SGSR 邊緣銳利度、CAS 銳化、亮度／對比度／Gamma／飽和度、鮮豔強化、HDR／自然／卡通／CRT／NTSC 色彩設定檔、線性／最近鄰縮放濾鏡**），並修正 `effects_chain.c` 負值對比度（`-100..0`）被錯誤鉗位為 `0` 的問題，同時讓 X11 遊戲中開啟 SGSR1 也能立即生效。
+               - 修正 Wayland 隱藏游標表面（`ROLE_NONE`）每次移動皆喚醒整張場景重繪並把重複舊畫面灌入 LSFG 4.0 / ZeroFG 1.3 的問題，新增 `g_content_serial` 可見緩衝區序號去重，徹底消除 Wayland 游標移動與特效切換引發的光流歸零頻閃與多餘頻寬消耗。
+            4. **容器設定與捷徑設定介面全面補齊＋捷徑覆寫遺失錯誤修正（`GameSettings.kt`、`ContainerSettingsComposeDialog.kt`、`ShortcutSettingsComposeDialog.kt`、`RetroFrameGen.kt`）**：
+               - 容器與捷徑設定新增 **補幀模型選擇（LSFG 3.1 / LSFG 4.0 / ZeroFG 1.3）** 與 **4.0 運算精度（FP32 / 混合 FP16）**（未匯入 `Lossless.dll` 亦可直接啟用內建 `ZeroFG 1.3`），新增 **Snapdragon™ 遊戲超解析度 1（SGSR 1）算繪縮放倍率（1.0×–2.0×）與邊緣銳利度設定卡片**，並對容器設定開放 **FPS 限制器**（全 23 國語言 100% 完整翻譯，繁體中文 2,892/2,892 零缺漏）。
+               - 修正捷徑設定中僅修改 `FPS 限制器` 或 `SGSR 1` 時未標記 `hasContainerOverride`（導致 `use_container_defaults=1` 覆寫失效）的隱藏錯誤，並讓 `RetroFrameGen` 自動相容 LSFG 4.0 與內建 ZeroFG 1.3。
           - **LSFG 4.0 與 ZeroFG 1.3 雙補幀引擎極致優化 + 修正 SGSR1／銳化／FPS 限制器重開容器被重置 + 修正光流比例條刻度錯位（custom21）**：
             1. **LSFG 4.0 合成前持續 HUD／主角光流護盾（Pass 434 `lsfg4_shield.comp` / `.vkpipe.v6`）**：於 Pass 403/404 畫面合成「之前」，以 `flow/4`（約 `224×126`、全程駐留 Adreno L2 快取、`16×16` shared-memory 零資料競爭）維護時間持久 `R8_UNORM` HUD／前景鎖定圖（約 28 KB）；當鏡頭旋轉或背景平移時，在合成前直接衰減 HUD、角色輪廓與高剪切／前後向不一致區的光流向量（`mvFwd` / `mvBwd` / `fineFwd` / `fineBwd`）並強化 `staticMask`，從源頭徹底壓低 HUD 與角色頻閃（不依賴顏色），再配合 Pass 433 形成雙層防護。
             2. **完整整合並針對 Adreno 7xx／8xx 極致優化 `ZeroFG 1.3`（ReallyZero 稠密光流引擎，內建 HUD S.H.I.E.L.D.＋Motion R.A.N.G.E.＋Clean S.C.O.U.T.）**：

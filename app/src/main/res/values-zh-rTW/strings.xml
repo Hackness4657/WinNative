@@ -3058,5 +3058,14 @@
     <string name="display_server_x11">X11</string>
     <string name="display_server_wayland">Wayland</string>
     <string name="gamescope_proton_default">WN Proton Experimental</string>
+    <string name="fps_limiter_limit">上限</string>
+    <string name="sgsr_upscale_mode_label">算繪縮放倍率</string>
+    <string name="sgsr_upscale_mode_1">原生容器解析度 (1.0x → 螢幕)</string>
+    <string name="sgsr_upscale_mode_2">極致畫質 (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">畫質優先 (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">平衡 (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">效能優先 (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">極致效能 (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">啟動時降低容器算繪解析度，並透過 Snapdragon™ 遊戲超解析度 1 升頻至螢幕解析度。</string>
 </resources>
 

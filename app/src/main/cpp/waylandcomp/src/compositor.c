@@ -310,6 +310,7 @@ static struct wl_event_source *g_render_idle, *g_frame_timer;
  * clients get their buffers back as soon as they're replaced. Without ticks (an older app, no
  * window) a fallback timer renders instead. */
 static int g_dirty;                         /* something changed since the last render */
+static uint64_t g_content_serial;           /* monotonic visible-surface buffer commit counter */
 static int64_t g_last_vsync_ns;             /* last tick, 0 = none yet */
 static int64_t g_refresh_ns = 16666667;     /* screen refresh interval, from the ticks */
 static struct wl_event_source *g_fallback_timer;
@@ -695,6 +696,7 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
     s->buf_h = h;
     s->buf_alpha = wl_shm_buffer_get_format(shm) == WL_SHM_FORMAT_ARGB8888;
     s->has_content = s->shm_img != NULL;
+    if (s->has_content) g_content_serial++;
     g_stat_shm++;
     struct client_info *ci = client_info_of(wl_resource_get_client(s->resource));
     if (ci && ci->asked_feedback) ci->shm_frames++;  /* since it asked for GPU buffers */
@@ -742,6 +744,7 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
     s->buf_h = b->height;
     s->buf_alpha = (b->format & 0xff) == 'A';
     s->has_content = b->img != NULL;
+    if (s->has_content || ahb_swapchain_has_ahb(b)) g_content_serial++;
     g_stat_dmabuf++;
     if (!s->announced_vulkan) {
         char name[160];
@@ -985,6 +988,12 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     constraints_surface_commit(s);
     wnc_color_commit(s->resource); /* wp_color_management_surface_v1 state (returns at once when HDR is off) */
 
+    if (s->role == ROLE_NONE) {
+        /* Cursor or role-less surface is never drawn; answer any pending callbacks without waking a full render. */
+        fire_frames(&s->frames);
+        feedback_discard_all(&s->feedback);
+        return;
+    }
     if (s->role == ROLE_TOPLEVEL && s->xdg_toplevel) {
         if (s->has_content) map_toplevel(s);
         else unmap_toplevel(s);
@@ -2135,6 +2144,7 @@ static void render_scene(void) {
 
     int rendered = 0;
     int fx_on = vkp_effects_active();
+    vkp_framegen_set_content_serial(g_content_serial);
     int framegen = vkp_framegen_active();
     /* HDR (see hdr_plan): route 0 = the old paths below; 1 / 2 = composed; 3 = layer only, effects and
      * frame generation skipped. Always 0 while the HDR gate is closed: nothing changes for that session. */

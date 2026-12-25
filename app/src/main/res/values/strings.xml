@@ -3068,4 +3068,13 @@ Installed path:
     <string name="zhuyin_bar_game_backspace_desc">Delete in game text field (hold to repeat)</string>
     <string name="zhuyin_bar_game_delete">Del→</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="fps_limiter_limit">Limit</string>
+    <string name="sgsr_upscale_mode_label">Render Scale</string>
+    <string name="sgsr_upscale_mode_1">Native (1.0x → Display)</string>
+    <string name="sgsr_upscale_mode_2">Ultra Quality (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">Quality (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">Balanced (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">Performance (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">Ultra Performance (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">Scales container render resolution down at launch and upscales to the display with Snapdragon™ Game Super Resolution 1.</string>
 </resources>

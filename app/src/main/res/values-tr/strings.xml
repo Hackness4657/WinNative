@@ -3049,4 +3049,13 @@ Yüklü konum:
     <string name="zhuyin_bar_game_backspace_desc">Oyun metin alanında sil (tekrarlamak için basılı tutun)</string>
     <string name="zhuyin_bar_game_delete">Sil→</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="fps_limiter_limit">Sınır</string>
+    <string name="sgsr_upscale_mode_label">İşleme Ölçeği</string>
+    <string name="sgsr_upscale_mode_1">Doğal (1.0x → Ekran)</string>
+    <string name="sgsr_upscale_mode_2">Ultra Kalite (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">Kalite (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">Dengeli (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">Performans (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">Ultra Performans (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">Başlangıçta konteyner işleme çözünürlüğünü düşürür ve Snapdragon™ Game Super Resolution 1 ile ekrana yükseltir.</string>
 </resources>

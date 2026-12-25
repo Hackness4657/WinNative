@@ -79,6 +79,9 @@ int vkp_framegen_extra_images(void);
  * (GENERAL, w x h, fmt, TRANSFER_SRC|SAMPLED). Records the engine's chain into `cmd` and
  * returns how many generated frames (0..VKP_FG_MAX_GENERATIONS) it produced, their images in
  * gens[] (GENERAL, w x h, already made visible to TRANSFER reads). 0 = present the scene alone. */
+/* Monotonic visible-surface buffer commit serial from compositor.c; prevents non-content redraws
+ * (cursor commits, window restacks, effect slider updates) from feeding duplicate prev==cur frames. */
+void vkp_framegen_set_content_serial(uint64_t serial);
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]);
 /* After the presents of one scene frame: how many generated frames actually reached the

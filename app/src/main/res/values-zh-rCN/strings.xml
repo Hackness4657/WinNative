@@ -3052,5 +3052,14 @@
     <string name="session_drawer_performance_telemetry">GPU %1$d MHz · 大核 %2$d/%3$d</string>
     <string name="session_drawer_performance_telemetry_cores_only">大核 %1$d/%2$d</string>
     <string name="settings_other_performance_title">性能默认设置（免 Root）</string>
+    <string name="fps_limiter_limit">上限</string>
+    <string name="sgsr_upscale_mode_label">渲染缩放倍率</string>
+    <string name="sgsr_upscale_mode_1">原生容器分辨率 (1.0x → 屏幕)</string>
+    <string name="sgsr_upscale_mode_2">极致画质 (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">画质优先 (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">平衡 (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">性能优先 (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">极致性能 (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">启动时降低容器渲染分辨率，并通过 Snapdragon™ 游戏超分辨率 1 升频至屏幕分辨率。</string>
 </resources>
 
