@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #version 450
 
-// Dual-mode stationary foreground & edge stabilizer for LSFG 4.0.
-// 1) Fast early-exit on moving pixels (change >= 0.095) keeps memory bandwidth near-zero on
-//    panning backgrounds.
-// 2) Mode 1 (Thin Edge Guard): protects high-contrast HUD text and character silhouettes at +/-2px.
-// 3) Mode 2 (Stationary Foreground Region Guard): protects smooth/low-contrast stationary
-//    foreground regions (e.g. 3rd-person center character torso/dress/hair during fast camera
-//    rotation at 18-20 native FPS) where large background optical-flow vectors bleed across the
-//    character and cause 18-20 Hz strobing flicker.
+// Global 1-120 FPS stationary foreground & thin-feature stabilizer for LSFG 4.0.
+// 1) Fast early-exit on moving pixels (change >= 0.14) keeps memory bandwidth near-zero on
+//    panning backgrounds for XREAL Aura, Z Fold 7, and Adreno 7xx.
+// 2) Mode 1 (Thin Edge Guard, +/-2px): protects high-contrast HUD text and sharp silhouettes.
+// 3) Mode 2 (Tight Multi-Scale Foreground Guard, +/-2px & +/-3px + error/change ratio gate):
+//    protects both smooth character torsos AND thin limbs/hair/ears/weapons (4-8px wide) against
+//    background optical-flow bleed across 1-120 FPS without smearing moving backgrounds.
 layout(local_size_x = 16, local_size_y = 16) in;
 
 layout(binding = 0, std140) uniform Params {
@@ -39,17 +38,17 @@ vec3 newAt(ivec2 p) {
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(generated);
-    if (any(lessThan(p, ivec2(5))) || any(greaterThanEqual(p, size - 5))) return;
+    if (any(lessThan(p, ivec2(3))) || any(greaterThanEqual(p, size - 3))) return;
 
     vec3 a = oldAt(p);
     vec3 b = newAt(p);
     float change = diff(a, b);
-    if (change >= 0.095) return;
+    if (change >= 0.14) return;
 
     vec4 pred = imageLoad(generated, p);
     vec3 target = mix(a, b, time);
     float error = diff(target, pred.rgb);
-    if (error <= 0.035 || error < change * 1.4) return;
+    if (error <= 0.032 || error < change * 1.35) return;
 
     // Inner cardinal taps (+/-2px): detect thin stationary edges and local temporal agreement.
     const ivec2 innerTaps[4] = ivec2[](ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
@@ -58,28 +57,32 @@ void main() {
     for (int i = 0; i < 4; ++i) {
         vec3 x = oldAt(p + innerTaps[i]);
         vec3 y = newAt(p + innerTaps[i]);
-        float agree = 1.0 - smoothstep(0.03, 0.115, diff(x, y));
+        float agree = 1.0 - smoothstep(0.03, 0.13, diff(x, y));
         contrast = max(contrast, agree * min(diff(a, x), diff(b, y)));
         support4 += agree;
     }
 
-    float edgeTrust = (1.0 - smoothstep(0.012, 0.068, change)) * smoothstep(2.0, 3.6, support4);
-    float wEdge = 0.85 * edgeTrust * smoothstep(0.055, 0.20, contrast) * smoothstep(0.035, 0.15, error);
+    float edgeTrust = (1.0 - smoothstep(0.014, 0.095, change)) * smoothstep(1.8, 3.5, support4);
+    float wEdge = 0.95 * edgeTrust * smoothstep(0.045, 0.18, contrast) * smoothstep(0.032, 0.13, error);
 
-    // Outer diagonal taps (+/-5px): only evaluated when synthesis error is noticeable, protecting
-    // smooth interior regions of a stationary center character against background-flow bleed.
+    // Tight diagonal taps (+/-3px): fits inside thin limbs, hair strands, ears, and weapons
+    // without spilling onto moving floor tiles; gated by error/change ratio so real lighting
+    // or smooth background motion is never smeared.
     float wRegion = 0.0;
-    if (error > 0.055 && error > change * 1.6) {
-        const ivec2 outerTaps[4] = ivec2[](ivec2(5, 5), ivec2(-5, 5), ivec2(5, -5), ivec2(-5, -5));
+    if (error > 0.045 && error > change * 1.55) {
+        const ivec2 outerTaps[4] = ivec2[](ivec2(3, 3), ivec2(-3, 3), ivec2(3, -3), ivec2(-3, -3));
         float outerSupport = 0.0;
         for (int i = 0; i < 4; ++i) {
             vec3 x = oldAt(p + outerTaps[i]);
             vec3 y = newAt(p + outerTaps[i]);
-            outerSupport += 1.0 - smoothstep(0.03, 0.115, diff(x, y));
+            outerSupport += 1.0 - smoothstep(0.03, 0.13, diff(x, y));
         }
         float support8 = support4 + outerSupport;
-        float regionTrust = (1.0 - smoothstep(0.018, 0.095, change)) * smoothstep(4.8, 7.2, support8);
-        wRegion = 0.90 * regionTrust * smoothstep(0.055, 0.20, error);
+        float errRatio = error / max(change, 0.015);
+        float ratioGate = smoothstep(1.6, 3.2, errRatio);
+        float regionTrust = (1.0 - smoothstep(0.020, 0.14, change))
+                          * smoothstep(4.2, 6.8, support8) * ratioGate;
+        wRegion = 0.98 * regionTrust * smoothstep(0.045, 0.16, error);
     }
 
     float w = max(wEdge, wRegion);

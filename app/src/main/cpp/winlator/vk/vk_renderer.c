@@ -2016,6 +2016,7 @@ static void destroy_lsfg(VkRenderer* r) {
     if (!r->lsfg) return;
     vkr_lsfg_destroy(r->lsfg);
     r->lsfg = NULL;
+    r->lsfg_last_source_frames = 0;
     r->framegen_real_frames = 0;
     r->framegen_made_frames = 0;
     r->framegen_draw_ns = 0;
@@ -2032,6 +2033,7 @@ static void create_lsfg(VkRenderer* r) {
         VK_LOGW("LSFG shaders unavailable at %s; frame generation stays off", r->lsfg_cache_path);
         return;
     }
+    r->lsfg_last_source_frames = 0;
     vkr_lsfg_configure(r->lsfg, r->framegen_multiplier ? r->framegen_multiplier : 2u,
                        r->framegen_target_rate,
                        r->framegen_flow_scale > 0.0f ? r->framegen_flow_scale : 0.7f,
@@ -2773,6 +2775,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
                 framegen_capacity = 0;
             } else if (r->lsfg) {
                 vkr_lsfg_forget_targets(r->lsfg);
+                r->lsfg_last_source_frames = 0;
                 if (!vkr_lsfg_prepare(r->lsfg, composite_extent.width,
                                       composite_extent.height, r->swapchain_format)) {
                     framegen_capacity = 0;
@@ -2887,20 +2890,22 @@ static bool record_and_submit_frame(VkRenderer* r) {
         destroy_sgsr1_resources(r);
     }
 
+    // Deduplicate non-new frames (e.g. 60-120 Hz touch/cursor/UI redraws while the game has not
+    // produced a new frame): feeding the same image into LSFG overwrites its (prev, cur) history
+    // ring with zero motion and causes optical flow to oscillate 0 -> BIG -> 0 across 1-120 FPS.
+    const uint64_t src_frames = __atomic_load_n(&r->framegen_source_frames, __ATOMIC_RELAXED);
+    const bool lsfg_dup_frame = (r->lsfg && !use_dis && src_frames > 0
+                                 && src_frames == r->lsfg_last_source_frames);
     uint32_t framegen_planned = 0;
     if (via_composite) {
         const int32_t pending_mhz = __atomic_load_n(&r->framegen_refresh_mhz, __ATOMIC_RELAXED);
         r->framegen_refresh_rate = pending_mhz > 0 ? (float)pending_mhz / 1000.0f : 0.0f;
-        if (r->lsfg) {
+        if (r->lsfg && !lsfg_dup_frame) {
             vkr_lsfg_set_refresh_rate(r->lsfg, r->framegen_refresh_rate);
-            framegen_planned = vkr_lsfg_plan(r->lsfg, framegen_capacity,
-                                             __atomic_load_n(&r->framegen_source_frames,
-                                                             __ATOMIC_RELAXED));
+            framegen_planned = vkr_lsfg_plan(r->lsfg, framegen_capacity, src_frames);
         } else if (r->dis) {
             vkr_dis_configure(r->dis, r->dis_scale, r->dis_target_fps, r->framegen_refresh_rate);
-            framegen_planned = vkr_dis_plan(r->dis, framegen_capacity,
-                                            __atomic_load_n(&r->framegen_source_frames,
-                                                            __ATOMIC_RELAXED));
+            framegen_planned = vkr_dis_plan(r->dis, framegen_capacity, src_frames);
         }
     }
 
@@ -3084,11 +3089,12 @@ static bool record_and_submit_frame(VkRenderer* r) {
     }
 
     if (composite) {
-        if ((use_dis || r->lsfg) && framegen_capacity > 0) {
+        if ((use_dis || (r->lsfg && !lsfg_dup_frame)) && framegen_capacity > 0) {
             if (use_dis) {
                 vkr_dis_process(r->dis, f->cmd, composite->image,
                                 composite->width, composite->height, gen_count);
             } else {
+                r->lsfg_last_source_frames = src_frames;
                 vkr_lsfg_process(r->lsfg, f->cmd, composite->image,
                                  composite->width, composite->height, gen_count);
             }
@@ -3408,7 +3414,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
     if (draw_end_ns > draw_begin_ns) r->framegen_draw_ns += draw_end_ns - draw_begin_ns;
     r->framegen_last_end_ns = draw_end_ns;
     r->framegen_timed_frames++;
-    if (r->lsfg) {
+    if (r->lsfg && !lsfg_dup_frame) {
         vkr_lsfg_note_frame(r->lsfg, draw_end_ns > draw_begin_ns ? draw_end_ns - draw_begin_ns : 0,
                             gen_count);
     }

@@ -440,6 +440,7 @@ typedef struct VkRenderer {
     float             framegen_refresh_rate;
     int32_t           framegen_refresh_mhz;
     uint64_t          framegen_source_frames;
+    uint64_t          lsfg_last_source_frames;
     uint64_t          framegen_real_frames;
     uint64_t          framegen_log_real;
     uint64_t          framegen_log_made;
