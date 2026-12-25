@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #version 450
 
-// Global 1-120 FPS stationary foreground & thin-feature stabilizer for LSFG 4.0.
-// 1) Fast early-exit on moving pixels (change >= 0.14) keeps memory bandwidth near-zero on
-//    panning backgrounds for XREAL Aura, Z Fold 7, and Adreno 7xx.
-// 2) Mode 1 (Thin Edge Guard, +/-2px): protects high-contrast HUD text and sharp silhouettes.
-// 3) Mode 2 (Tight Multi-Scale Foreground Guard, +/-2px & +/-3px + error/change ratio gate):
-//    protects both smooth character torsos AND thin limbs/hair/ears/weapons (4-8px wide) against
-//    background optical-flow bleed across 1-120 FPS without smearing moving backgrounds.
+// Motion-vector & disocclusion-aware global 1-120 FPS anti-flicker stabilizer for LSFG 4.0.
+// Instead of relying only on color constancy (which misses rotating/animating characters),
+// this pass inspects LSFG 4.0's own L2-cached forward/backward motion vectors (mvFwd/mvBwd)
+// and neural static mask (staticMask) to detect optical-flow breakdown and motion boundaries
+// regardless of color, then applies:
+//   1) Fast early-exit on clean panning backgrounds (flowBad < 0.02 && change >= 0.14) to keep
+//      LPDDR5X bandwidth near-zero on XREAL Aura, Z Fold 7, and Adreno 7xx.
+//   2) Color-agnostic 5-tap local neighborhood gamut clamp + disocclusion fallback wherever
+//      forward/backward flow disagrees or shears across a character/foreground silhouette.
+//   3) Tight multi-scale stationary foreground & thin-feature stabilization (+/-2px & +/-3px).
 layout(local_size_x = 16, local_size_y = 16) in;
 
 layout(binding = 0, std140) uniform Params {
@@ -18,8 +21,12 @@ layout(binding = 0, std140) uniform Params {
 };
 
 layout(binding = 1) uniform sampler edgeSampler;
+layout(binding = 2) uniform sampler linearClamp;
 layout(binding = 3) uniform texture2D prevImage;
 layout(binding = 4) uniform texture2D nextImage;
+layout(binding = 5) uniform texture2D mvFwd;
+layout(binding = 6) uniform texture2D mvBwd;
+layout(binding = 7) uniform texture2D staticMask;
 layout(binding = 16, rgba8) uniform image2D generated;
 
 float diff(vec3 a, vec3 b) {
@@ -40,53 +47,112 @@ void main() {
     ivec2 size = imageSize(generated);
     if (any(lessThan(p, ivec2(3))) || any(greaterThanEqual(p, size - 3))) return;
 
+    vec2 uv = (vec2(p) + 0.5) / vec2(size);
+
+    // Scale-invariant forward/backward flow consistency + motion-boundary shear (L2-cached).
+    vec2 vf = textureLod(sampler2D(mvFwd, linearClamp), uv, 0.0).xy;
+    vec2 vb = textureLod(sampler2D(mvBwd, linearClamp), uv, 0.0).xy;
+    float maskVal = textureLod(sampler2D(staticMask, linearClamp), uv, 0.0).r;
+
+    float mag = max(length(vf), length(vb));
+    float moveGate = smoothstep(0.0005, 0.003, mag);
+    float invMag = 1.0 / max(mag, 0.0005);
+    float fbBad = smoothstep(0.28, 0.85, length(vf + vb) * invMag) * moveGate;
+
+    vec2 mvStep = 1.0 / vec2(max(textureSize(sampler2D(mvFwd, linearClamp), 0), ivec2(1)));
+    vec2 vfL = textureLod(sampler2D(mvFwd, linearClamp), uv + vec2(-mvStep.x, 0.0), 0.0).xy;
+    vec2 vfR = textureLod(sampler2D(mvFwd, linearClamp), uv + vec2( mvStep.x, 0.0), 0.0).xy;
+    vec2 vfU = textureLod(sampler2D(mvFwd, linearClamp), uv + vec2(0.0, -mvStep.y), 0.0).xy;
+    vec2 vfD = textureLod(sampler2D(mvFwd, linearClamp), uv + vec2(0.0,  mvStep.y), 0.0).xy;
+    float shear = max(max(length(vf - vfL), length(vf - vfR)),
+                      max(length(vf - vfU), length(vf - vfD)));
+    float shearBad = smoothstep(0.32, 0.95, shear * invMag) * moveGate;
+    float maskBad = smoothstep(0.25, 0.75, maskVal);
+
+    float flowBad = max(max(fbBad, shearBad), maskBad);
+
     vec3 a = oldAt(p);
     vec3 b = newAt(p);
     float change = diff(a, b);
-    if (change >= 0.14) return;
+
+    // Fast early-exit on clean panning backgrounds: zero reads of `generated`, zero writes.
+    if (flowBad < 0.02 && change >= 0.14) return;
 
     vec4 pred = imageLoad(generated, p);
     vec3 target = mix(a, b, time);
-    float error = diff(target, pred.rgb);
-    if (error <= 0.032 || error < change * 1.35) return;
+    vec3 outRgb = pred.rgb;
 
-    // Inner cardinal taps (+/-2px): detect thin stationary edges and local temporal agreement.
-    const ivec2 innerTaps[4] = ivec2[](ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
-    float contrast = 0.0;
-    float support4 = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        vec3 x = oldAt(p + innerTaps[i]);
-        vec3 y = newAt(p + innerTaps[i]);
-        float agree = 1.0 - smoothstep(0.03, 0.13, diff(x, y));
-        contrast = max(contrast, agree * min(diff(a, x), diff(b, y)));
-        support4 += agree;
-    }
-
-    float edgeTrust = (1.0 - smoothstep(0.014, 0.095, change)) * smoothstep(1.8, 3.5, support4);
-    float wEdge = 0.95 * edgeTrust * smoothstep(0.045, 0.18, contrast) * smoothstep(0.032, 0.13, error);
-
-    // Tight diagonal taps (+/-3px): fits inside thin limbs, hair strands, ears, and weapons
-    // without spilling onto moving floor tiles; gated by error/change ratio so real lighting
-    // or smooth background motion is never smeared.
-    float wRegion = 0.0;
-    if (error > 0.045 && error > change * 1.55) {
-        const ivec2 outerTaps[4] = ivec2[](ivec2(3, 3), ivec2(-3, 3), ivec2(3, -3), ivec2(-3, -3));
-        float outerSupport = 0.0;
+    // Stage 1: Color-agnostic local neighborhood gamut clamp + disocclusion guard.
+    // Triggers on flow inconsistency, motion boundaries, or static mask regardless of whether
+    // the foreground object is animating/rotating (works even when change >= 0.14).
+    if (flowBad >= 0.02) {
+        vec3 boxMin = min(a, b);
+        vec3 boxMax = max(a, b);
+        const ivec2 crossTaps[4] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
         for (int i = 0; i < 4; ++i) {
-            vec3 x = oldAt(p + outerTaps[i]);
-            vec3 y = newAt(p + outerTaps[i]);
-            outerSupport += 1.0 - smoothstep(0.03, 0.13, diff(x, y));
+            vec3 na = oldAt(p + crossTaps[i]);
+            vec3 nb = newAt(p + crossTaps[i]);
+            boxMin = min(boxMin, min(na, nb));
+            boxMax = max(boxMax, max(na, nb));
         }
-        float support8 = support4 + outerSupport;
-        float errRatio = error / max(change, 0.015);
-        float ratioGate = smoothstep(1.6, 3.2, errRatio);
-        float regionTrust = (1.0 - smoothstep(0.020, 0.14, change))
-                          * smoothstep(4.2, 6.8, support8) * ratioGate;
-        wRegion = 0.98 * regionTrust * smoothstep(0.045, 0.16, error);
+        vec3 clamped = clamp(outRgb, boxMin - 0.02, boxMax + 0.02);
+        float clampErr = diff(outRgb, clamped);
+        float wClamp = clamp(flowBad * 1.25, 0.0, 1.0) * smoothstep(0.012, 0.070, clampErr);
+        outRgb = mix(outRgb, clamped, wClamp);
+
+        // On severe optical-flow breakdown / disocclusion halos, stabilize toward a crisp anchor
+        // (nearest real frame when changing rapidly to prevent double-vision ghosting).
+        float severeFlow = smoothstep(0.50, 0.92, max(fbBad, shearBad));
+        if (severeFlow > 0.01) {
+            vec3 nearest = (time < 0.5) ? a : b;
+            vec3 crispAnchor = mix(target, nearest, smoothstep(0.08, 0.22, change));
+            float disoccErr = diff(outRgb, crispAnchor);
+            float wDisocc = 0.65 * severeFlow * smoothstep(0.04, 0.18, disoccErr);
+            outRgb = mix(outRgb, crispAnchor, wDisocc);
+        }
     }
 
-    float w = max(wEdge, wRegion);
-    if (w > 0.01) {
-        imageStore(generated, p, vec4(mix(pred.rgb, target, w), pred.a));
+    // Stage 2: Tight multi-scale stationary foreground & thin-feature stabilizer (+/-2px & +/-3px).
+    float error = diff(target, outRgb);
+    if (change < 0.14 && error > 0.028 && error > change * 1.30) {
+        const ivec2 innerTaps[4] = ivec2[](ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
+        float contrast = 0.0;
+        float support4 = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            vec3 x = oldAt(p + innerTaps[i]);
+            vec3 y = newAt(p + innerTaps[i]);
+            float agree = 1.0 - smoothstep(0.03, 0.13, diff(x, y));
+            contrast = max(contrast, agree * min(diff(a, x), diff(b, y)));
+            support4 += agree;
+        }
+
+        float edgeTrust = (1.0 - smoothstep(0.014, 0.095, change)) * smoothstep(1.8, 3.5, support4);
+        float wEdge = 0.95 * edgeTrust * smoothstep(0.045, 0.18, contrast) * smoothstep(0.028, 0.13, error);
+
+        float wRegion = 0.0;
+        if (error > 0.040 && error > change * 1.50) {
+            const ivec2 outerTaps[4] = ivec2[](ivec2(3, 3), ivec2(-3, 3), ivec2(3, -3), ivec2(-3, -3));
+            float outerSupport = 0.0;
+            for (int i = 0; i < 4; ++i) {
+                vec3 x = oldAt(p + outerTaps[i]);
+                vec3 y = newAt(p + outerTaps[i]);
+                outerSupport += 1.0 - smoothstep(0.03, 0.13, diff(x, y));
+            }
+            float support8 = support4 + outerSupport;
+            float errRatio = error / max(change, 0.015);
+            float ratioGate = smoothstep(1.5, 3.0, errRatio);
+            float regionTrust = (1.0 - smoothstep(0.020, 0.14, change))
+                              * smoothstep(4.0, 6.6, support8) * ratioGate;
+            wRegion = 0.98 * regionTrust * smoothstep(0.040, 0.15, error);
+        }
+
+        float wMask = 0.96 * maskBad * (1.0 - smoothstep(0.020, 0.12, change))
+                    * smoothstep(0.028, 0.12, error);
+        float wStat = max(max(wEdge, wRegion), wMask);
+        outRgb = mix(outRgb, target, wStat);
+    }
+
+    if (diff(outRgb, pred.rgb) > 0.002) {
+        imageStore(generated, p, vec4(outRgb, pred.a));
     }
 }

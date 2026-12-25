@@ -192,7 +192,12 @@ struct Plan {
         const int prev = 1 - cur;
         const int prevImg = externalHistory ? sourcePrev : originals[static_cast<size_t>(prev)];
         const int curImg = externalHistory ? source : originals[static_cast<size_t>(cur)];
-        return {kEdgeKernelId, screen.divided(16, 16), {prevImg, curImg}, {output}, true};
+        const auto& l = pyramid.front();
+        Ids inputs = {prevImg, curImg, l.mv[0], l.mv[1]};
+        if (mask && !maskData.empty()) {
+            inputs.push_back(maskData.front());
+        }
+        return {kEdgeKernelId, screen.divided(16, 16), std::move(inputs), {output}, true};
     }
 
     void build(int cur) {

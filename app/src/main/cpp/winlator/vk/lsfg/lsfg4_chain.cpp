@@ -55,7 +55,7 @@ std::string MakePipelineCachePath(const char* cache_path, const VkPhysicalDevice
                                   bool mixed_fp16) {
     if (!cache_path || !*cache_path) return {};
     char suffix[96];
-    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v4.%04x_%04x_%u_%s.bin",
+    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v5.%04x_%04x_%u_%s.bin",
                   static_cast<unsigned>(props.vendorID),
                   static_cast<unsigned>(props.deviceID),
                   static_cast<unsigned>(props.driverVersion),
@@ -343,15 +343,16 @@ Lsfg4Shaders::Lsfg4Shaders(VkDevice device, VkPhysicalDevice physical_device,
         }
     }
 
-    // Optional stationary edge guard (pass 433) to suppress center-character and HUD flicker.
+    // Optional motion-aware anti-flicker guard (pass 433) to suppress character/HUD flicker.
     if (limits.maxComputeWorkGroupInvocations >= 256u &&
         limits.maxComputeWorkGroupSize[0] >= 16u &&
         limits.maxComputeWorkGroupSize[1] >= 16u) {
         if (BuildKernelFromSpirv(lsfg4_edge_comp, lsfg4_edge_comp_size,
-                                 {0u, 1u, 3u, 4u, 16u}, pipeline_cache, edge_kernel)) {
+                                 {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 16u}, pipeline_cache,
+                                 edge_kernel)) {
             has_edge_guard = true;
         } else {
-            LSFG4_LOGW("Stationary edge guard shader unavailable; continuing without pass 433");
+            LSFG4_LOGW("Motion-aware edge guard shader unavailable; continuing without pass 433");
         }
     }
 

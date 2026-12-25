@@ -186,6 +186,10 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **修正 X11 中英混打漏中文字（如 `我的RAM只有12GB` → 只剩 `RAM12GB`）、修正剪貼簿貼上導致容器當機 + LSFG 4.0 光流一致性／去遮蔽全域抗頻閃穩定器（custom20）**：
+            1. **徹底修正 X11 直送模式中英混打漏掉中文字（`XServer.java`）**：移除先前後端逾時就中止鍵碼注入改走剪貼簿的錯誤退回機制（Wine `winex11.drv` 的 `XRefreshKeyboardMapping` 為延遲讀取且 `gdi_display` 與視窗執行緒分屬不同 `XClient`，導致 `custom17–19` 逾時直接丟棄中文批次）；改為將整句（最多 80 個不重複非 ASCII 字元）於送出任何按鍵前一次預映射並僅發送單次 `MappingNotify`，隨後依原字元順序精準注入中文與英文（重複字共用槽位、96 槽位輪轉不覆蓋前句），中英混打與長句不再漏字。
+            2. **修正剪貼簿貼上偶發導致容器直接 Crash（`WindowRequests.java`、`WineRequestHandler.java`、`SelectionManager.java`）**：修正 `WindowRequests.getProperty` 在 Wine 傳入 `longLength = ~0L / INT_MAX` 讀取剪貼簿屬性時發生 32-bit 有號整數溢位拋出 `BadValue` 引發 X11 協定錯亂崩潰的問題（改為無號 64-bit `long` 計算並於鎖定輸出串流前驗證）；同時將 `WineRequestHandler` 讀寫 Android 剪貼簿改至主執行緒 `Looper` 並補齊空剪貼簿／`null` 防護，以及 `SelectionManager` 斷線保護。
+            3. **LSFG 4.0 升級為「不依賴顏色」的光流一致性＋去遮蔽抗頻閃穩定器（`lsfg4_edge.comp` / `lsfg4_graph.hpp` / `.vkpipe.v5`）**：直接掛載 LSFG 4.0 既有的 L2 快取內前向／後向光流場（`mvFwd` / `mvBwd`）與神經靜態遮罩（`staticMask`），以尺度不變的前後向光流不一致率與運動邊界剪切率偵測角色旋轉／動態變色／去遮蔽光暈處的光流崩壞，執行 5-tap 鄰域色域鉗位（TAA/DLSS 等級抗幻覺）與嚴重去遮蔽清晰錨點回穩；正常平移背景仍直接早退維持近零額外 LPDDR5X 頻寬。
           - **全域 1–120 FPS LSFG 零頻閃深度修正（重複影格去重 + 細粒度多尺度前景穩定器，custom19，完整包含 custom18 全部輸入法與語音修正）**：
             1. **LSFG 重複影格去重（`vk_renderer.c` / `lsfg_last_source_frames`）**：修正先前在 1–120 FPS 下，只要觸控拖曳旋轉視角、移動游標或開關鍵盤（60–120 Hz `WAKE_CURSOR` / `WAKE_WINDOW` 重繪）且遊戲尚未送出新影格時，`vk_renderer.c` 仍會把同一張舊畫面重複灌入 LSFG 歷史緩衝區（`(A, A)` → 零光流 → 下一幀突然大位移），造成光流在「零 / 大位移」之間高頻震盪引發全域角色頻閃與多餘 GPU 算力浪費；現在非新遊戲影格僅正常更新螢幕顯示，絕不汙染 LSFG 歷史環。
             2. **全域 1–120 FPS 緊湊多尺度前景與邊緣穩定器（`lsfg4_edge.comp` / `.vkpipe.v4`）**：將 `custom17` 的 `±5px` 保護半徑收緊為 `±2px / ±3px` 並引入 `error / change` 比例閘門（`1.6–3.2×`）與最高 `0.98` 穩定權重，精準保護四肢、頭髮、貓耳、武器、衣甲與 UI/HUD 而不受周邊快速移動背景滲透；動態背景像素仍直接早退維持近零額外頻寬（兼顧 XREAL Aura / Z Fold 7 / Adreno 7xx 共享記憶體頻寬）。

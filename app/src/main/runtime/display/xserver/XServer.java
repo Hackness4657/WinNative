@@ -384,9 +384,8 @@ public class XServer {
   private static final int UNICODE_KEYCODE_START = 140;
   private static final int UNICODE_KEYCODE_POOL_SIZE = 96;
   private static final int UNICODE_BATCH_LIMIT = 80;
-  private static final long MAPPING_NOTIFY_ACK_TIMEOUT_MS = 250L;
+  private static final long MAPPING_NOTIFY_ACK_TIMEOUT_MS = 100L;
   private static final long MAPPING_NOTIFY_POST_ACK_MS = 25L;
-  private static final long MAPPING_NOTIFY_NO_CLIENT_SETTLE_MS = 90L;
   private static final long UNICODE_KEY_HOLD_MS = 10L;
   private static final long UNICODE_KEY_GAP_MS = 4L;
   private static final long CLIPBOARD_PASTE_DELAY_MS = 50L;
@@ -401,7 +400,6 @@ public class XServer {
   private final Object mappingAckLock = new Object();
   private int mappingNotifyGen = 0;
   private int mappingAckGen = 0;
-  private XClient mappingAckTargetClient = null;
   private int unicodeKeycodeCursor = 0;
   private volatile android.content.Context hostContext;
 
@@ -412,10 +410,8 @@ public class XServer {
   public void onKeyboardMappingRead(XClient client) {
     if (client == null) return;
     synchronized (mappingAckLock) {
-      if (mappingAckTargetClient != null && client == mappingAckTargetClient) {
-        mappingAckGen = mappingNotifyGen;
-        mappingAckLock.notifyAll();
-      }
+      mappingAckGen = mappingNotifyGen;
+      mappingAckLock.notifyAll();
     }
   }
 
@@ -539,72 +535,147 @@ public class XServer {
 
   private void injectUnicodeTextBlocking(String text) {
     final int len = text.length();
-    int[] batchKeysyms = new int[UNICODE_BATCH_LIMIT];
-    StringBuilder batchChars = new StringBuilder(UNICODE_BATCH_LIMIT);
-    int batchSize = 0;
+    int offset = 0;
 
-    for (int offset = 0; offset < len; ) {
-      int cp = text.codePointAt(offset);
-      offset += Character.charCount(cp);
-
-      if (cp == '\r') {
-        continue;
-      }
-      if (cp == '\n' || cp == '\t' || cp == '\b') {
-        if (batchSize > 0) {
-          flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
-          batchSize = 0;
-          batchChars.setLength(0);
-        }
-        XKeycode special =
-            cp == '\n'
-                ? XKeycode.KEY_ENTER
-                : (cp == '\t' ? XKeycode.KEY_TAB : XKeycode.KEY_BKSP);
-        injectKeyPress(special);
-        sleepQuietly(UNICODE_KEY_HOLD_MS);
-        injectKeyRelease(special);
-        if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
-        continue;
-      }
-
-      if (cp >= 0x20 && cp <= 0x7E) {
-        XKeycode asciiKey = Keyboard.asciiToXKeycode(cp);
-        if (asciiKey != null) {
-          if (batchSize > 0) {
-            flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
-            batchSize = 0;
-            batchChars.setLength(0);
-          }
-          boolean shifted = Keyboard.isAsciiShifted(cp);
-          boolean isLetter = (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
-          boolean capsOn = false;
-          if (isLetter) {
-            try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
-              capsOn =
-                  keyboard.getModifiersMask().isSet(
-                      Keyboard.getModifierFlag(XKeycode.KEY_CAPS_LOCK.id));
+    // Process in chunks of up to UNICODE_BATCH_LIMIT unique non-ASCII characters so an entire
+    // mixed Chinese+English sentence (e.g. "我的RAM只有12GB") needs only ONE MappingNotify before
+    // any keystroke is sent, avoiding mid-sentence map churn and never dropping Chinese chunks.
+    int[] uniqueKeysyms = new int[UNICODE_BATCH_LIMIT];
+    while (offset < len) {
+      int uniqueCount = 0;
+      int chunkEnd = offset;
+      while (chunkEnd < len) {
+        int cp = text.codePointAt(chunkEnd);
+        int charLen = Character.charCount(cp);
+        if (cp != '\r' && cp != '\n' && cp != '\t' && cp != '\b') {
+          boolean isDirectAscii = (cp >= 0x20 && cp <= 0x7E && Keyboard.asciiToXKeycode(cp) != null);
+          if (!isDirectAscii) {
+            int ks = Keyboard.unicodeCodePointToKeysym(cp);
+            if (ks != 0 && findKeysymIndex(uniqueKeysyms, uniqueCount, ks) < 0) {
+              if (uniqueCount >= UNICODE_BATCH_LIMIT) {
+                break;
+              }
+              uniqueKeysyms[uniqueCount++] = ks;
             }
           }
-          boolean needShift = isLetter ? (shifted ^ capsOn) : shifted;
-          injectAsciiKeystroke(asciiKey, needShift);
+        }
+        chunkEnd += charLen;
+      }
+
+      int firstCode = UNICODE_KEYCODE_START;
+      if (uniqueCount > 0) {
+        firstCode = mapUnicodeKeysyms(uniqueKeysyms, uniqueCount);
+        releaseStuckModifiers(true);
+      }
+
+      for (int pos = offset; pos < chunkEnd; ) {
+        int cp = text.codePointAt(pos);
+        pos += Character.charCount(cp);
+
+        if (cp == '\r') {
           continue;
+        }
+        if (cp == '\n' || cp == '\t' || cp == '\b') {
+          XKeycode special =
+              cp == '\n'
+                  ? XKeycode.KEY_ENTER
+                  : (cp == '\t' ? XKeycode.KEY_TAB : XKeycode.KEY_BKSP);
+          injectKeyPress(special);
+          sleepQuietly(UNICODE_KEY_HOLD_MS);
+          injectKeyRelease(special);
+          if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+          continue;
+        }
+
+        if (cp >= 0x20 && cp <= 0x7E) {
+          XKeycode asciiKey = Keyboard.asciiToXKeycode(cp);
+          if (asciiKey != null) {
+            boolean shifted = Keyboard.isAsciiShifted(cp);
+            boolean isLetter = (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+            boolean capsOn = false;
+            if (isLetter) {
+              try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
+                capsOn =
+                    keyboard.getModifiersMask().isSet(
+                        Keyboard.getModifierFlag(XKeycode.KEY_CAPS_LOCK.id));
+              }
+            }
+            boolean needShift = isLetter ? (shifted ^ capsOn) : shifted;
+            injectAsciiKeystroke(asciiKey, needShift);
+            continue;
+          }
+        }
+
+        int ks = Keyboard.unicodeCodePointToKeysym(cp);
+        if (ks == 0) continue;
+        int idx = findKeysymIndex(uniqueKeysyms, uniqueCount, ks);
+        if (idx < 0) continue;
+
+        byte kc = (byte) (firstCode + idx);
+        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+          keyboard.setKeyPress(kc, ks);
+        }
+        sleepQuietly(UNICODE_KEY_HOLD_MS);
+        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+          keyboard.setKeyRelease(kc);
+        }
+        if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+        if (pos < chunkEnd) {
+          sleepQuietly(UNICODE_KEY_GAP_MS);
         }
       }
 
-      int keysym = Keyboard.unicodeCodePointToKeysym(cp);
-      if (keysym == 0) continue;
+      offset = chunkEnd;
+    }
+  }
 
-      batchKeysyms[batchSize++] = keysym;
-      batchChars.appendCodePoint(cp);
-      if (batchSize == UNICODE_BATCH_LIMIT) {
-        flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
-        batchSize = 0;
-        batchChars.setLength(0);
+  private static int findKeysymIndex(int[] keysyms, int count, int target) {
+    for (int i = 0; i < count; i++) {
+      if (keysyms[i] == target) return i;
+    }
+    return -1;
+  }
+
+  private int mapUnicodeKeysyms(int[] keysyms, int count) {
+    int startOffset = unicodeKeycodeCursor;
+    if (startOffset + count > UNICODE_KEYCODE_POOL_SIZE) {
+      startOffset = 0;
+    }
+    int firstCode = UNICODE_KEYCODE_START + startOffset;
+    unicodeKeycodeCursor = (startOffset + count) % UNICODE_KEYCODE_POOL_SIZE;
+
+    final int targetGen;
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+      synchronized (mappingAckLock) {
+        targetGen = ++mappingNotifyGen;
+      }
+      for (int i = 0; i < count; i++) {
+        byte kc = (byte) (firstCode + i);
+        keyboard.setKeysyms(kc, keysyms[i], keysyms[i]);
+      }
+      inputDeviceManager.sendKeyboardMappingNotify((byte) firstCode, count);
+    }
+
+    // Wait briefly for any Wine/X11 client to call GetKeyboardMapping after MappingNotify.
+    // Note: libX11's XRefreshKeyboardMapping lazily defers GetKeyboardMapping until the next key
+    // event on some clients (and Wine's gdi_display uses a separate XClient from the window
+    // thread), so NEVER abort keycode injection on timeout—the MappingNotify already precedes
+    // our KeyPress events in FIFO order on the X11 socket.
+    long deadline = System.nanoTime() + MAPPING_NOTIFY_ACK_TIMEOUT_MS * 1_000_000L;
+    synchronized (mappingAckLock) {
+      while (mappingAckGen < targetGen) {
+        long remainNs = deadline - System.nanoTime();
+        if (remainNs <= 0L) break;
+        try {
+          mappingAckLock.wait(remainNs / 1_000_000L, (int) (remainNs % 1_000_000L));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return firstCode;
+        }
       }
     }
-    if (batchSize > 0) {
-      flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
-    }
+    sleepQuietly(MAPPING_NOTIFY_POST_ACK_MS);
+    return firstCode;
   }
 
   private void injectAsciiKeystroke(XKeycode keycode, boolean needShift) {
@@ -636,83 +707,6 @@ public class XServer {
       injectKeyPress(XKeycode.KEY_SHIFT_L);
     }
     if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
-  }
-
-  private void flushUnicodeBatch(int[] keysyms, int count, String batchText) {
-    if (count <= 0) return;
-
-    int startOffset = unicodeKeycodeCursor;
-    if (startOffset + count > UNICODE_KEYCODE_POOL_SIZE) {
-      startOffset = 0;
-    }
-    int firstCode = UNICODE_KEYCODE_START + startOffset;
-    unicodeKeycodeCursor = (startOffset + count) % UNICODE_KEYCODE_POOL_SIZE;
-
-    final int targetGen;
-    XClient targetClient = null;
-    try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
-      Window focused = windowManager.getFocusedWindow();
-      if (focused != null && focused != windowManager.rootWindow) {
-        targetClient = focused.getPrimaryClient();
-      }
-      synchronized (mappingAckLock) {
-        mappingAckTargetClient = targetClient;
-        targetGen = ++mappingNotifyGen;
-      }
-      for (int i = 0; i < count; i++) {
-        byte kc = (byte) (firstCode + i);
-        keyboard.setKeysyms(kc, keysyms[i], keysyms[i]);
-      }
-      inputDeviceManager.sendKeyboardMappingNotify((byte) firstCode, count);
-    }
-
-    if (targetClient != null) {
-      // Wait specifically for the focused game client (not idle background explorer.exe) to
-      // acknowledge MappingNotify via GetKeyboardMapping so 10-20 FPS games never drop characters.
-      boolean acked;
-      long deadline = System.nanoTime() + MAPPING_NOTIFY_ACK_TIMEOUT_MS * 1_000_000L;
-      synchronized (mappingAckLock) {
-        while (mappingAckGen < targetGen) {
-          long remainNs = deadline - System.nanoTime();
-          if (remainNs <= 0L) break;
-          try {
-            mappingAckLock.wait(remainNs / 1_000_000L, (int) (remainNs % 1_000_000L));
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
-          }
-        }
-        acked = mappingAckGen >= targetGen;
-      }
-
-      if (!acked) {
-        Log.w("XServer", "MappingNotify not acknowledged by focused client within "
-            + MAPPING_NOTIFY_ACK_TIMEOUT_MS + "ms; falling back to clipboard paste");
-        pasteTextBlocking(hostContext, batchText);
-        return;
-      }
-      sleepQuietly(MAPPING_NOTIFY_POST_ACK_MS);
-    } else {
-      sleepQuietly(MAPPING_NOTIFY_NO_CLIENT_SETTLE_MS);
-    }
-
-    releaseStuckModifiers(true);
-
-    for (int i = 0; i < count; i++) {
-      byte kc = (byte) (firstCode + i);
-      int ks = keysyms[i];
-      try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
-        keyboard.setKeyPress(kc, ks);
-      }
-      sleepQuietly(UNICODE_KEY_HOLD_MS);
-      try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
-        keyboard.setKeyRelease(kc);
-      }
-      if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
-      if (i + 1 < count) {
-        sleepQuietly(UNICODE_KEY_GAP_MS);
-      }
-    }
   }
 
   private static void sleepQuietly(long ms) {

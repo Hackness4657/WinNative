@@ -26,7 +26,10 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
     if (selection.owner != null
         && selection.client != null
         && (owner == null || selection.client != client)) {
-      selection.client.sendEvent(new SelectionClear(timestamp, selection.owner, atom));
+      try {
+        selection.client.sendEvent(new SelectionClear(timestamp, selection.owner, atom));
+      } catch (Throwable ignored) {
+      }
     }
     selection.owner = owner;
     selection.client = owner != null ? client : null;
@@ -52,22 +55,33 @@ public class SelectionManager implements XResourceManager.OnResourceLifecycleLis
       int timestamp) {
     Selection selection = getSelection(selectionAtom);
     if (selection.owner == null) {
-      requestorClient.sendEvent(
-          new SelectionNotify(timestamp, requestor, selectionAtom, targetAtom, 0));
+      if (requestorClient != null) {
+        requestorClient.sendEvent(
+            new SelectionNotify(timestamp, requestor, selectionAtom, targetAtom, 0));
+      }
       return;
     }
 
     if (selection.client == null) {
       int destProperty = propertyAtom != 0 ? propertyAtom : targetAtom;
       int resultProperty = writeHostClipboardProperty(requestor, targetAtom, destProperty);
-      requestorClient.sendEvent(
-          new SelectionNotify(timestamp, requestor, selectionAtom, targetAtom, resultProperty));
+      if (requestorClient != null) {
+        requestorClient.sendEvent(
+            new SelectionNotify(timestamp, requestor, selectionAtom, targetAtom, resultProperty));
+      }
       return;
     }
 
-    selection.client.sendEvent(
-        new SelectionRequest(
-            timestamp, selection.owner, requestor, selectionAtom, targetAtom, propertyAtom));
+    try {
+      selection.client.sendEvent(
+          new SelectionRequest(
+              timestamp, selection.owner, requestor, selectionAtom, targetAtom, propertyAtom));
+    } catch (Throwable ignored) {
+      if (requestorClient != null) {
+        requestorClient.sendEvent(
+            new SelectionNotify(timestamp, requestor, selectionAtom, targetAtom, 0));
+      }
+    }
   }
 
   private int writeHostClipboardProperty(Window requestor, int targetAtom, int destProperty) {
