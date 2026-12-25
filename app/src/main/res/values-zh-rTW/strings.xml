@@ -3051,5 +3051,12 @@
     <string name="zhuyin_bar_game_backspace_desc">刪除遊戲文字欄中的字（長按連刪）</string>
     <string name="zhuyin_bar_game_delete">後刪</string>
     <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="directaudio_unavailable">此 Wine 版本不支援 DirectAudio，改用 PulseAudio</string>
+    <string name="preloader_launch_failed">啟動失敗：%1$s</string>
+    <string name="containers_gamescope_section">GameScope</string>
+    <string name="linux_steam_library_preferred">WinNative</string>
+    <string name="display_server_x11">X11</string>
+    <string name="display_server_wayland">Wayland</string>
+    <string name="gamescope_proton_default">WN Proton Experimental</string>
 </resources>
 
