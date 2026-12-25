@@ -1766,10 +1766,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 xServerView.getRenderer().setFpsLimit(runtimeFpsLimit);
             }
             if (waylandSession != null) waylandSession.setFpsLimit(runtimeFpsLimit);
-            if (shortcut != null) {
-                shortcut.putExtra("fpsLimit", String.valueOf(runtimeFpsLimit));
-                shortcut.saveData();
-            }
+            persistFpsLimit();
             applyPreferredRefreshRate();
         }
 
@@ -1781,6 +1778,17 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         // Sync the in-drawer slider ceiling, but only if the drawer was opened (otherwise the next open rebuilds state fresh).
         if (maxChanged && drawerStateHolder != null) {
             renderDrawerMenu();
+        }
+    }
+
+    private void persistFpsLimit() {
+        String value = runtimeFpsLimit > 0 ? String.valueOf(runtimeFpsLimit) : null;
+        if (shortcut != null) {
+            shortcut.putExtra("fpsLimit", value);
+            shortcut.saveData();
+        } else if (container != null) {
+            container.putExtra("fpsLimit", value);
+            container.saveData();
         }
     }
 
@@ -2747,7 +2755,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             } catch (Exception e) {}
         }
 
-        String controlsProfile = shortcut != null ? shortcut.getExtra("controlsProfile", "") : "";
+        String controlsProfile = shortcut != null
+                ? shortcut.getExtra("controlsProfile", "")
+                : (container != null ? container.getExtra("controlsProfile", "") : "");
 
         Runnable runnable = () -> {
             setupUI();
@@ -5995,10 +6005,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         }
                         if (waylandSession != null) waylandSession.setFpsLimit(runtimeFpsLimit);
                         applyPreferredRefreshRate();
-                        if (shortcut != null) {
-                            shortcut.putExtra("fpsLimit", runtimeFpsLimit > 0 ? String.valueOf(runtimeFpsLimit) : null);
-                            shortcut.saveData();
-                        }
+                        persistFpsLimit();
                         renderDrawerMenu();
                     }
 
@@ -6586,6 +6593,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                             shortcut.putExtra("simTouchScreen", mode == 1 ? "1" : "0");
                             shortcut.putExtra("rtsGestures", "0");
                             shortcut.saveData();
+                        } else if (container != null) {
+                            container.putExtra("screenTouchMode", String.valueOf(mode));
+                            container.putExtra("simTouchScreen", mode == 1 ? "1" : "0");
+                            container.putExtra("rtsGestures", "0");
+                            container.saveData();
                         }
                         renderDrawerMenu();
                     }
@@ -6605,6 +6617,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                             shortcut.putExtra("screenTouchMode", "0");
                             shortcut.putExtra("simTouchScreen", "0");
                             shortcut.saveData();
+                        } else if (container != null) {
+                            container.putExtra("rtsGestures", enabled ? "1" : "0");
+                            container.putExtra("screenTouchMode", "0");
+                            container.putExtra("simTouchScreen", "0");
+                            container.saveData();
                         }
                         renderDrawerMenu();
                     }
@@ -6616,6 +6633,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         GestureProfile p = profiles.get(index);
                         currentGestureProfileId = p.id;
                         if (touchpadView != null) touchpadView.setGestureConfig(p.getConfigJson());
+                        String idStr = p.id > 0 ? String.valueOf(p.id) : null;
+                        if (shortcut != null) {
+                            shortcut.putExtra("gestureProfileId", idStr);
+                            shortcut.saveData();
+                        } else if (container != null) {
+                            container.putExtra("gestureProfileId", idStr);
+                            container.saveData();
+                        }
                         renderDrawerMenu();
                     }
 
@@ -9799,22 +9824,26 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String containerSwapRB = container != null ? container.getExtra("swapRB", "0") : "0";
         renderer.setSwapRB("1".equals(getShortcutSetting("swapRB", containerSwapRB)));
 
+        String savedFpsLimit = shortcut != null
+                ? shortcut.getExtra("fpsLimit", "0")
+                : (container != null ? container.getExtra("fpsLimit", "0") : "0");
+        runtimeFpsLimit = Math.max(0, parseSettingInt(savedFpsLimit, 0));
+        int startupMaxRate = RefreshRateUtils.getMaxSupportedRefreshRate(this);
+        if (runtimeFpsLimit > 0 && startupMaxRate > 0 && runtimeFpsLimit > startupMaxRate) {
+            runtimeFpsLimit = startupMaxRate;
+        }
+        renderer.setFpsLimit(runtimeFpsLimit);
+
         applyFrameGenerationSettings(renderer, container);
         applyDisFrameGenerationSettings(renderer, container);
         applyPerformanceTuningLive();
+        if (runtimeFpsLimit > 0 && !frameGenEnabled) {
+            applyPreferredRefreshRate();
+        }
 
         if (shortcut != null || (bootExePath != null && !bootExePath.isEmpty())) {
             renderer.setUnviewableWMClasses("explorer.exe");
         }
-        if (shortcut != null) {
-            String savedFpsLimit = shortcut.getExtra("fpsLimit", "0");
-            try {
-                runtimeFpsLimit = Integer.parseInt(savedFpsLimit);
-            } catch (NumberFormatException e) {
-                runtimeFpsLimit = 0;
-            }
-        }
-        renderer.setFpsLimit(runtimeFpsLimit);
 
         applyScreenEffects();
         xServer.setRenderer(renderer);
@@ -9911,24 +9940,34 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         startFullscreenStretched = "1".equals(getShortcutSetting("fullscreenStretched",
                 container != null && container.isFullscreenStretched() ? "1" : "0"));
 
-        if (shortcut != null) {
-            String controlsProfile = shortcut.getExtra("controlsProfile");
-            if (!controlsProfile.isEmpty()) {
-                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
+        String savedControlsProfile = shortcut != null
+                ? shortcut.getExtra("controlsProfile", "")
+                : (container != null ? container.getExtra("controlsProfile", "") : "");
+        if (!savedControlsProfile.isEmpty()) {
+            try {
+                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(savedControlsProfile));
                 if (profile != null) showInputControls(profile);
-            }
+            } catch (NumberFormatException ignored) {}
+        }
 
-            String simTouchScreen = shortcut.getExtra("simTouchScreen");
+        if (shortcut != null || container != null) {
+            String simTouchScreen = shortcut != null
+                    ? shortcut.getExtra("simTouchScreen")
+                    : container.getExtra("simTouchScreen", "");
             // A Linux session is a desktop or the Steam client: a tap is a click where it lands
             // unless the entry says otherwise.
             int touchModeFallback = simTouchScreen.equals("1") || gamescopeMode ? 1 : 0;
-            screenTouchMode = parseSettingInt(
-                    shortcut.getExtra("screenTouchMode", String.valueOf(touchModeFallback)),
-                    touchModeFallback);
+            String rawTouchMode = shortcut != null
+                    ? shortcut.getExtra("screenTouchMode", String.valueOf(touchModeFallback))
+                    : container.getExtra("screenTouchMode", String.valueOf(touchModeFallback));
+            screenTouchMode = parseSettingInt(rawTouchMode, touchModeFallback);
             if (screenTouchMode < 0 || screenTouchMode > 2) screenTouchMode = touchModeFallback;
             touchpadView.setScreenTouchMode(screenTouchMode);
             if (winHandler != null) winHandler.setScreenTouchStickActive(screenTouchMode == 2);
-            rtsGesturesEnabled = shortcut.getExtra("rtsGestures", "0").equals("1");
+            String rawRts = shortcut != null
+                    ? shortcut.getExtra("rtsGestures", "0")
+                    : container.getExtra("rtsGestures", "0");
+            rtsGesturesEnabled = "1".equals(rawRts);
             touchpadView.setRtsGesturesEnabled(rtsGesturesEnabled);
         } else if (gamescopeMode) {
             screenTouchMode = 1;
@@ -10535,11 +10574,17 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void persistSelectedProfile(ControlsProfile profile) {
-        if (shortcut == null) return;
         String newVal = profile != null ? String.valueOf(profile.id) : "";
-        if (!newVal.equals(shortcut.getExtra("controlsProfile", ""))) {
-            shortcut.putExtra("controlsProfile", newVal.isEmpty() ? null : newVal);
-            shortcut.saveData();
+        if (shortcut != null) {
+            if (!newVal.equals(shortcut.getExtra("controlsProfile", ""))) {
+                shortcut.putExtra("controlsProfile", newVal.isEmpty() ? null : newVal);
+                shortcut.saveData();
+            }
+        } else if (container != null) {
+            if (!newVal.equals(container.getExtra("controlsProfile", ""))) {
+                container.putExtra("controlsProfile", newVal.isEmpty() ? null : newVal);
+                container.saveData();
+            }
         }
     }
 
@@ -10580,12 +10625,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private int selectedGestureProfileId() {
         if (currentGestureProfileId != 0) return currentGestureProfileId;
         int id = 0;
-        if (shortcut != null) {
-            try {
-                id = Integer.parseInt(shortcut.getExtra("gestureProfileId", "0"));
-            } catch (NumberFormatException e) {
-                id = 0;
-            }
+        String rawId = shortcut != null
+                ? shortcut.getExtra("gestureProfileId", "0")
+                : (container != null ? container.getExtra("gestureProfileId", "0") : "0");
+        try {
+            id = Integer.parseInt(rawId);
+        } catch (NumberFormatException e) {
+            id = 0;
         }
         if (id != 0) return id;
         GestureProfile def = gestureProfileManager != null ? gestureProfileManager.getDefaultProfile() : null;
@@ -10609,8 +10655,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private ControlsProfile resolvePreferredStartupProfile() {
-        if (shortcut == null) return null;
-        String cp = shortcut.getExtra("controlsProfile", "");
+        String cp = shortcut != null
+                ? shortcut.getExtra("controlsProfile", "")
+                : (container != null ? container.getExtra("controlsProfile", "") : "");
         if (cp.isEmpty()) return null;
         ControlsProfile selectedProfile;
         try {

@@ -49,8 +49,6 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
         android:enableOnBackInvokedCallback="true"
-        android:appCategory="game"
-        android:isGame="true"
         android:allowBackup="false"
         android:allowAudioPlaybackCapture="true"
         android:hardwareAccelerated="true"
