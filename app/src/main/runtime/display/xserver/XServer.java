@@ -383,11 +383,13 @@ public class XServer {
 
   private static final int UNICODE_KEYCODE_START = 140;
   private static final int UNICODE_KEYCODE_POOL_SIZE = 96;
-  private static final int UNICODE_BATCH_LIMIT = 32;
-  private static final long MAPPING_NOTIFY_ACK_TIMEOUT_MS = 140L;
-  private static final long MAPPING_NOTIFY_POST_ACK_MS = 10L;
-  private static final long UNICODE_KEY_HOLD_MS = 8L;
-  private static final long CLIPBOARD_PASTE_DELAY_MS = 45L;
+  private static final int UNICODE_BATCH_LIMIT = 80;
+  private static final long MAPPING_NOTIFY_ACK_TIMEOUT_MS = 250L;
+  private static final long MAPPING_NOTIFY_POST_ACK_MS = 25L;
+  private static final long MAPPING_NOTIFY_NO_CLIENT_SETTLE_MS = 90L;
+  private static final long UNICODE_KEY_HOLD_MS = 10L;
+  private static final long UNICODE_KEY_GAP_MS = 4L;
+  private static final long CLIPBOARD_PASTE_DELAY_MS = 50L;
 
   private final java.util.concurrent.ExecutorService textInputExecutor =
       java.util.concurrent.Executors.newSingleThreadExecutor(
@@ -399,6 +401,7 @@ public class XServer {
   private final Object mappingAckLock = new Object();
   private int mappingNotifyGen = 0;
   private int mappingAckGen = 0;
+  private XClient mappingAckTargetClient = null;
   private int unicodeKeycodeCursor = 0;
   private volatile android.content.Context hostContext;
 
@@ -406,10 +409,13 @@ public class XServer {
     this.hostContext = context != null ? context.getApplicationContext() : null;
   }
 
-  public void onKeyboardMappingRead() {
+  public void onKeyboardMappingRead(XClient client) {
+    if (client == null) return;
     synchronized (mappingAckLock) {
-      mappingAckGen = mappingNotifyGen;
-      mappingAckLock.notifyAll();
+      if (mappingAckTargetClient != null && client == mappingAckTargetClient) {
+        mappingAckGen = mappingNotifyGen;
+        mappingAckLock.notifyAll();
+      }
     }
   }
 
@@ -503,15 +509,20 @@ public class XServer {
   private void pasteTextBlocking(android.content.Context context, String text) {
     if (text == null || text.isEmpty()) return;
     if (context != null) {
-      try {
-        android.content.ClipboardManager cm =
-            (android.content.ClipboardManager)
-                context.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-          cm.setPrimaryClip(android.content.ClipData.newPlainText("WinNative", text));
-        }
-      } catch (Exception ignored) {
-      }
+      final android.content.Context appCtx = context.getApplicationContext();
+      new android.os.Handler(android.os.Looper.getMainLooper())
+          .post(
+              () -> {
+                try {
+                  android.content.ClipboardManager cm =
+                      (android.content.ClipboardManager)
+                          appCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                  if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("WinNative", text));
+                  }
+                } catch (Exception ignored) {
+                }
+              });
     }
     setHostClipboardText(text);
     sleepQuietly(CLIPBOARD_PASTE_DELAY_MS);
@@ -638,11 +649,16 @@ public class XServer {
     unicodeKeycodeCursor = (startOffset + count) % UNICODE_KEYCODE_POOL_SIZE;
 
     final int targetGen;
-    synchronized (mappingAckLock) {
-      targetGen = ++mappingNotifyGen;
-    }
-
+    XClient targetClient = null;
     try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+      Window focused = windowManager.getFocusedWindow();
+      if (focused != null && focused != windowManager.rootWindow) {
+        targetClient = focused.getPrimaryClient();
+      }
+      synchronized (mappingAckLock) {
+        mappingAckTargetClient = targetClient;
+        targetGen = ++mappingNotifyGen;
+      }
       for (int i = 0; i < count; i++) {
         byte kc = (byte) (firstCode + i);
         keyboard.setKeysyms(kc, keysyms[i], keysyms[i]);
@@ -650,32 +666,36 @@ public class XServer {
       inputDeviceManager.sendKeyboardMappingNotify((byte) firstCode, count);
     }
 
-    // Wait for winex11.drv to actually acknowledge MappingNotify via GetKeyboardMapping rather
-    // than guessing a fixed 35ms sleep (which fails whenever the game drops to 15-20 FPS).
-    boolean acked;
-    long deadline = System.nanoTime() + MAPPING_NOTIFY_ACK_TIMEOUT_MS * 1_000_000L;
-    synchronized (mappingAckLock) {
-      while (mappingAckGen < targetGen) {
-        long remainNs = deadline - System.nanoTime();
-        if (remainNs <= 0L) break;
-        try {
-          mappingAckLock.wait(remainNs / 1_000_000L, (int) (remainNs % 1_000_000L));
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          return;
+    if (targetClient != null) {
+      // Wait specifically for the focused game client (not idle background explorer.exe) to
+      // acknowledge MappingNotify via GetKeyboardMapping so 10-20 FPS games never drop characters.
+      boolean acked;
+      long deadline = System.nanoTime() + MAPPING_NOTIFY_ACK_TIMEOUT_MS * 1_000_000L;
+      synchronized (mappingAckLock) {
+        while (mappingAckGen < targetGen) {
+          long remainNs = deadline - System.nanoTime();
+          if (remainNs <= 0L) break;
+          try {
+            mappingAckLock.wait(remainNs / 1_000_000L, (int) (remainNs % 1_000_000L));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+          }
         }
+        acked = mappingAckGen >= targetGen;
       }
-      acked = mappingAckGen >= targetGen;
+
+      if (!acked) {
+        Log.w("XServer", "MappingNotify not acknowledged by focused client within "
+            + MAPPING_NOTIFY_ACK_TIMEOUT_MS + "ms; falling back to clipboard paste");
+        pasteTextBlocking(hostContext, batchText);
+        return;
+      }
+      sleepQuietly(MAPPING_NOTIFY_POST_ACK_MS);
+    } else {
+      sleepQuietly(MAPPING_NOTIFY_NO_CLIENT_SETTLE_MS);
     }
 
-    if (!acked) {
-      Log.w("XServer", "MappingNotify not acknowledged within "
-          + MAPPING_NOTIFY_ACK_TIMEOUT_MS + "ms; falling back to clipboard paste");
-      pasteTextBlocking(hostContext, batchText);
-      return;
-    }
-
-    sleepQuietly(MAPPING_NOTIFY_POST_ACK_MS);
     releaseStuckModifiers(true);
 
     for (int i = 0; i < count; i++) {
@@ -689,6 +709,9 @@ public class XServer {
         keyboard.setKeyRelease(kc);
       }
       if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+      if (i + 1 < count) {
+        sleepQuietly(UNICODE_KEY_GAP_MS);
+      }
     }
   }
 

@@ -312,6 +312,19 @@ public class Window extends XResource {
     }
   }
 
+  public XClient getPrimaryClient() {
+    if (originClient != null) return originClient;
+    for (EventListener eventListener : eventListeners) {
+      if (eventListener.client != null && eventListener.isInterestedIn(Event.KEY_PRESS)) {
+        return eventListener.client;
+      }
+    }
+    for (EventListener eventListener : eventListeners) {
+      if (eventListener.client != null) return eventListener.client;
+    }
+    return null;
+  }
+
   public boolean containsPoint(short rootX, short rootY) {
     short[] localPoint = rootPointToLocal(rootX, rootY);
     return localPoint[0] >= 0

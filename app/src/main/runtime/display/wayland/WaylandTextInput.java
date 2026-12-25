@@ -148,12 +148,12 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         });
     }
 
-    private String liveAsciiComposing = "";
-    private String bufferedNonAsciiComposing;
+    private String liveEchoedComposing = "";
+    private String bufferedPhoneticComposing;
 
     private void resetComposingState() {
-        liveAsciiComposing = "";
-        bufferedNonAsciiComposing = null;
+        liveEchoedComposing = "";
+        bufferedPhoneticComposing = null;
     }
 
     private void deliverToGuest(String text) {
@@ -167,20 +167,31 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         }
     }
 
-    private static boolean isPurePrintableAscii(String s) {
-        if (s == null || s.isEmpty()) return false;
+    private static boolean isPhoneticComposingChar(char ch) {
+        return (ch >= 0x3105 && ch <= 0x312F)
+                || (ch >= 0x31A0 && ch <= 0x31BF)
+                || ch == 0x02D9 || ch == 0x02CA || ch == 0x02C7 || ch == 0x02CB
+                || (ch >= 0x1100 && ch <= 0x11FF)
+                || (ch >= 0x3130 && ch <= 0x318F);
+    }
+
+    private static int firstPhoneticIndex(String s) {
         for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c < 0x20 || c > 0x7E) return false;
+            if (isPhoneticComposingChar(s.charAt(i))) return i;
         }
-        return true;
+        return -1;
     }
 
     private static int commonPrefixLength(String a, String b) {
         int max = Math.min(a.length(), b.length());
         int i = 0;
         while (i < max && a.charAt(i) == b.charAt(i)) i++;
+        if (i > 0 && i < a.length() && Character.isLowSurrogate(a.charAt(i))) i--;
         return i;
+    }
+
+    private static int codePointCount(String s, int start, int end) {
+        return start >= end ? 0 : Character.codePointCount(s, start, end);
     }
 
     /** What the IME types goes to the guest as text; keys it sends go the wl_keyboard way. */
@@ -190,9 +201,9 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
             resetComposingState();
         }
 
-        private void applyLiveAsciiDiff(String prev, String next) {
+        private void applyLiveDiff(String prev, String next) {
             int common = commonPrefixLength(prev, next);
-            int deleteCount = prev.length() - common;
+            int deleteCount = codePointCount(prev, common, prev.length());
             String toAppend = next.substring(common);
             if (deleteCount > 0) {
                 WaylandCompositor.textInputDelete(deleteCount, 0);
@@ -205,14 +216,14 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
             String str = text == null ? "" : text.toString();
-            bufferedNonAsciiComposing = null;
-            if (!liveAsciiComposing.isEmpty()) {
-                String prev = liveAsciiComposing;
-                liveAsciiComposing = "";
+            bufferedPhoneticComposing = null;
+            if (!liveEchoedComposing.isEmpty()) {
+                String prev = liveEchoedComposing;
+                liveEchoedComposing = "";
                 if (str.isEmpty()) {
-                    WaylandCompositor.textInputDelete(prev.length(), 0);
+                    WaylandCompositor.textInputDelete(codePointCount(prev, 0, prev.length()), 0);
                 } else {
-                    applyLiveAsciiDiff(prev, str);
+                    applyLiveDiff(prev, str);
                 }
             } else if (!str.isEmpty()) {
                 deliverToGuest(str);
@@ -226,32 +237,25 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         public boolean setComposingText(CharSequence text, int newCursorPosition) {
             String str = text == null ? "" : text.toString();
             if (str.isEmpty()) {
-                if (bufferedNonAsciiComposing != null) {
-                    bufferedNonAsciiComposing = null;
+                if (bufferedPhoneticComposing != null) {
+                    bufferedPhoneticComposing = null;
                     if (textActive) WaylandCompositor.textInputPreedit("", 0);
                 }
-                if (!liveAsciiComposing.isEmpty()) {
-                    int deleteCount = liveAsciiComposing.length();
-                    liveAsciiComposing = "";
+                if (!liveEchoedComposing.isEmpty()) {
+                    int deleteCount = codePointCount(liveEchoedComposing, 0, liveEchoedComposing.length());
+                    liveEchoedComposing = "";
                     WaylandCompositor.textInputDelete(deleteCount, 0);
                 }
                 return true;
             }
-            if (isPurePrintableAscii(str)) {
-                if (bufferedNonAsciiComposing != null) {
-                    bufferedNonAsciiComposing = null;
-                    if (textActive) WaylandCompositor.textInputPreedit("", 0);
-                }
-                applyLiveAsciiDiff(liveAsciiComposing, str);
-                liveAsciiComposing = str;
-            } else {
-                if (!liveAsciiComposing.isEmpty()) {
-                    int deleteCount = liveAsciiComposing.length();
-                    liveAsciiComposing = "";
-                    WaylandCompositor.textInputDelete(deleteCount, 0);
-                }
-                bufferedNonAsciiComposing = str;
-                if (textActive) WaylandCompositor.textInputPreedit(str, -1);
+            int phoneticAt = firstPhoneticIndex(str);
+            String stablePrefix = phoneticAt < 0 ? str : str.substring(0, phoneticAt);
+            String phoneticTail = phoneticAt < 0 ? null : str.substring(phoneticAt);
+            applyLiveDiff(liveEchoedComposing, stablePrefix);
+            liveEchoedComposing = stablePrefix;
+            bufferedPhoneticComposing = phoneticTail;
+            if (textActive) {
+                WaylandCompositor.textInputPreedit(phoneticTail != null ? phoneticTail : "", -1);
             }
             return true;
         }
@@ -261,13 +265,11 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean finishComposingText() {
-            // Pure-ASCII composing text was already live-echoed; do not re-send it.
-            liveAsciiComposing = "";
-            String pending = bufferedNonAsciiComposing;
-            bufferedNonAsciiComposing = null;
-            if (pending != null && !pending.isEmpty()) {
-                deliverToGuest(pending);
-            } else if (pending != null && textActive) {
+            // Non-phonetic composing text was already live-echoed; clear any unfinished phonetic tail.
+            liveEchoedComposing = "";
+            boolean hadPhonetic = bufferedPhoneticComposing != null;
+            bufferedPhoneticComposing = null;
+            if (hadPhonetic && textActive) {
                 WaylandCompositor.textInputPreedit("", 0);
             }
             return true;
@@ -275,14 +277,18 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-            bufferedNonAsciiComposing = null;
+            bufferedPhoneticComposing = null;
             int before = Math.max(0, Math.min(beforeLength, 64));
             int after = Math.max(0, Math.min(afterLength, 64));
-            if (before > 0 && !liveAsciiComposing.isEmpty()) {
-                liveAsciiComposing =
-                        before >= liveAsciiComposing.length()
+            if (before > 0 && !liveEchoedComposing.isEmpty()) {
+                int cpTotal = codePointCount(liveEchoedComposing, 0, liveEchoedComposing.length());
+                liveEchoedComposing =
+                        before >= cpTotal
                                 ? ""
-                                : liveAsciiComposing.substring(0, liveAsciiComposing.length() - before);
+                                : liveEchoedComposing.substring(
+                                        0,
+                                        Character.offsetByCodePoints(
+                                                liveEchoedComposing, liveEchoedComposing.length(), -before));
             }
             WaylandCompositor.textInputDelete(before, after);
             return true;
@@ -298,10 +304,13 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
             if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
                 int code = event.getKeyCode();
                 if (code == KeyEvent.KEYCODE_DEL) {
-                    if (!liveAsciiComposing.isEmpty()) {
-                        liveAsciiComposing = liveAsciiComposing.substring(0, liveAsciiComposing.length() - 1);
+                    if (bufferedPhoneticComposing != null && !bufferedPhoneticComposing.isEmpty()) {
+                        bufferedPhoneticComposing = null;
+                    } else if (!liveEchoedComposing.isEmpty()) {
+                        int newEnd = Character.offsetByCodePoints(
+                                liveEchoedComposing, liveEchoedComposing.length(), -1);
+                        liveEchoedComposing = liveEchoedComposing.substring(0, newEnd);
                     }
-                    bufferedNonAsciiComposing = null;
                 } else if (code == KeyEvent.KEYCODE_ENTER
                         || code == KeyEvent.KEYCODE_NUMPAD_ENTER
                         || code == KeyEvent.KEYCODE_SPACE
