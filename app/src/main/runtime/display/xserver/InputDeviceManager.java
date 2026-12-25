@@ -317,9 +317,8 @@ public class InputDeviceManager
   }
 
   public void sendKeyboardMappingNotify(byte firstKeycode, int count) {
-    Window focusedWindow = xServer.windowManager.getFocusedWindow();
-    if (focusedWindow == null) return;
-    focusedWindow.sendEvent(new MappingNotify(MappingNotify.Request.KEYBOARD, firstKeycode, count));
+    xServer.windowManager.broadcastEvent(
+        new MappingNotify(MappingNotify.Request.KEYBOARD, firstKeycode, count));
   }
 
   @Override

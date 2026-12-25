@@ -186,6 +186,10 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **修正 LSFG 4.0 原生 18–20 FPS 旋轉視角角色頻閃 + 修正遊戲輸入欄轉為「英」狀態後中文無法輸入問題（custom17）**：
+            1. **LSFG 4.0 雙模式靜止前景與邊緣穩定器（`lsfg4_edge.comp` / `.vkpipe.v3`）**：針對原生 18–20 FPS（每幀 50–68 ms）旋轉視角時大位移背景光流滲透覆蓋中央主角衣服／頭髮造成 18–20 Hz 頻閃的問題，於既有高對比邊緣保護之外新增 `±2px / ±5px` 8 鄰域時間穩定性前景保護（動態背景像素仍直接早退不佔頻寬），顯著抑制低原生幀率下的中央角色頻閃。
+            2. **修正 X11 低幀率（18–20 FPS）與焦點／修飾鍵導致中文直送失效**：將 `MappingNotify` 改為依 X11 規範廣播至所有連線客戶端，並以真實 `GetKeyboardMapping` 握手取代原本固定 `35 ms` 盲等（最長等 `140 ms`，若 `winex11` 未回應則自動切換剪貼簿 `Ctrl+V` 貼上），同時於送出 Unicode 與 `Ctrl+V` 前清除卡住的 `Shift / Ctrl / Alt` 修飾鍵並修正 `syntheticShiftDown` 殘留。
+            3. **修正 Wayland 遊戲欄位轉為「英」停用 `zwp_text_input_v3` 後中文輸入失效**：當遊戲關閉 Wayland 文字輸入（顯示 `[英]` 指標）時，保留手動開啟的三星鍵盤輸入連線並自動將非 ASCII（繁體中文）無縫切換至佇列化的 Wayland 剪貼簿 `Ctrl+V` 貼上（含 `+Enter` 嚴格串行化），純英文則直走 `wl_keyboard`，不再發生無論三星鍵盤或系統注音浮動列皆無法送出中文的狀況。
           - **LSFG 4.0（含共用 LSFG 3.1 合成層）深度頻寬、流暢度與穩定性重構（專為 XREAL Aura / Z Fold 7 / Adreno 7xx 共享記憶體頻寬優化，custom16）**：
             1. **根治補幀畫面閃爍、跳動與 UBWC 錯亂（WAR 資料競爭修正）**：將 `vk_renderer.c` 與 `fg_present.c` 的補幀合成目標全面改為依 `FRAMES_IN_FLIGHT` 雙緩衝隔離（`VKR_LSFG_MAX_TARGETS` / `LSFG_MAX_TARGETS` 擴充至 `12`），並補齊 LSFG 4.0 與 LSFG 3.1 目標寫入前的 `TRANSFER / FRAGMENT / COLOR_ATTACHMENT -> COMPUTE` 同步屏障，徹底避免 Frame N+1 覆寫正在 blit 或 SGSR1 升頻中的 Frame N 畫面。
             2. **Shared-Memory `16×16` Tiled Pyramid + 零冗餘全解析度複製（`lsfg4_pyramid.comp`）**：取代原本 DXBC `32×32`（1024-thread）Pass 401，直接由歷史影格紋理建構 `level0..level6` 並改以 `flow.divided(64, 64)` 派發，完全省去 2 張全解析度 `originals` 顯存與每幀 100% 的全解析度 DRAM 寫入，派發工作群組數在 50% Flow 下最多降為 1/4。

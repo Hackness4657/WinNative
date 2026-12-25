@@ -55,7 +55,7 @@ std::string MakePipelineCachePath(const char* cache_path, const VkPhysicalDevice
                                   bool mixed_fp16) {
     if (!cache_path || !*cache_path) return {};
     char suffix[96];
-    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v2.%04x_%04x_%u_%s.bin",
+    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v3.%04x_%04x_%u_%s.bin",
                   static_cast<unsigned>(props.vendorID),
                   static_cast<unsigned>(props.deviceID),
                   static_cast<unsigned>(props.driverVersion),

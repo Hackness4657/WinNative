@@ -54,6 +54,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
     private boolean autoShown;         // we opened the keyboard ourselves
     private boolean userForced;        // the app's keyboard toggle opened it
     private View focusBefore;          // who had focus before we took it for the IME
+    private java.util.function.Consumer<String> fallbackTextDeliverer;
 
     public WaylandTextInput(Activity activity, SurfaceInputView view) {
         this.activity = activity;
@@ -66,10 +67,16 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         view.setFocusableInTouchMode(false);
     }
 
+    public boolean isTextActive() { return textActive; }
+
+    public void setFallbackTextDeliverer(java.util.function.Consumer<String> deliverer) {
+        this.fallbackTextDeliverer = deliverer;
+    }
+
     /** IME text mode: active when a program has both enabled text input AND placed a caret, OR
-     *  when the user explicitly toggled the soft keyboard while a program accepts text input
-     *  (e.g. Proton 11 winewayland.drv game text fields that omit caret rects). */
-    boolean textMode() { return textActive && (caretKnown || userForced); }
+     *  whenever the user explicitly toggled the soft keyboard (even if the game turned off
+     *  zwp_text_input_v3, e.g. FF14's English indicator, so non-ASCII can fall back to paste). */
+    boolean textMode() { return userForced || (textActive && caretKnown); }
 
     public void start() { WaylandCompositor.setTextInputListener(this); }
 
@@ -149,6 +156,17 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         bufferedNonAsciiComposing = null;
     }
 
+    private void deliverToGuest(String text) {
+        if (text == null || text.isEmpty()) return;
+        if (textActive) {
+            WaylandCompositor.textInputCommit(text);
+        } else if (fallbackTextDeliverer != null) {
+            fallbackTextDeliverer.accept(text);
+        } else {
+            WaylandCompositor.textInputCommit(text);
+        }
+    }
+
     private static boolean isPurePrintableAscii(String s) {
         if (s == null || s.isEmpty()) return false;
         for (int i = 0; i < s.length(); i++) {
@@ -180,7 +198,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
                 WaylandCompositor.textInputDelete(deleteCount, 0);
             }
             if (!toAppend.isEmpty()) {
-                WaylandCompositor.textInputCommit(toAppend);
+                deliverToGuest(toAppend);
             }
         }
 
@@ -197,8 +215,8 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
                     applyLiveAsciiDiff(prev, str);
                 }
             } else if (!str.isEmpty()) {
-                WaylandCompositor.textInputCommit(str);
-            } else {
+                deliverToGuest(str);
+            } else if (textActive) {
                 WaylandCompositor.textInputPreedit("", 0);
             }
             return true;
@@ -210,7 +228,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
             if (str.isEmpty()) {
                 if (bufferedNonAsciiComposing != null) {
                     bufferedNonAsciiComposing = null;
-                    WaylandCompositor.textInputPreedit("", 0);
+                    if (textActive) WaylandCompositor.textInputPreedit("", 0);
                 }
                 if (!liveAsciiComposing.isEmpty()) {
                     int deleteCount = liveAsciiComposing.length();
@@ -222,7 +240,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
             if (isPurePrintableAscii(str)) {
                 if (bufferedNonAsciiComposing != null) {
                     bufferedNonAsciiComposing = null;
-                    WaylandCompositor.textInputPreedit("", 0);
+                    if (textActive) WaylandCompositor.textInputPreedit("", 0);
                 }
                 applyLiveAsciiDiff(liveAsciiComposing, str);
                 liveAsciiComposing = str;
@@ -233,7 +251,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
                     WaylandCompositor.textInputDelete(deleteCount, 0);
                 }
                 bufferedNonAsciiComposing = str;
-                WaylandCompositor.textInputPreedit(str, -1);
+                if (textActive) WaylandCompositor.textInputPreedit(str, -1);
             }
             return true;
         }
@@ -243,13 +261,13 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean finishComposingText() {
-            // Pure-ASCII composing text was already live-echoed; do not re-commit it.
+            // Pure-ASCII composing text was already live-echoed; do not re-send it.
             liveAsciiComposing = "";
             String pending = bufferedNonAsciiComposing;
             bufferedNonAsciiComposing = null;
             if (pending != null && !pending.isEmpty()) {
-                WaylandCompositor.textInputCommit(pending);
-            } else if (pending != null) {
+                deliverToGuest(pending);
+            } else if (pending != null && textActive) {
                 WaylandCompositor.textInputPreedit("", 0);
             }
             return true;

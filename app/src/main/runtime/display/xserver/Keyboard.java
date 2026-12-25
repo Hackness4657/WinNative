@@ -330,6 +330,9 @@ public class Keyboard {
         if (shiftNeeded && !modifiersMask.isSet(getModifierFlag(XKeycode.KEY_SHIFT_L.id))) {
           syntheticShiftDown = true;
           xServer.injectKeyPress(XKeycode.KEY_SHIFT_L);
+        } else if (!shiftNeeded && syntheticShiftDown) {
+          syntheticShiftDown = false;
+          xServer.injectKeyRelease(XKeycode.KEY_SHIFT_L);
         }
         xServer.injectKeyPress(xKeycode, unicodeChar);
       } else if (action == KeyEvent.ACTION_UP) {
@@ -343,6 +346,13 @@ public class Keyboard {
       }
     }
     return true;
+  }
+
+  public void clearSyntheticShift() {
+    if (syntheticShiftDown) {
+      syntheticShiftDown = false;
+      setKeyRelease(XKeycode.KEY_SHIFT_L.id);
+    }
   }
 
   private static XKeycode[] createKeycodeMap() {

@@ -195,6 +195,7 @@ public final class WaylandSession {
         clipboard = new WaylandClipboardSync(activity);
         clipboard.start();
         textInput = new WaylandTextInput(activity, view);
+        textInput.setFallbackTextDeliverer(s -> commitText(s, false));
         textInput.start();
         Log.i(TAG, (fresh ? "session started" : "session reattached") + " (scale mode " + scaleMode + ")");
     }
@@ -241,6 +242,7 @@ public final class WaylandSession {
     /** The session is over: the guest has been terminated and the compositor resets for the next one. */
     public void end() {
         detach();
+        pasteExecutor.shutdownNow();
         if (sessionActive) {
             sessionActive = false;
             WaylandCompositor.nativeEndSession();
@@ -260,25 +262,100 @@ public final class WaylandSession {
         if (textInput != null) textInput.onUserToggledKeyboard();
     }
 
+    private final java.util.concurrent.ExecutorService pasteExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "WaylandTextPaste");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static boolean hasNonAscii(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > 0x7E) return true;
+        }
+        return false;
+    }
+
+    private static void sleepQuietly(long ms) {
+        if (ms <= 0L) return;
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Commits UTF-8 text directly to Proton 11's winewayland.drv via zwp_text_input_v3. */
     public void commitText(String text) {
-        if (text == null || text.isEmpty()) return;
-        WaylandCompositor.textInputCommit(text);
+        commitText(text, false);
+    }
+
+    /**
+     * Commits UTF-8 text to the Wayland guest. When the guest has disabled zwp_text_input_v3
+     * (e.g. FF14's English indicator mode), automatically falls back to serialized clipboard paste
+     * for non-ASCII text and wl_keyboard keystrokes for pure ASCII so Chinese is never dropped.
+     */
+    public void commitText(String text, boolean pressEnter) {
+        final boolean hasText = text != null && !text.isEmpty();
+        if (!hasText && !pressEnter) return;
+        if (textInput != null && textInput.isTextActive()) {
+            if (hasText) WaylandCompositor.textInputCommit(text);
+            if (pressEnter) {
+                long delayMs = hasText ? 25L : 0L;
+                main.postDelayed(() -> {
+                    WaylandCompositor.nativeSendKey(28, 1);
+                    main.postDelayed(() -> WaylandCompositor.nativeSendKey(28, 0), 20L);
+                }, delayMs);
+            }
+            return;
+        }
+        if (hasText && !hasNonAscii(text) && xServer != null) {
+            xServer.injectUnicodeText(pressEnter ? text + "\n" : text);
+            return;
+        }
+        pasteText(text, pressEnter);
     }
 
     /** Sets the Wayland clipboard to UTF-8 text and injects Ctrl+V into the Wayland guest. */
     public void pasteText(String text) {
-        if (text == null || text.isEmpty()) return;
-        WaylandCompositor.setClipboardText(text);
-        main.postDelayed(() -> {
-            // Linux evdev keycodes: KEY_LEFTCTRL = 29, KEY_V = 47
-            WaylandCompositor.nativeSendKey(29, 1);
-            WaylandCompositor.nativeSendKey(47, 1);
-            main.postDelayed(() -> {
-                WaylandCompositor.nativeSendKey(47, 0);
-                WaylandCompositor.nativeSendKey(29, 0);
-            }, 20);
-        }, 45);
+        pasteText(text, false);
+    }
+
+    /** Serialized Wayland clipboard paste + optional Enter so rapid sends never overwrite each other. */
+    public void pasteText(String text, boolean pressEnter) {
+        final boolean hasText = text != null && !text.isEmpty();
+        if (!hasText && !pressEnter) return;
+        if (pasteExecutor.isShutdown()) return;
+        try {
+            pasteExecutor.execute(() -> {
+                if (hasText) {
+                    WaylandCompositor.setClipboardText(text);
+                    sleepQuietly(45L);
+                    // Release potentially stuck Shift/Alt/Ctrl before Ctrl+V
+                    // Linux evdev: LSHIFT=42, RSHIFT=54, LALT=56, RALT=100, LCTRL=29, RCTRL=97, V=47
+                    WaylandCompositor.nativeSendKey(42, 0);
+                    WaylandCompositor.nativeSendKey(54, 0);
+                    WaylandCompositor.nativeSendKey(56, 0);
+                    WaylandCompositor.nativeSendKey(100, 0);
+                    WaylandCompositor.nativeSendKey(97, 0);
+                    WaylandCompositor.nativeSendKey(29, 1);
+                    sleepQuietly(10L);
+                    WaylandCompositor.nativeSendKey(47, 1);
+                    sleepQuietly(20L);
+                    WaylandCompositor.nativeSendKey(47, 0);
+                    WaylandCompositor.nativeSendKey(29, 0);
+                    sleepQuietly(25L);
+                }
+                if (pressEnter) {
+                    // Linux evdev: KEY_ENTER = 28
+                    WaylandCompositor.nativeSendKey(28, 1);
+                    sleepQuietly(20L);
+                    WaylandCompositor.nativeSendKey(28, 0);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
     }
 
     private volatile int userFpsLimit = 0;

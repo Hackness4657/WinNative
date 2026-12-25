@@ -521,4 +521,15 @@ public class WindowManager extends XResourceManager {
       }
     }
   }
+
+  public void broadcastEvent(com.winlator.cmod.runtime.display.xserver.events.Event event) {
+    java.util.IdentityHashMap<XClient, Boolean> clients = new java.util.IdentityHashMap<>();
+    for (int i = 0; i < windows.size(); i++) {
+      Window w = windows.valueAt(i);
+      if (w != null) w.collectClients(clients);
+    }
+    for (XClient client : clients.keySet()) {
+      client.sendEvent(event);
+    }
+  }
 }

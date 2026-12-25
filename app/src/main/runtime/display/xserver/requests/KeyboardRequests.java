@@ -35,6 +35,7 @@ public abstract class KeyboardRequests {
         outputStream.writeInt(idx >= 0 && idx < keysyms.length ? keysyms[idx] : 0);
       }
     }
+    client.xServer.onKeyboardMappingRead();
   }
 
   public static void getModifierMapping(

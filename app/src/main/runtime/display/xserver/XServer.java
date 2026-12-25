@@ -384,7 +384,8 @@ public class XServer {
   private static final int UNICODE_KEYCODE_START = 140;
   private static final int UNICODE_KEYCODE_POOL_SIZE = 96;
   private static final int UNICODE_BATCH_LIMIT = 32;
-  private static final long MAPPING_NOTIFY_SETTLE_MS = 35L;
+  private static final long MAPPING_NOTIFY_ACK_TIMEOUT_MS = 140L;
+  private static final long MAPPING_NOTIFY_POST_ACK_MS = 10L;
   private static final long UNICODE_KEY_HOLD_MS = 8L;
   private static final long CLIPBOARD_PASTE_DELAY_MS = 45L;
 
@@ -395,7 +396,22 @@ public class XServer {
             t.setDaemon(true);
             return t;
           });
+  private final Object mappingAckLock = new Object();
+  private int mappingNotifyGen = 0;
+  private int mappingAckGen = 0;
   private int unicodeKeycodeCursor = 0;
+  private volatile android.content.Context hostContext;
+
+  public void setHostContext(android.content.Context context) {
+    this.hostContext = context != null ? context.getApplicationContext() : null;
+  }
+
+  public void onKeyboardMappingRead() {
+    synchronized (mappingAckLock) {
+      mappingAckGen = mappingNotifyGen;
+      mappingAckLock.notifyAll();
+    }
+  }
 
   public void shutdownTextInput() {
     textInputExecutor.shutdownNow();
@@ -456,6 +472,36 @@ public class XServer {
    */
   public void pasteText(android.content.Context context, String text) {
     if (text == null || text.isEmpty() || textInputExecutor.isShutdown()) return;
+    final android.content.Context effectiveCtx = context != null ? context : hostContext;
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              pasteTextBlocking(effectiveCtx, text);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to paste text", t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
+  }
+
+  private void releaseStuckModifiers(boolean includeCtrl) {
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+      keyboard.clearSyntheticShift();
+      keyboard.setKeyRelease(XKeycode.KEY_SHIFT_L.id);
+      keyboard.setKeyRelease(XKeycode.KEY_SHIFT_R.id);
+      keyboard.setKeyRelease(XKeycode.KEY_ALT_L.id);
+      keyboard.setKeyRelease(XKeycode.KEY_ALT_R.id);
+      if (includeCtrl) {
+        keyboard.setKeyRelease(XKeycode.KEY_CTRL_L.id);
+        keyboard.setKeyRelease(XKeycode.KEY_CTRL_R.id);
+      }
+    }
+  }
+
+  private void pasteTextBlocking(android.content.Context context, String text) {
+    if (text == null || text.isEmpty()) return;
     if (context != null) {
       try {
         android.content.ClipboardManager cm =
@@ -468,44 +514,22 @@ public class XServer {
       }
     }
     setHostClipboardText(text);
-    try {
-      textInputExecutor.execute(
-          () -> {
-            try {
-              try {
-                Thread.sleep(CLIPBOARD_PASTE_DELAY_MS);
-              } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-              }
-              injectKeyPress(XKeycode.KEY_CTRL_L);
-              try {
-                Thread.sleep(10L);
-              } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                injectKeyRelease(XKeycode.KEY_CTRL_L);
-                return;
-              }
-              injectKeyPress(XKeycode.KEY_V);
-              try {
-                Thread.sleep(20L);
-              } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-              }
-              injectKeyRelease(XKeycode.KEY_V);
-              injectKeyRelease(XKeycode.KEY_CTRL_L);
-              if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
-            } catch (Throwable t) {
-              Log.w("XServer", "Failed to paste text", t);
-            }
-          });
-    } catch (java.util.concurrent.RejectedExecutionException ignored) {
-    }
+    sleepQuietly(CLIPBOARD_PASTE_DELAY_MS);
+    releaseStuckModifiers(true);
+    injectKeyPress(XKeycode.KEY_CTRL_L);
+    sleepQuietly(10L);
+    injectKeyPress(XKeycode.KEY_V);
+    sleepQuietly(20L);
+    injectKeyRelease(XKeycode.KEY_V);
+    injectKeyRelease(XKeycode.KEY_CTRL_L);
+    sleepQuietly(20L);
+    if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
   }
 
   private void injectUnicodeTextBlocking(String text) {
     final int len = text.length();
     int[] batchKeysyms = new int[UNICODE_BATCH_LIMIT];
+    StringBuilder batchChars = new StringBuilder(UNICODE_BATCH_LIMIT);
     int batchSize = 0;
 
     for (int offset = 0; offset < len; ) {
@@ -517,8 +541,9 @@ public class XServer {
       }
       if (cp == '\n' || cp == '\t' || cp == '\b') {
         if (batchSize > 0) {
-          flushUnicodeBatch(batchKeysyms, batchSize);
+          flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
           batchSize = 0;
+          batchChars.setLength(0);
         }
         XKeycode special =
             cp == '\n'
@@ -535,8 +560,9 @@ public class XServer {
         XKeycode asciiKey = Keyboard.asciiToXKeycode(cp);
         if (asciiKey != null) {
           if (batchSize > 0) {
-            flushUnicodeBatch(batchKeysyms, batchSize);
+            flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
             batchSize = 0;
+            batchChars.setLength(0);
           }
           boolean shifted = Keyboard.isAsciiShifted(cp);
           boolean isLetter = (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
@@ -558,19 +584,22 @@ public class XServer {
       if (keysym == 0) continue;
 
       batchKeysyms[batchSize++] = keysym;
+      batchChars.appendCodePoint(cp);
       if (batchSize == UNICODE_BATCH_LIMIT) {
-        flushUnicodeBatch(batchKeysyms, batchSize);
+        flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
         batchSize = 0;
+        batchChars.setLength(0);
       }
     }
     if (batchSize > 0) {
-      flushUnicodeBatch(batchKeysyms, batchSize);
+      flushUnicodeBatch(batchKeysyms, batchSize, batchChars.toString());
     }
   }
 
   private void injectAsciiKeystroke(XKeycode keycode, boolean needShift) {
     boolean alreadyShifted;
     try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
+      keyboard.clearSyntheticShift();
       alreadyShifted =
           keyboard.getModifiersMask().isSet(Keyboard.getModifierFlag(XKeycode.KEY_SHIFT_L.id));
     }
@@ -598,7 +627,7 @@ public class XServer {
     if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
   }
 
-  private void flushUnicodeBatch(int[] keysyms, int count) {
+  private void flushUnicodeBatch(int[] keysyms, int count, String batchText) {
     if (count <= 0) return;
 
     int startOffset = unicodeKeycodeCursor;
@@ -608,6 +637,11 @@ public class XServer {
     int firstCode = UNICODE_KEYCODE_START + startOffset;
     unicodeKeycodeCursor = (startOffset + count) % UNICODE_KEYCODE_POOL_SIZE;
 
+    final int targetGen;
+    synchronized (mappingAckLock) {
+      targetGen = ++mappingNotifyGen;
+    }
+
     try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
       for (int i = 0; i < count; i++) {
         byte kc = (byte) (firstCode + i);
@@ -616,7 +650,33 @@ public class XServer {
       inputDeviceManager.sendKeyboardMappingNotify((byte) firstCode, count);
     }
 
-    sleepQuietly(MAPPING_NOTIFY_SETTLE_MS);
+    // Wait for winex11.drv to actually acknowledge MappingNotify via GetKeyboardMapping rather
+    // than guessing a fixed 35ms sleep (which fails whenever the game drops to 15-20 FPS).
+    boolean acked;
+    long deadline = System.nanoTime() + MAPPING_NOTIFY_ACK_TIMEOUT_MS * 1_000_000L;
+    synchronized (mappingAckLock) {
+      while (mappingAckGen < targetGen) {
+        long remainNs = deadline - System.nanoTime();
+        if (remainNs <= 0L) break;
+        try {
+          mappingAckLock.wait(remainNs / 1_000_000L, (int) (remainNs % 1_000_000L));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
+      acked = mappingAckGen >= targetGen;
+    }
+
+    if (!acked) {
+      Log.w("XServer", "MappingNotify not acknowledged within "
+          + MAPPING_NOTIFY_ACK_TIMEOUT_MS + "ms; falling back to clipboard paste");
+      pasteTextBlocking(hostContext, batchText);
+      return;
+    }
+
+    sleepQuietly(MAPPING_NOTIFY_POST_ACK_MS);
+    releaseStuckModifiers(true);
 
     for (int i = 0; i < count; i++) {
       byte kc = (byte) (firstCode + i);

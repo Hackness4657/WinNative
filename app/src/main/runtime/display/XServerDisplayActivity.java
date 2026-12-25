@@ -2689,6 +2689,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     "' effective='" + effectiveScreenSize + "' mode=" + sgsrUpscaleMode);
         }
         xServer = new XServer(new ScreenInfo(effectiveScreenSize), isNativeRenderingEnabled);
+        xServer.setHostContext(this);
         sgsrRuntimeEnabled = sgsrEnabled;
         xServer.setWinHandler(winHandler);
 
@@ -11477,26 +11478,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         final Handler activeHandler = handler != null ? handler : new Handler(Looper.getMainLooper());
 
         if (waylandMode && waylandSession != null) {
-            if (hasText) {
-                if (usePaste) {
-                    waylandSession.pasteText(text);
-                } else {
-                    waylandSession.commitText(text);
-                }
-            }
-            if (pressEnter) {
-                long delayMs = hasText ? (usePaste ? 110L : 25L) : 0L;
-                activeHandler.postDelayed(
-                        () -> {
-                            // Linux evdev KEY_ENTER = 28
-                            com.winlator.cmod.runtime.display.wayland.WaylandCompositor.nativeSendKey(28, 1);
-                            activeHandler.postDelayed(
-                                    () ->
-                                            com.winlator.cmod.runtime.display.wayland.WaylandCompositor
-                                                    .nativeSendKey(28, 0),
-                                    20L);
-                        },
-                        delayMs);
+            if (usePaste) {
+                waylandSession.pasteText(hasText ? text : "", pressEnter);
+            } else {
+                waylandSession.commitText(hasText ? text : "", pressEnter);
             }
             return;
         }
