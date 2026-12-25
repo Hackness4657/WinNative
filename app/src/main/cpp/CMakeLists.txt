@@ -104,6 +104,8 @@ set(SHADER_LIST
     "effect_colorblind:frag:effect_colorblind_frag"
     "effect_pixelate:frag:effect_pixelate_frag"
     "sgsr1:frag:sgsr1_frag"
+    "lsfg4_pyramid:comp:lsfg4_pyramid_comp"
+    "lsfg4_edge:comp:lsfg4_edge_comp"
 )
 
 set(SHADER_HEADERS "")

@@ -2677,6 +2677,11 @@ static bool record_and_submit_frame(VkRenderer* r) {
         VK_LOGW("frame fence wait timed out after 1s; yielding render_mutex");
         pthread_mutex_unlock(&r->render_mutex);
         return false;
+    } else if (fw == VK_ERROR_DEVICE_LOST) {
+        VK_LOGE("frame fence wait returned VK_ERROR_DEVICE_LOST; pausing compositor submissions");
+        r->surface_ready = false;
+        pthread_mutex_unlock(&r->render_mutex);
+        return false;
     }
 
     // Snapshot the scene under scene_mutex (cheap memcpy of a few KB), then release it so
@@ -2725,17 +2730,23 @@ static bool record_and_submit_frame(VkRenderer* r) {
     }
 
     uint32_t framegen_capacity = 0;
+    const uint32_t gen_banks = (r->lsfg && !r->dis) ? (uint32_t)VK_FRAMES_IN_FLIGHT : 1u;
     if (via_composite && (r->lsfg || r->dis) && r->swapchain_image_count > 2) {
         framegen_capacity = r->swapchain_image_count - 2;
         const uint32_t engine_max = r->dis ? VKR_DIS_MAX_GENERATIONS : VKR_LSFG_MAX_GENERATIONS;
         if (framegen_capacity > engine_max) framegen_capacity = engine_max;
-        if (VK_FRAMES_IN_FLIGHT + framegen_capacity > VK_MAX_COMPOSITE_TARGETS) {
-            framegen_capacity = VK_MAX_COMPOSITE_TARGETS - VK_FRAMES_IN_FLIGHT;
+        const uint32_t max_targets = r->dis
+            ? (uint32_t)VK_MAX_COMPOSITE_TARGETS
+            : ((uint32_t)VK_MAX_COMPOSITE_TARGETS < (uint32_t)VKR_LSFG_MAX_TARGETS
+                   ? (uint32_t)VK_MAX_COMPOSITE_TARGETS
+                   : (uint32_t)VKR_LSFG_MAX_TARGETS);
+        if (VK_FRAMES_IN_FLIGHT + gen_banks * framegen_capacity > max_targets) {
+            framegen_capacity = (max_targets - VK_FRAMES_IN_FLIGHT) / gen_banks;
         }
     }
 
     if (via_composite) {
-        uint32_t composite_needed = VK_FRAMES_IN_FLIGHT + framegen_capacity;
+        uint32_t composite_needed = VK_FRAMES_IN_FLIGHT + gen_banks * framegen_capacity;
         bool composite_stale = !r->composite_built
             || r->composite_count != composite_needed
             || r->composite[0].width != composite_extent.width
@@ -3119,8 +3130,10 @@ static bool record_and_submit_frame(VkRenderer* r) {
                                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                                       VK_ACCESS_TRANSFER_WRITE_BIT, 0);
                 } else {
-                    VkCompositeTarget* gt = &r->composite[VK_FRAMES_IN_FLIGHT + g];
-                    vkr_lsfg_generate_into(r->lsfg, f->cmd, g, VK_FRAMES_IN_FLIGHT + g,
+                    const uint32_t gt_idx =
+                        VK_FRAMES_IN_FLIGHT + r->frame_index * framegen_capacity + g;
+                    VkCompositeTarget* gt = &r->composite[gt_idx];
+                    vkr_lsfg_generate_into(r->lsfg, f->cmd, g, gt_idx,
                                            gt->image, gt->view,
                                            composite->width, composite->height);
                     if (post_lsfg_sgsr1 && gt->descriptor_set != VK_NULL_HANDLE) {
@@ -3289,6 +3302,12 @@ static bool record_and_submit_frame(VkRenderer* r) {
     pthread_mutex_unlock(&r->queue_mutex);
     if (sr != VK_SUCCESS) {
         VK_LOGE("vkQueueSubmit -> %d", sr);
+        if (sr == VK_ERROR_DEVICE_LOST) {
+            VK_LOGE("vkQueueSubmit returned VK_ERROR_DEVICE_LOST; pausing compositor submissions");
+            r->surface_ready = false;
+            pthread_mutex_unlock(&r->render_mutex);
+            return false;
+        }
         // The frame fence was reset before submit. If submit fails, nothing will ever signal
         // it, so restore a signaled fence before returning or the next frame can block forever.
         vkDestroyFence(r->device, f->in_flight, NULL);

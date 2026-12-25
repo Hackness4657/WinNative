@@ -14,7 +14,7 @@ namespace lsfg {
 
 namespace {
 
-constexpr uint32_t DESCRIPTORS_PER_TYPE = 4096;
+constexpr uint32_t DESCRIPTORS_PER_TYPE = 6144;
 
 struct LsfgConstants {
     std::array<uint32_t, 2> input_offset;

@@ -121,6 +121,7 @@ bool vkd_load_instance(VkInstance instance) {
     LOAD(CreatePipelineCache);
     LOAD(DestroyPipelineCache);
     LOAD(GetPipelineCacheData);
+    LOAD(MergePipelineCaches);
     LOAD(CreateGraphicsPipelines);
     LOAD(CreateComputePipelines);
     LOAD(DestroyPipeline);

@@ -97,6 +97,7 @@ typedef struct VkDispatch {
     PFN_vkCreatePipelineCache CreatePipelineCache;
     PFN_vkDestroyPipelineCache DestroyPipelineCache;
     PFN_vkGetPipelineCacheData GetPipelineCacheData;
+    PFN_vkMergePipelineCaches MergePipelineCaches;
     PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
     PFN_vkCreateComputePipelines CreateComputePipelines;
     PFN_vkDestroyPipeline DestroyPipeline;
@@ -246,6 +247,7 @@ bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
 #define vkCreatePipelineCache vkd.CreatePipelineCache
 #define vkDestroyPipelineCache vkd.DestroyPipelineCache
 #define vkGetPipelineCacheData vkd.GetPipelineCacheData
+#define vkMergePipelineCaches vkd.MergePipelineCaches
 #define vkCreateGraphicsPipelines vkd.CreateGraphicsPipelines
 #define vkCreateComputePipelines vkd.CreateComputePipelines
 #define vkDestroyPipeline vkd.DestroyPipeline

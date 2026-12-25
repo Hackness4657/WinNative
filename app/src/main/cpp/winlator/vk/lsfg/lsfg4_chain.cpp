@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "lsfg4_chain.hpp"
 
+#include "shaders/lsfg4_edge_comp.spv.h"
+#include "shaders/lsfg4_pyramid_comp.spv.h"
+
 #include <android/log.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <thread>
 
 #define LSFG4_LOG_TAG "Lsfg4Chain"
 #define LSFG4_LOGI(...) __android_log_print(ANDROID_LOG_INFO, LSFG4_LOG_TAG, __VA_ARGS__)
@@ -17,6 +22,8 @@ namespace lsfg4 {
 namespace {
 
 constexpr VkImageSubresourceRange RGBA_RANGE{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+constexpr VkDeviceSize LSFG4_MIN_SLAB_ALIGN = 4096u;
+constexpr VkDeviceSize LSFG4_MAX_SLAB_BYTES = 256u * 1024u * 1024u;
 
 struct ParamsUbo {
     uint32_t originX;
@@ -48,7 +55,7 @@ std::string MakePipelineCachePath(const char* cache_path, const VkPhysicalDevice
                                   bool mixed_fp16) {
     if (!cache_path || !*cache_path) return {};
     char suffix[96];
-    std::snprintf(suffix, sizeof(suffix), ".vkpipe.%04x_%04x_%u_%s.bin",
+    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v2.%04x_%04x_%u_%s.bin",
                   static_cast<unsigned>(props.vendorID),
                   static_cast<unsigned>(props.deviceID),
                   static_cast<unsigned>(props.driverVersion),
@@ -100,6 +107,11 @@ VkImageMemoryBarrier MakeBarrier(VkImage image, VkAccessFlags src_access, VkAcce
     b.image = image;
     b.subresourceRange = RGBA_RANGE;
     return b;
+}
+
+VkDeviceSize AlignUp(VkDeviceSize value, VkDeviceSize alignment) {
+    if (alignment <= 1u) return value;
+    return ((value + alignment - 1u) / alignment) * alignment;
 }
 
 } // namespace
@@ -185,6 +197,87 @@ bool Lsfg4Shaders::DeviceSupportsLsfg4(VkPhysicalDevice physical_device, bool* o
     return true;
 }
 
+void Lsfg4Shaders::DestroyKernel(KernelPipeline& kp) const {
+    if (owner == VK_NULL_HANDLE) return;
+    if (kp.pipeline != VK_NULL_HANDLE) {
+        vkd.DestroyPipeline(owner, kp.pipeline, nullptr);
+        kp.pipeline = VK_NULL_HANDLE;
+    }
+    if (kp.layout != VK_NULL_HANDLE) {
+        vkd.DestroyPipelineLayout(owner, kp.layout, nullptr);
+        kp.layout = VK_NULL_HANDLE;
+    }
+    if (kp.descriptors != VK_NULL_HANDLE) {
+        vkd.DestroyDescriptorSetLayout(owner, kp.descriptors, nullptr);
+        kp.descriptors = VK_NULL_HANDLE;
+    }
+    kp.slots.clear();
+}
+
+bool Lsfg4Shaders::BuildKernelFromSpirv(const uint32_t* code, size_t code_bytes,
+                                        std::vector<uint32_t> slots, VkPipelineCache cache,
+                                        KernelPipeline& out) const {
+    DestroyKernel(out);
+    if (!code || code_bytes < 20u || slots.empty()) return false;
+
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    bindings.reserve(slots.size());
+    for (uint32_t slot : slots) {
+        VkDescriptorSetLayoutBinding b{};
+        b.binding = slot;
+        b.descriptorType = DescriptorTypeForSlot(slot);
+        b.descriptorCount = 1;
+        b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        bindings.push_back(b);
+    }
+
+    VkDescriptorSetLayoutCreateInfo dci{};
+    dci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    dci.bindingCount = static_cast<uint32_t>(bindings.size());
+    dci.pBindings = bindings.data();
+    if (vkd.CreateDescriptorSetLayout(owner, &dci, nullptr, &out.descriptors) != VK_SUCCESS) {
+        DestroyKernel(out);
+        return false;
+    }
+
+    VkPipelineLayoutCreateInfo lci{};
+    lci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    lci.setLayoutCount = 1;
+    lci.pSetLayouts = &out.descriptors;
+    if (vkd.CreatePipelineLayout(owner, &lci, nullptr, &out.layout) != VK_SUCCESS) {
+        DestroyKernel(out);
+        return false;
+    }
+
+    VkShaderModuleCreateInfo smci{};
+    smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    smci.codeSize = code_bytes;
+    smci.pCode = code;
+    VkShaderModule mod = VK_NULL_HANDLE;
+    if (vkd.CreateShaderModule(owner, &smci, nullptr, &mod) != VK_SUCCESS) {
+        DestroyKernel(out);
+        return false;
+    }
+
+    VkComputePipelineCreateInfo cpci{};
+    cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cpci.stage.module = mod;
+    cpci.stage.pName = "main";
+    cpci.layout = out.layout;
+    const VkResult pres =
+        vkd.CreateComputePipelines(owner, cache, 1, &cpci, nullptr, &out.pipeline);
+    vkd.DestroyShaderModule(owner, mod, nullptr);
+    if (pres != VK_SUCCESS) {
+        DestroyKernel(out);
+        return false;
+    }
+
+    out.slots = std::move(slots);
+    return true;
+}
+
 Lsfg4Shaders::Lsfg4Shaders(VkDevice device, VkPhysicalDevice physical_device,
                            const char* cache_path, bool prefer_fp16)
     : owner(device) {
@@ -217,100 +310,138 @@ Lsfg4Shaders::Lsfg4Shaders(VkDevice device, VkPhysicalDevice physical_device,
     // Load persisted Vulkan pipeline cache when available to eliminate cold compile stalls.
     const std::string pipe_cache_path = MakePipelineCachePath(cache_path, props, mixed_fp16);
     std::vector<uint8_t> initial_cache = ReadBinaryFile(pipe_cache_path);
-    if (vkd.CreatePipelineCache) {
+    auto create_seeded_cache = [&]() -> VkPipelineCache {
+        if (!vkd.CreatePipelineCache) return VK_NULL_HANDLE;
         VkPipelineCacheCreateInfo pcci{};
         pcci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
         pcci.initialDataSize = initial_cache.size();
         pcci.pInitialData = initial_cache.empty() ? nullptr : initial_cache.data();
-        if (vkd.CreatePipelineCache(owner, &pcci, nullptr, &pipeline_cache) != VK_SUCCESS) {
-            pipeline_cache = VK_NULL_HANDLE;
+        VkPipelineCache c = VK_NULL_HANDLE;
+        if (vkd.CreatePipelineCache(owner, &pcci, nullptr, &c) != VK_SUCCESS) {
+            return VK_NULL_HANDLE;
+        }
+        return c;
+    };
+    pipeline_cache = create_seeded_cache();
+
+    const VkPhysicalDeviceLimits& limits = props.limits;
+
+    // Prefer our 16x16 shared-memory tiled pyramid (pass 401) over DXBC's 32x32 1024-thread pass:
+    // eliminates redundant full-res original writes, reduces VRAM, and avoids Adreno occupancy cliffs.
+    if (limits.maxComputeWorkGroupInvocations >= 256u &&
+        limits.maxComputeWorkGroupSize[0] >= 16u &&
+        limits.maxComputeWorkGroupSize[1] >= 16u &&
+        limits.maxComputeSharedMemorySize >= 4096u &&
+        limits.maxPerStageDescriptorStorageImages >= 7u &&
+        limits.maxDescriptorSetStorageImages >= 7u) {
+        if (BuildKernelFromSpirv(lsfg4_pyramid_comp, lsfg4_pyramid_comp_size,
+                                 {0u, 2u, 3u, 16u, 17u, 18u, 19u, 20u, 21u, 22u},
+                                 pipeline_cache, kernels[0])) {
+            tiled_pyramid = true;
+        } else {
+            LSFG4_LOGW("Tiled pyramid shader failed to compile; falling back to DXBC pass 401");
         }
     }
 
-    const VkPhysicalDeviceLimits& limits = props.limits;
-    for (uint32_t idx = 0; idx < LSFG4_SHADER_COUNT; ++idx) {
-        const int res_id = static_cast<int>(LSFG4_SHADER_FIRST + idx);
-        CompiledShader compiled;
-        if (!CompileShader(model.programs[idx], res_id, compat11, mixed_fp16, compiled)) {
-            LSFG4_LOGW("LSFG 4.0 DXBC->SPIR-V compilation failed for pass %d", res_id);
-            return;
+    // Optional stationary edge guard (pass 433) to suppress center-character and HUD flicker.
+    if (limits.maxComputeWorkGroupInvocations >= 256u &&
+        limits.maxComputeWorkGroupSize[0] >= 16u &&
+        limits.maxComputeWorkGroupSize[1] >= 16u) {
+        if (BuildKernelFromSpirv(lsfg4_edge_comp, lsfg4_edge_comp_size,
+                                 {0u, 1u, 3u, 4u, 16u}, pipeline_cache, edge_kernel)) {
+            has_edge_guard = true;
+        } else {
+            LSFG4_LOGW("Stationary edge guard shader unavailable; continuing without pass 433");
+        }
+    }
+
+    const uint32_t start_idx = tiled_pyramid ? 1u : 0u;
+    const uint32_t hw_threads = std::thread::hardware_concurrency();
+    const uint32_t worker_count = std::min<uint32_t>(4u, std::max<uint32_t>(1u, hw_threads));
+
+    std::atomic<uint32_t> next_idx{start_idx};
+    std::atomic<bool> failed{false};
+
+    auto compile_worker = [&](VkPipelineCache local_cache) {
+        while (!failed.load(std::memory_order_relaxed)) {
+            const uint32_t idx = next_idx.fetch_add(1u, std::memory_order_relaxed);
+            if (idx >= LSFG4_SHADER_COUNT) break;
+
+            const int res_id = static_cast<int>(LSFG4_SHADER_FIRST + idx);
+            CompiledShader compiled;
+            if (!CompileShader(model.programs[idx], res_id, compat11, mixed_fp16, compiled)) {
+                LSFG4_LOGW("LSFG 4.0 DXBC->SPIR-V compilation failed for pass %d", res_id);
+                failed.store(true, std::memory_order_relaxed);
+                return;
+            }
+
+            if (compiled.x * compiled.y * compiled.z > limits.maxComputeWorkGroupInvocations ||
+                compiled.x > limits.maxComputeWorkGroupSize[0] ||
+                compiled.y > limits.maxComputeWorkGroupSize[1]) {
+                LSFG4_LOGW("LSFG 4.0 pass %d workgroup %ux%ux%u exceeds GPU limits",
+                           res_id, compiled.x, compiled.y, compiled.z);
+                failed.store(true, std::memory_order_relaxed);
+                return;
+            }
+
+            const uint32_t storage_count = static_cast<uint32_t>(std::count_if(
+                compiled.bindings.begin(), compiled.bindings.end(),
+                [](uint32_t b) { return b >= 16u; }));
+            if (storage_count > limits.maxPerStageDescriptorStorageImages ||
+                storage_count > limits.maxDescriptorSetStorageImages) {
+                LSFG4_LOGW("LSFG 4.0 pass %d needs %u storage images (limit %u)",
+                           res_id, storage_count, limits.maxPerStageDescriptorStorageImages);
+                failed.store(true, std::memory_order_relaxed);
+                return;
+            }
+
+            if (!BuildKernelFromSpirv(compiled.spirv.data(),
+                                      compiled.spirv.size() * sizeof(uint32_t),
+                                      std::move(compiled.bindings), local_cache, kernels[idx])) {
+                LSFG4_LOGW("Pipeline creation failed for LSFG 4.0 pass %d", res_id);
+                failed.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
+    };
+
+    if (worker_count <= 1u) {
+        compile_worker(pipeline_cache);
+    } else {
+        std::vector<VkPipelineCache> worker_caches(worker_count, VK_NULL_HANDLE);
+        std::vector<std::thread> threads;
+        threads.reserve(worker_count);
+        for (uint32_t w = 0; w < worker_count; ++w) {
+            worker_caches[w] = create_seeded_cache();
+            threads.emplace_back(compile_worker, worker_caches[w]);
+        }
+        for (auto& t : threads) {
+            t.join();
         }
 
-        if (compiled.x * compiled.y * compiled.z > limits.maxComputeWorkGroupInvocations ||
-            compiled.x > limits.maxComputeWorkGroupSize[0] ||
-            compiled.y > limits.maxComputeWorkGroupSize[1]) {
-            LSFG4_LOGW("LSFG 4.0 pass %d workgroup %ux%ux%u exceeds GPU limits",
-                       res_id, compiled.x, compiled.y, compiled.z);
-            return;
+        if (pipeline_cache != VK_NULL_HANDLE && vkd.MergePipelineCaches) {
+            std::vector<VkPipelineCache> valid_caches;
+            valid_caches.reserve(worker_count);
+            for (VkPipelineCache c : worker_caches) {
+                if (c != VK_NULL_HANDLE) valid_caches.push_back(c);
+            }
+            if (!valid_caches.empty()) {
+                vkd.MergePipelineCaches(owner, pipeline_cache,
+                                        static_cast<uint32_t>(valid_caches.size()),
+                                        valid_caches.data());
+            }
         }
-
-        const uint32_t storage_count = static_cast<uint32_t>(std::count_if(
-            compiled.bindings.begin(), compiled.bindings.end(),
-            [](uint32_t b) { return b >= 16u; }));
-        if (storage_count > limits.maxPerStageDescriptorStorageImages ||
-            storage_count > limits.maxDescriptorSetStorageImages) {
-            LSFG4_LOGW("LSFG 4.0 pass %d needs %u storage images (limit %u)",
-                       res_id, storage_count, limits.maxPerStageDescriptorStorageImages);
-            return;
+        if (vkd.DestroyPipelineCache) {
+            for (VkPipelineCache c : worker_caches) {
+                if (c != VK_NULL_HANDLE) {
+                    vkd.DestroyPipelineCache(owner, c, nullptr);
+                }
+            }
         }
+    }
 
-        KernelPipeline& kp = kernels[idx];
-        kp.slots = std::move(compiled.bindings);
-
-        std::vector<VkDescriptorSetLayoutBinding> bindings;
-        bindings.reserve(kp.slots.size());
-        for (uint32_t slot : kp.slots) {
-            VkDescriptorSetLayoutBinding b{};
-            b.binding = slot;
-            b.descriptorType = DescriptorTypeForSlot(slot);
-            b.descriptorCount = 1;
-            b.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            bindings.push_back(b);
-        }
-
-        VkDescriptorSetLayoutCreateInfo dci{};
-        dci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dci.bindingCount = static_cast<uint32_t>(bindings.size());
-        dci.pBindings = bindings.data();
-        if (vkd.CreateDescriptorSetLayout(owner, &dci, nullptr, &kp.descriptors) != VK_SUCCESS) {
-            LSFG4_LOGW("vkCreateDescriptorSetLayout failed for LSFG 4.0 pass %d", res_id);
-            return;
-        }
-
-        VkPipelineLayoutCreateInfo lci{};
-        lci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        lci.setLayoutCount = 1;
-        lci.pSetLayouts = &kp.descriptors;
-        if (vkd.CreatePipelineLayout(owner, &lci, nullptr, &kp.layout) != VK_SUCCESS) {
-            LSFG4_LOGW("vkCreatePipelineLayout failed for LSFG 4.0 pass %d", res_id);
-            return;
-        }
-
-        VkShaderModuleCreateInfo smci{};
-        smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        smci.codeSize = compiled.spirv.size() * sizeof(uint32_t);
-        smci.pCode = compiled.spirv.data();
-        VkShaderModule mod = VK_NULL_HANDLE;
-        if (vkd.CreateShaderModule(owner, &smci, nullptr, &mod) != VK_SUCCESS) {
-            LSFG4_LOGW("vkCreateShaderModule failed for LSFG 4.0 pass %d", res_id);
-            return;
-        }
-
-        VkComputePipelineCreateInfo cpci{};
-        cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        cpci.stage.module = mod;
-        cpci.stage.pName = "main";
-        cpci.layout = kp.layout;
-        const VkResult pres = vkd.CreateComputePipelines(owner, pipeline_cache, 1, &cpci, nullptr,
-                                                         &kp.pipeline);
-        vkd.DestroyShaderModule(owner, mod, nullptr);
-        if (pres != VK_SUCCESS) {
-            LSFG4_LOGW("vkCreateComputePipelines failed (%d) for LSFG 4.0 pass %d",
-                       static_cast<int>(pres), res_id);
-            return;
-        }
+    if (failed.load(std::memory_order_relaxed)) {
+        return;
     }
 
     // Persist updated Vulkan pipeline cache back to disk for fast subsequent startups.
@@ -328,26 +459,23 @@ Lsfg4Shaders::Lsfg4Shaders(VkDevice device, VkPhysicalDevice physical_device,
     }
 
     valid = true;
-    LSFG4_LOGI("LSFG 4.0 pipelines ready (32 passes, %s, Vulkan %u.%u, cache=%s)",
+    LSFG4_LOGI("LSFG 4.0 pipelines ready (32 passes, %s, Vulkan %u.%u, tiled=%d, edge=%d, "
+               "threads=%u, cache=%s)",
                mixed_fp16 ? "Mixed FP16" : "FP32",
                VK_API_VERSION_MAJOR(props.apiVersion),
                VK_API_VERSION_MINOR(props.apiVersion),
+               tiled_pyramid ? 1 : 0,
+               has_edge_guard ? 1 : 0,
+               worker_count,
                initial_cache.empty() ? "cold" : "warm");
 }
 
 Lsfg4Shaders::~Lsfg4Shaders() {
     if (owner == VK_NULL_HANDLE) return;
     for (auto& kp : kernels) {
-        if (kp.pipeline != VK_NULL_HANDLE) {
-            vkd.DestroyPipeline(owner, kp.pipeline, nullptr);
-        }
-        if (kp.layout != VK_NULL_HANDLE) {
-            vkd.DestroyPipelineLayout(owner, kp.layout, nullptr);
-        }
-        if (kp.descriptors != VK_NULL_HANDLE) {
-            vkd.DestroyDescriptorSetLayout(owner, kp.descriptors, nullptr);
-        }
+        DestroyKernel(kp);
     }
+    DestroyKernel(edge_kernel);
     if (pipeline_cache != VK_NULL_HANDLE && vkd.DestroyPipelineCache) {
         vkd.DestroyPipelineCache(owner, pipeline_cache, nullptr);
     }
@@ -362,11 +490,17 @@ Lsfg4Chain::Lsfg4Chain(const lsfg::Device& device, VkPhysicalDevice physical_dev
                        float flow_scale)
     : owner(device.Handle()),
       shaders(&shaders_),
-      graph({static_cast<int>(extent.width), static_cast<int>(extent.height)}, flow_scale, true) {
+      output_format(format),
+      graph({static_cast<int>(extent.width), static_cast<int>(extent.height)}, flow_scale, true,
+            shaders_.UsesTiledPyramid()) {
     if (owner == VK_NULL_HANDLE || physical_device == VK_NULL_HANDLE || !shaders->IsValid() ||
         !graph.valid) {
         return;
     }
+
+    // lsfg4_edge.comp uses `layout(rgba8) imageLoad`, so only enable it when the target format
+    // is strictly VK_FORMAT_R8G8B8A8_UNORM.
+    edge_enabled = shaders->HasEdgeGuard() && (output_format == VK_FORMAT_R8G8B8A8_UNORM);
 
     for (auto& image : frames) {
         image = lsfg::LsfgImage(device, extent, format);
@@ -379,8 +513,9 @@ Lsfg4Chain::Lsfg4Chain(const lsfg::Device& device, VkPhysicalDevice physical_dev
     graph.build(0);
     const uint32_t synth_sets =
         static_cast<uint32_t>(lsfg::LSFG_GENERATION_SLOTS * lsfg::LSFG_MAX_TARGETS * 2);
+    const uint32_t edge_sets = edge_enabled ? synth_sets : 0u;
     const uint32_t work_sets = static_cast<uint32_t>(graph.synthBegin * 2);
-    const uint32_t total_sets = work_sets + synth_sets + 8u;
+    const uint32_t total_sets = work_sets + synth_sets + edge_sets + 8u;
 
     VkDescriptorPoolSize pool_sizes[4] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, total_sets},
@@ -398,6 +533,7 @@ Lsfg4Chain::Lsfg4Chain(const lsfg::Device& device, VkPhysicalDevice physical_dev
         return;
     }
 
+    uint32_t barrier_count = 0;
     // Build shared work passes for both history banks (0 and 1).
     for (int bank = 0; bank < 2; ++bank) {
         graph.build(bank);
@@ -406,13 +542,19 @@ Lsfg4Chain::Lsfg4Chain(const lsfg::Device& device, VkPhysicalDevice physical_dev
             VkDescriptorSet set = VK_NULL_HANDLE;
             if (!BindPass(graph.steps[z], bank, 0, VK_NULL_HANDLE, set)) return;
             work[static_cast<size_t>(bank)].push_back(
-                {graph.steps[z].id, graph.steps[z].groups, set});
+                {graph.steps[z].id, graph.steps[z].groups, set, graph.steps[z].syncBefore});
+            if (bank == 0 && graph.steps[z].syncBefore) {
+                ++barrier_count;
+            }
         }
         synth_pass[static_cast<size_t>(bank)] = graph.steps.back();
+        edge_pass[static_cast<size_t>(bank)] = graph.buildEdgePass(bank);
     }
 
-    // Pre-allocate descriptor sets for final synthesis pass 404 across all (slot, target, bank).
+    // Pre-allocate descriptor sets for final synthesis pass 404 (and optional edge guard pass 433)
+    // across all (slot, target, bank).
     const KernelPipeline& synth_kp = shaders->KernelFor(404);
+    const KernelPipeline* edge_kp = edge_enabled ? &shaders->KernelFor(kEdgeKernelId) : nullptr;
     for (size_t slot = 0; slot < lsfg::LSFG_GENERATION_SLOTS; ++slot) {
         for (size_t t = 0; t < lsfg::LSFG_MAX_TARGETS; ++t) {
             for (int bank = 0; bank < 2; ++bank) {
@@ -427,14 +569,28 @@ Lsfg4Chain::Lsfg4Chain(const lsfg::Device& device, VkPhysicalDevice physical_dev
                     LSFG4_LOGW("Failed allocating LSFG 4.0 synth descriptor set");
                     return;
                 }
+                if (edge_kp) {
+                    ai.pSetLayouts = &edge_kp->descriptors;
+                    if (vkd.AllocateDescriptorSets(
+                            owner, &ai,
+                            &synth_targets[slot][t].edge_sets[static_cast<size_t>(bank)]) !=
+                        VK_SUCCESS) {
+                        LSFG4_LOGW("Failed allocating LSFG 4.0 edge descriptor set");
+                        return;
+                    }
+                }
             }
         }
     }
 
     valid = true;
-    LSFG4_LOGI("LSFG 4.0 chain ready: %ux%u flow=%dx%d levels=%d (%zu internal textures)",
+    LSFG4_LOGI("LSFG 4.0 chain ready: %ux%u flow=%dx%d levels=%d (%zu textures in %zu slab(s), "
+               "%.2f MB, %u barriers/%zu passes, tiled=%d, edge=%d)",
                extent.width, extent.height, graph.flow.w, graph.flow.h, graph.levels,
-               images.size());
+               images.size(), image_slabs.size(),
+               static_cast<double>(total_slab_bytes) / (1024.0 * 1024.0),
+               barrier_count, work[0].size(),
+               graph.externalHistory ? 1 : 0, edge_enabled ? 1 : 0);
 }
 
 Lsfg4Chain::~Lsfg4Chain() {
@@ -456,8 +612,20 @@ Lsfg4Chain::~Lsfg4Chain() {
     for (auto& t : images) {
         if (t.view != VK_NULL_HANDLE) vkd.DestroyImageView(owner, t.view, nullptr);
         if (t.image != VK_NULL_HANDLE) vkd.DestroyImage(owner, t.image, nullptr);
-        if (t.memory != VK_NULL_HANDLE) vkd.FreeMemory(owner, t.memory, nullptr);
     }
+    for (VkDeviceMemory slab : image_slabs) {
+        if (slab != VK_NULL_HANDLE) vkd.FreeMemory(owner, slab, nullptr);
+    }
+}
+
+uint32_t Lsfg4Chain::FindMemoryType(uint32_t type_bits, VkMemoryPropertyFlags flags) const {
+    const auto& heaps = shaders->MemoryProperties();
+    for (uint32_t i = 0; i < heaps.memoryTypeCount; ++i) {
+        if (!(type_bits & (1u << i))) continue;
+        if ((heaps.memoryTypes[i].propertyFlags & flags) != flags) continue;
+        return i;
+    }
+    return UINT32_MAX;
 }
 
 bool Lsfg4Chain::AllocateMemory(VkMemoryRequirements req, VkMemoryPropertyFlags flags,
@@ -493,20 +661,31 @@ bool Lsfg4Chain::BuildInternalImages(VkPhysicalDevice physical_device) {
         discard_idx[i] = graph.image({64, 64});
     }
 
-    images.resize(graph.images.size());
-    for (size_t i = 0; i < images.size(); ++i) {
-        const auto& desc = graph.images[i];
-        const VkFormat fmt = NativeFormat(desc.format);
-
+    // Verify each required internal format once before creating images.
+    static constexpr Format kFormats[4] = {Format::rgba8, Format::rg16, Format::r16, Format::r8};
+    const VkFormatFeatureFlags needed =
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+    for (Format f : kFormats) {
+        const VkFormat fmt = NativeFormat(f);
         VkFormatProperties fmt_props{};
         vkd.GetPhysicalDeviceFormatProperties(physical_device, fmt, &fmt_props);
-        const VkFormatFeatureFlags needed =
-            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-            VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
         if ((fmt_props.optimalTilingFeatures & needed) != needed) {
             LSFG4_LOGW("LSFG 4.0 internal format %d unsupported on this GPU", static_cast<int>(fmt));
             return false;
         }
+    }
+
+    struct PendingImage {
+        size_t index;
+        VkFormat format;
+        VkMemoryRequirements req;
+    };
+    std::array<std::vector<PendingImage>, VK_MAX_MEMORY_TYPES> by_mem_type;
+
+    images.resize(graph.images.size());
+    for (size_t i = 0; i < images.size(); ++i) {
+        const auto& desc = graph.images[i];
+        const VkFormat fmt = NativeFormat(desc.format);
 
         VkImageCreateInfo ci{};
         ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -522,13 +701,70 @@ bool Lsfg4Chain::BuildInternalImages(VkPhysicalDevice physical_device) {
         ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-        Texture& tex = images[i];
-        if (vkd.CreateImage(owner, &ci, nullptr, &tex.image) != VK_SUCCESS) return false;
+        if (vkd.CreateImage(owner, &ci, nullptr, &images[i].image) != VK_SUCCESS) return false;
+
         VkMemoryRequirements req{};
-        vkd.GetImageMemoryRequirements(owner, tex.image, &req);
-        if (!AllocateMemory(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, tex.memory)) return false;
-        if (vkd.BindImageMemory(owner, tex.image, tex.memory, 0) != VK_SUCCESS) return false;
-        if (!CreateView(tex.image, fmt, tex.view)) return false;
+        vkd.GetImageMemoryRequirements(owner, images[i].image, &req);
+        const uint32_t mem_type =
+            FindMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (mem_type == UINT32_MAX || mem_type >= VK_MAX_MEMORY_TYPES) return false;
+
+        by_mem_type[mem_type].push_back({i, fmt, req});
+    }
+
+    // Sub-allocate all internal optimal images into contiguous per-type DEVICE_LOCAL slabs
+    // (typically 1 single vkAllocateMemory instead of ~170-200), minimizing KGSL/SMMU TLB
+    // pressure and avoiding alignment fragmentation on shared LPDDR5X mobile GPUs.
+    total_slab_bytes = 0;
+    for (uint32_t mem_type = 0; mem_type < VK_MAX_MEMORY_TYPES; ++mem_type) {
+        auto& list = by_mem_type[mem_type];
+        if (list.empty()) continue;
+
+        // Pack largest-alignment images first to minimize internal alignment padding.
+        std::sort(list.begin(), list.end(), [](const PendingImage& a, const PendingImage& b) {
+            if (a.req.alignment != b.req.alignment) return a.req.alignment > b.req.alignment;
+            return a.req.size > b.req.size;
+        });
+
+        size_t start = 0;
+        while (start < list.size()) {
+            VkDeviceSize offset = 0;
+            std::vector<std::pair<size_t, VkDeviceSize>> bindings;
+            size_t end = start;
+            while (end < list.size()) {
+                const VkDeviceSize align =
+                    std::max<VkDeviceSize>(list[end].req.alignment, LSFG4_MIN_SLAB_ALIGN);
+                const VkDeviceSize aligned = AlignUp(offset, align);
+                const VkDeviceSize next_end = aligned + list[end].req.size;
+                if (!bindings.empty() && next_end > LSFG4_MAX_SLAB_BYTES) break;
+                bindings.emplace_back(end, aligned);
+                offset = next_end;
+                ++end;
+            }
+
+            VkMemoryAllocateInfo ai{};
+            ai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            ai.allocationSize = AlignUp(offset, LSFG4_MIN_SLAB_ALIGN);
+            ai.memoryTypeIndex = mem_type;
+            VkDeviceMemory slab = VK_NULL_HANDLE;
+            if (vkd.AllocateMemory(owner, &ai, nullptr, &slab) != VK_SUCCESS) {
+                LSFG4_LOGW("LSFG 4.0 slab vkAllocateMemory failed (%llu bytes, type %u)",
+                           static_cast<unsigned long long>(ai.allocationSize), mem_type);
+                return false;
+            }
+            image_slabs.push_back(slab);
+            total_slab_bytes += ai.allocationSize;
+
+            for (const auto& [list_idx, bind_offset] : bindings) {
+                const PendingImage& pi = list[list_idx];
+                Texture& tex = images[pi.index];
+                if (vkd.BindImageMemory(owner, tex.image, slab, bind_offset) != VK_SUCCESS) {
+                    return false;
+                }
+                if (!CreateView(tex.image, pi.format, tex.view)) return false;
+            }
+            start = end;
+        }
     }
     return true;
 }
@@ -632,6 +868,8 @@ void Lsfg4Chain::UpdatePassDescriptors(const Pass& p, int bank, int param_index,
         ii[b].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         if (idx == Plan::source) {
             ii[b].imageView = frames[static_cast<size_t>(bank)].View();
+        } else if (idx == Plan::sourcePrev) {
+            ii[b].imageView = frames[static_cast<size_t>(1 - bank)].View();
         } else if (idx == Plan::output) {
             ii[b].imageView = output_view;
         } else {
@@ -698,13 +936,20 @@ void Lsfg4Chain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count,
         history_seeded = true;
     }
 
+    shared_synced = false;
     const size_t limit = (first || generations == 0u) ? graph.prepareEnd : graph.synthBegin;
     const auto& passes = work[bank];
+    int last_pipeline_id = -1;
     for (size_t i = 0; i < limit && i < passes.size(); ++i) {
-        SyncCompute(cmdbuf);
         const Draw& d = passes[i];
+        if (d.sync_before) {
+            SyncCompute(cmdbuf);
+        }
         const KernelPipeline& kp = shaders->KernelFor(d.id);
-        vkd.CmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, kp.pipeline);
+        if (d.id != last_pipeline_id) {
+            vkd.CmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, kp.pipeline);
+            last_pipeline_id = d.id;
+        }
         vkd.CmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, kp.layout, 0, 1, &d.set,
                                   0, nullptr);
         vkd.CmdDispatch(cmdbuf, static_cast<uint32_t>(d.groups.w),
@@ -727,6 +972,10 @@ void Lsfg4Chain::SetTarget(const lsfg::Device& device, size_t generation_count, 
     for (int bank = 0; bank < 2; ++bank) {
         UpdatePassDescriptors(synth_pass[static_cast<size_t>(bank)], bank, param_idx, view,
                               entry.sets[static_cast<size_t>(bank)]);
+        if (edge_enabled && entry.edge_sets[static_cast<size_t>(bank)] != VK_NULL_HANDLE) {
+            UpdatePassDescriptors(edge_pass[static_cast<size_t>(bank)], bank, param_idx, view,
+                                  entry.edge_sets[static_cast<size_t>(bank)]);
+        }
     }
 }
 
@@ -742,17 +991,31 @@ void Lsfg4Chain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count
     const SynthTarget& entry = synth_targets[slot][target];
     if (entry.view == VK_NULL_HANDLE) return;
 
+    // Wait for prior readers (blit TRANSFER, SGSR1 FRAGMENT, or renderpass COLOR_ATTACHMENT) of
+    // the destination target before overwriting it to eliminate WAR flicker/UBWC corruption.
+    // Emit the global compute->compute memory barrier only once after DispatchShared so 3x/4x
+    // generated frames keep the shared flow textures hot in Adreno L2/UCHE cache.
+    const bool need_shared_sync = !shared_synced;
+    shared_synced = true;
+
     VkMemoryBarrier mem_bar{};
     mem_bar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     mem_bar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
     mem_bar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
 
-    const VkImageMemoryBarrier target_before =
-        MakeBarrier(image, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                    VK_IMAGE_LAYOUT_GENERAL);
-    vkd.CmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mem_bar, 0, nullptr, 1,
-                           &target_before);
+    const VkImageMemoryBarrier target_before = MakeBarrier(
+        image,
+        VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_SHADER_WRITE_BIT,
+        VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+
+    vkd.CmdPipelineBarrier(
+        cmdbuf,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, need_shared_sync ? 1u : 0u,
+        need_shared_sync ? &mem_bar : nullptr, 0, nullptr, 1, &target_before);
 
     const Pass& p = synth_pass[bank];
     const KernelPipeline& kp = shaders->KernelFor(p.id);
@@ -761,6 +1024,24 @@ void Lsfg4Chain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count
                               &entry.sets[bank], 0, nullptr);
     vkd.CmdDispatch(cmdbuf, static_cast<uint32_t>(p.groups.w),
                     static_cast<uint32_t>(p.groups.h), 1u);
+
+    if (edge_enabled && entry.edge_sets[bank] != VK_NULL_HANDLE) {
+        const VkImageMemoryBarrier edge_bar = MakeBarrier(
+            image, VK_ACCESS_SHADER_WRITE_BIT,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        vkd.CmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1,
+                               &edge_bar);
+
+        const Pass& ep = edge_pass[bank];
+        const KernelPipeline& ekp = shaders->KernelFor(kEdgeKernelId);
+        vkd.CmdBindPipeline(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, ekp.pipeline);
+        vkd.CmdBindDescriptorSets(cmdbuf, VK_PIPELINE_BIND_POINT_COMPUTE, ekp.layout, 0, 1,
+                                  &entry.edge_sets[bank], 0, nullptr);
+        vkd.CmdDispatch(cmdbuf, static_cast<uint32_t>(ep.groups.w),
+                        static_cast<uint32_t>(ep.groups.h), 1u);
+    }
 
     const VkImageMemoryBarrier target_after =
         MakeBarrier(image, VK_ACCESS_SHADER_WRITE_BIT,

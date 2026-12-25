@@ -186,6 +186,13 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **LSFG 4.0（含共用 LSFG 3.1 合成層）深度頻寬、流暢度與穩定性重構（專為 XREAL Aura / Z Fold 7 / Adreno 7xx 共享記憶體頻寬優化，custom16）**：
+            1. **根治補幀畫面閃爍、跳動與 UBWC 錯亂（WAR 資料競爭修正）**：將 `vk_renderer.c` 與 `fg_present.c` 的補幀合成目標全面改為依 `FRAMES_IN_FLIGHT` 雙緩衝隔離（`VKR_LSFG_MAX_TARGETS` / `LSFG_MAX_TARGETS` 擴充至 `12`），並補齊 LSFG 4.0 與 LSFG 3.1 目標寫入前的 `TRANSFER / FRAGMENT / COLOR_ATTACHMENT -> COMPUTE` 同步屏障，徹底避免 Frame N+1 覆寫正在 blit 或 SGSR1 升頻中的 Frame N 畫面。
+            2. **Shared-Memory `16×16` Tiled Pyramid + 零冗餘全解析度複製（`lsfg4_pyramid.comp`）**：取代原本 DXBC `32×32`（1024-thread）Pass 401，直接由歷史影格紋理建構 `level0..level6` 並改以 `flow.divided(64, 64)` 派發，完全省去 2 張全解析度 `originals` 顯存與每幀 100% 的全解析度 DRAM 寫入，派發工作群組數在 50% Flow 下最多降為 1/4。
+            3. **Parity + 雙向 Wave-Batching（全 GPU 屏障砍半 >52% + Adreno L2/UCHE 熱快取重用）**：`416..421` 依奇偶層分批（42–48 道屏障壓成 12 道），光流 `405..410 / 411..415 / 422..426` 以獨立雙 `scratch` bank 讓前向與後向同波執行，命中 L2 快取並大幅減少與遊戲爭搶 LPDDR5X 頻寬；3×/4× 合成階段僅於首張補幀執行一次全域 Compute 屏障，跨張重用熱快取。
+            4. **單一大塊連續顯存池（Single-Slab Sub-Allocation）**：將原本 170–200 次零散 `vkAllocateMemory` 合併為每個相容記憶體型別 1 塊連續 `DEVICE_LOCAL` 顯存（依對齊由大到小緊密排列），降低 KGSL/SMMU TLB 衝擊與 OOM 崩潰風險。
+            5. **靜止邊緣保護（`lsfg4_edge.comp` Pass 433）**：整合輕量靜止邊緣穩定著色器（動態像素直接早退），在轉動視角時抑制畫面中央主角與 UI/HUD 邊緣閃爍（於 `RGBA8_UNORM` 目標自動啟用）。
+            6. **多執行緒平行編譯管線 + `VK_ERROR_DEVICE_LOST` 防護**：最多以 4 執行緒搭配獨立 `VkPipelineCache` 平行編譯 32 個著色器並 `vkMergePipelineCaches` 持久化，消除冷啟動卡頓；於 `vkWaitForFences` 與 `vkQueueSubmit` 加入 `VK_ERROR_DEVICE_LOST` 安全處置，避免 GPU 逾時後進入無限重試／當機迴圈。
           - **修正直接啟動容器時 5 項側邊欄設定無法記憶問題 + 跑分變異體（Antutu / Ludashi）移除遊戲分類標記（custom15）**：
             1. 修正 **FPS 限制器**、**螢幕觸控模式**、**RTS 手勢開關**、**手勢設定檔**（原本連捷徑也未存檔）與 **虛擬按鍵設定檔** 於直接開啟容器時未寫入 `container`、重開即歸零的問題，並調整啟動順序讓 `runtimeFpsLimit` 於 LSFG 螢幕更新率匹配之前載入。
             2. 完整保留全部 4 個變異體的獨立圖示與包名（`Standard`、`Ludashi`、`Pubg`、`Antutu`），僅將 `android:appCategory="game"` 與 `android:isGame="true"` 移至 `Standard` 與 `Pubg` 專屬 Manifest，讓 `Antutu` 與 `Ludashi` 不再於 APK 層宣告為遊戲，避免三星 One UI 8.5 / 9.0 GOS 強制歸類為遊戲壓頻。

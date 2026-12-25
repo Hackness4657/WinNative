@@ -31,7 +31,7 @@
 #define FG_MAX_GENERATIONS VKR_LSFG_MAX_GENERATIONS
 #endif
 
-#define FG_MAX_TARGETS (FG_FRAMES_IN_FLIGHT + FG_MAX_GENERATIONS)
+#define FG_MAX_TARGETS (FG_FRAMES_IN_FLIGHT + FG_FRAMES_IN_FLIGHT * FG_MAX_GENERATIONS)
 #define FG_MAX_SWAPCHAIN_IMAGES 8u
 #define FG_READER_IMAGES 4
 #define FG_IMPORT_CACHE 8u
@@ -924,7 +924,8 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     }
 
     for (uint32_t g = 0; g < gen_count; g++) {
-        FgTarget* generated = &fg->targets[FG_FRAMES_IN_FLIGHT + g];
+        const uint32_t gt_idx = FG_FRAMES_IN_FLIGHT + fg->frame_index * FG_MAX_GENERATIONS + g;
+        FgTarget* generated = &fg->targets[gt_idx];
         if (fg->active_engine == FG_ENGINE_DIS) {
             // DIS blits its interpolated frame into whatever target it is given, so it goes
             // straight into the swapchain image, without a generated target and second blit.
@@ -936,7 +937,7 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, 0);
             continue;
         }
-        vkr_lsfg_generate_into(fg->lsfg, f->cmd, g, FG_FRAMES_IN_FLIGHT + g, generated->image,
+        vkr_lsfg_generate_into(fg->lsfg, f->cmd, g, gt_idx, generated->image,
                                generated->view, fg->extent.width, fg->extent.height);
         fg_barrier(f->cmd, fg->swapchain_images[gen_index[g]], VK_IMAGE_LAYOUT_UNDEFINED,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
@@ -990,9 +991,14 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     si.signalSemaphoreCount = signal_count;
     si.pSignalSemaphores = signal;
 
-    if (vkQueueSubmit(fg->queue, 1, &si, f->fence) != VK_SUCCESS) {
-        FG_LOGE("vkQueueSubmit failed; dropping this frame");
-        vkDeviceWaitIdle(fg->device);
+    VkResult sr = vkQueueSubmit(fg->queue, 1, &si, f->fence);
+    if (sr != VK_SUCCESS) {
+        FG_LOGE("vkQueueSubmit failed (%d); dropping this frame", (int)sr);
+        if (sr == VK_ERROR_DEVICE_LOST) {
+            fg->running = false;
+        } else {
+            vkDeviceWaitIdle(fg->device);
+        }
         AImage_delete(image);
         return;
     }
@@ -1155,7 +1161,17 @@ static void* fg_thread(void* arg) {
 
             FgFrame* f = &fg->frames[fg->frame_index];
             if (f->submitted) {
-                vkWaitForFences(fg->device, 1, &f->fence, VK_TRUE, UINT64_MAX);
+                VkResult fw = vkWaitForFences(fg->device, 1, &f->fence, VK_TRUE, 1000000000ULL);
+                if (fw == VK_ERROR_DEVICE_LOST) {
+                    FG_LOGE("vkWaitForFences returned VK_ERROR_DEVICE_LOST; stopping presenter");
+                    AImage_delete(image);
+                    fg->running = false;
+                    break;
+                } else if (fw == VK_TIMEOUT) {
+                    FG_LOGW("vkWaitForFences timed out after 1s; dropping frame");
+                    AImage_delete(image);
+                    continue;
+                }
             }
             if (f->held) {
                 AImage_delete(f->held);
