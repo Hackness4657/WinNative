@@ -34,6 +34,7 @@ public final class LosslessScaling {
 
     public static final String MODEL_3_1 = "3.1";
     public static final String MODEL_4_0 = "4.0";
+    public static final String MODEL_ZEROFG = "zerofg";
 
     private static final String TAG = "LosslessScaling";
     private static final String DLL_NAME = "Lossless.dll";
@@ -73,8 +74,23 @@ public final class LosslessScaling {
 
     private LosslessScaling() {}
 
+    public static String normalizeModel(String model) {
+        if (MODEL_ZEROFG.equals(model)) return MODEL_ZEROFG;
+        if (MODEL_4_0.equals(model)) return MODEL_4_0;
+        return MODEL_3_1;
+    }
+
     public static File getStoreDir(Context context) {
         return new File(context.getFilesDir(), STORE_DIR);
+    }
+
+    public static String getZeroFgCacheSpec(Context context) {
+        File store = getStoreDir(context);
+        if (!store.isDirectory()) {
+            // Best effort; pipeline cache is optional if directory creation fails.
+            store.mkdirs();
+        }
+        return "zerofg:" + new File(store, "zerofg").getAbsolutePath();
     }
 
     public static File getCacheFile(Context context, boolean fp16) {
@@ -105,12 +121,13 @@ public final class LosslessScaling {
     }
 
     /**
-     * Resolve the active cache path for the requested LSFG model ("3.1" or "4.0") and precision.
-     * For LSFG 4.0 with mixed FP16 enabled, appends "#fp16" so vkr_lsfg_create compiles FP16
-     * literal-weight dot products without changing the underlying cache file.
-     * Falls back cleanly to whichever model is installed if the requested one is absent.
+     * Resolve the active cache path for the requested frame-gen model ("3.1", "4.0", or "zerofg")
+     * and precision. ZeroFG 1.3 uses built-in SPIR-V shaders and requires no external Lossless.dll.
      */
     public static String resolveCachePath(Context context, String model, boolean preferFp16) {
+        if (MODEL_ZEROFG.equals(model)) {
+            return getZeroFgCacheSpec(context);
+        }
         final boolean wantV4 = MODEL_4_0.equals(model);
         if (wantV4 && isV4Installed(context)) {
             File v4 = getV4CacheFile(context);
@@ -124,7 +141,7 @@ public final class LosslessScaling {
             File v4 = getV4CacheFile(context);
             return preferFp16 ? (v4.getAbsolutePath() + "#fp16") : v4.getAbsolutePath();
         }
-        return null;
+        return getZeroFgCacheSpec(context);
     }
 
     public static String installedModelsSummary(Context context) {

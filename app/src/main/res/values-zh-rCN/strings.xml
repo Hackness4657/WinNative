@@ -2757,6 +2757,11 @@
     <string name="frame_generation_preset_performance_note" formatted="false">以 50% 分辨率估算运动。约为“画质”GPU 开销的 46%，几乎没有可见损失。</string>
     <string name="frame_generation_preset_balanced_note" formatted="false">以 70% 分辨率估算运动。约为“画质”GPU 开销的 61%。推荐用于掌机。</string>
     <string name="frame_generation_preset_quality_note" formatted="false">以完整分辨率估算运动。开销最高；仅在游戏有 GPU 余量时使用。</string>
+    <string name="session_drawer_frame_generation_model">补帧模型版本</string>
+    <string name="session_drawer_frame_generation_model_3_1">LSFG 3.1</string>
+    <string name="session_drawer_frame_generation_model_4_0">LSFG 4.0</string>
+    <string name="session_drawer_frame_generation_model_zerofg">ZeroFG 1.3</string>
+    <string name="session_drawer_frame_generation_model_zerofg_note">内置 Vulkan 1.3 稠密光流＋HUD S.H.I.E.L.D. 护盾＋Motion R.A.N.G.E. 防光环（直写 RGBA8 免 Blit，无需 Lossless.dll）。</string>
     <string name="settings_frame_generation_title">帧生成</string>
     <string name="settings_frame_generation_importing">正在查找 Lossless Scaling…</string>
     <string name="settings_frame_generation_ready">Lossless Scaling 着色器已就绪。</string>

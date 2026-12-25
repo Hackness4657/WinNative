@@ -30,6 +30,7 @@ static uint32_t g_dis_min_side = DIS_FLOW_MIN_SIDE_DEFAULT;
 static uint32_t g_target_fps;
 
 static int g_caps_lsfg, g_caps_dis;
+static int g_probed_sync2, g_probed_f16;
 static const char *g_reason = "not probed";
 
 static int format_supports(VkFormat fmt, VkFormatFeatureFlags want) {
@@ -49,6 +50,8 @@ static uint64_t now_ns(void) {
 const void *fge_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd,
                       VkFormat ring_fmt) {
     g_pd = pd;
+    g_probed_sync2 = 0;
+    g_probed_f16 = 0;
     if (!vkd_bind_proc(gipa, inst)) {
         g_caps_lsfg = g_caps_dis = 0;
         g_reason = "the compositor's Vulkan entry points could not be resolved";
@@ -71,17 +74,30 @@ const void *fge_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
     g_caps_dis = 1;
     g_reason = g_caps_lsfg ? "supported" : "the driver has no storage half-float images";
 
-    /* Probe features needed by LSFG 4.0 (vulkanMemoryModel, robustBufferAccess,
-     * storage-image features, optional shaderFloat16). vk_present.c retries without
-     * this chain if a driver ever rejects it. */
+    /* Probe features needed by LSFG 4.0 and ZeroFG 1.3 (vulkanMemoryModel, robustBufferAccess,
+     * storage-image features, Vulkan 1.3 synchronization2, optional shaderFloat16).
+     * vk_present.c retries without this chain if a driver ever rejects it. */
     if (g_caps_lsfg && vkd.GetPhysicalDeviceFeatures2) {
+        static VkPhysicalDeviceVulkan13Features s_v13;
         static VkPhysicalDeviceShaderFloat16Int8Features s_f16;
         static VkPhysicalDeviceVulkanMemoryModelFeatures s_vmm;
         static VkPhysicalDeviceFeatures2 s_feat2;
 
+        VkPhysicalDeviceProperties pd_props;
+        memset(&pd_props, 0, sizeof(pd_props));
+        if (vkd.GetPhysicalDeviceProperties) {
+            vkd.GetPhysicalDeviceProperties(pd, &pd_props);
+        }
+
+        VkPhysicalDeviceVulkan13Features q_v13 = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+        };
         VkPhysicalDeviceShaderFloat16Int8Features q_f16 = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
         };
+        if (pd_props.apiVersion >= VK_API_VERSION_1_3) {
+            q_f16.pNext = &q_v13;
+        }
         VkPhysicalDeviceVulkanMemoryModelFeatures q_vmm = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
         };
@@ -96,6 +112,7 @@ const void *fge_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
             memset(&s_feat2, 0, sizeof(s_feat2));
             memset(&s_vmm, 0, sizeof(s_vmm));
             memset(&s_f16, 0, sizeof(s_f16));
+            memset(&s_v13, 0, sizeof(s_v13));
 
             s_feat2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
             s_feat2.features.robustBufferAccess = VK_TRUE;
@@ -107,11 +124,22 @@ const void *fge_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
             s_vmm.vulkanMemoryModelDeviceScope = q_vmm.vulkanMemoryModelDeviceScope;
             s_feat2.pNext = &s_vmm;
 
+            void *tail = NULL;
+            if (pd_props.apiVersion >= VK_API_VERSION_1_3 && q_v13.synchronization2) {
+                s_v13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+                s_v13.synchronization2 = VK_TRUE;
+                s_v13.pNext = tail;
+                tail = &s_v13;
+                g_probed_sync2 = 1;
+            }
             if (q_f16.shaderFloat16) {
                 s_f16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
                 s_f16.shaderFloat16 = VK_TRUE;
-                s_vmm.pNext = &s_f16;
+                s_f16.pNext = tail;
+                tail = &s_f16;
+                g_probed_f16 = 1;
             }
+            s_vmm.pNext = tail;
             return &s_feat2;
         }
     }
@@ -120,10 +148,14 @@ const void *fge_probe(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysica
 
 void fge_device_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance inst, VkPhysicalDevice pd,
                       VkDevice dev, VkQueue queue, uint32_t qfam, int features_enabled) {
-    (void)queue; (void)qfam; (void)features_enabled;
+    (void)queue; (void)qfam;
     g_pd = pd;
     g_dev = dev;
     if (!vkd.CreateInstance) vkd_bind_proc(gipa, inst);
+    vkd_set_device_features(features_enabled && g_probed_sync2,
+                            features_enabled && g_probed_f16,
+                            false,
+                            features_enabled != 0);
 }
 
 int fge_caps_ok(int kind) {

@@ -2796,9 +2796,11 @@
     <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · 大核 %2$d/%3$d</string>
     <string name="session_drawer_performance_telemetry_cores_only">大核 %1$d/%2$d</string>
     <string name="settings_other_performance_title">效能預設（免 Root）</string>
-    <string name="session_drawer_frame_generation_model">LSFG 模型版本</string>
+    <string name="session_drawer_frame_generation_model">補幀模型版本</string>
     <string name="session_drawer_frame_generation_model_3_1">LSFG 3.1</string>
     <string name="session_drawer_frame_generation_model_4_0">LSFG 4.0</string>
+    <string name="session_drawer_frame_generation_model_zerofg">ZeroFG 1.3</string>
+    <string name="session_drawer_frame_generation_model_zerofg_note">內建 Vulkan 1.3 稠密光流＋HUD S.H.I.E.L.D. 護盾＋Motion R.A.N.G.E. 防光環（直寫 RGBA8 免 Blit，不需 Lossless.dll）。</string>
     <string name="session_drawer_frame_generation_model_4_0_missing">請在遊戲設定中匯入 Steam 預設正式版的 Lossless.dll 以啟用 LSFG 4.0（會保留原本的 3.1）。</string>
     <string name="session_drawer_frame_generation_precision">4.0 運算精度</string>
     <string name="session_drawer_frame_generation_precision_fp32">FP32</string>

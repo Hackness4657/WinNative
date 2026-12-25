@@ -186,6 +186,15 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **LSFG 4.0 與 ZeroFG 1.3 雙補幀引擎極致優化 + 修正 SGSR1／銳化／FPS 限制器重開容器被重置 + 修正光流比例條刻度錯位（custom21）**：
+            1. **LSFG 4.0 合成前持續 HUD／主角光流護盾（Pass 434 `lsfg4_shield.comp` / `.vkpipe.v6`）**：於 Pass 403/404 畫面合成「之前」，以 `flow/4`（約 `224×126`、全程駐留 Adreno L2 快取、`16×16` shared-memory 零資料競爭）維護時間持久 `R8_UNORM` HUD／前景鎖定圖（約 28 KB）；當鏡頭旋轉或背景平移時，在合成前直接衰減 HUD、角色輪廓與高剪切／前後向不一致區的光流向量（`mvFwd` / `mvBwd` / `fineFwd` / `fineBwd`）並強化 `staticMask`，從源頭徹底壓低 HUD 與角色頻閃（不依賴顏色），再配合 Pass 433 形成雙層防護。
+            2. **完整整合並針對 Adreno 7xx／8xx 極致優化 `ZeroFG 1.3`（ReallyZero 稠密光流引擎，內建 HUD S.H.I.E.L.D.＋Motion R.A.N.G.E.＋Clean S.C.O.U.T.）**：
+               - 支援 X11、DRI3 與 Wayland 三種顯示路徑，並於側邊欄「補幀模型版本」與 **LSFG 3.1 / LSFG 4.0** 並列為第三個引擎（**無需 `Lossless.dll`**，遊戲中可即時熱切換）。
+               - 啟用 **Direct RGBA8 零 Blit 直寫**（省去每幀 10-bit 中介層與全解析度 Blit，大幅節省 XREAL Aura / Z Fold 7 LPDDR5X 頻寬）、**延遲分配 `fallback_output_`**（直接省下約 8.3 MB 顯存）、**磁碟持久化 `VkPipelineCache` ＋ 啟動前預熱 `rgba8_final/phase/clean` 管線**（消除切換 2×/3×/4× 首幀卡頓），並於 X11／DRI3／Wayland 全面啟用 Vulkan 1.3 `synchronization2`、Adreno 8-lane quad shuffle／FP16／硬體 Cubic 快速路徑，以及雙影格金字塔與多相位流程重用。
+            3. **修正 SGSR1、銳化（螢幕效果）與 FPS 限制器重開容器後被重置的問題（`XServerDisplayActivity.java`、`ShortcutSettingsComposeDialog.kt`）**：
+               - 將 `SGSR1` 與 `螢幕效果（含銳化）` 改為直接寫入容器設定檔（`container.putExtra` + `container.saveData()`）並同步 `commit()` 至偏好設定，載入順序統一為「捷徑覆寫 → 容器設定 → 舊偏好設定」，同時修正容器覆寫後重載與 `setupUI()` 結束立即同步側邊欄狀態。
+               - 提早載入 `runtimeFpsLimit`（於更新率與 Wayland/Gamescope 環境設定之前）、捷徑自動繼承容器 FPS 限制、側邊欄直接顯示 `runtimeFpsLimit`（避免 Wayland 或早開抽屜顯示為關閉），並修正螢幕更新率暫態變化時誤把已儲存的 FPS 限制覆寫清空的問題。
+            4. **修正光流解析度比例（Flow Scale）滑桿刻度標示嚴重錯位（`GameSettings.kt`）**：原本以均分 5 欄排列 `25% / 40% / 50% / 70% / 100%` 導致 `50%` 標示落在正中央而實際滑塊位於 1/3 處；改為依滑桿線性行程 `(mark - 25) / 75` 精準對齊每個刻度文字至滑塊中心點。
           - **修正 X11 中英混打漏中文字（如 `我的RAM只有12GB` → 只剩 `RAM12GB`）、修正剪貼簿貼上導致容器當機 + LSFG 4.0 光流一致性／去遮蔽全域抗頻閃穩定器（custom20）**：
             1. **徹底修正 X11 直送模式中英混打漏掉中文字（`XServer.java`）**：移除先前後端逾時就中止鍵碼注入改走剪貼簿的錯誤退回機制（Wine `winex11.drv` 的 `XRefreshKeyboardMapping` 為延遲讀取且 `gdi_display` 與視窗執行緒分屬不同 `XClient`，導致 `custom17–19` 逾時直接丟棄中文批次）；改為將整句（最多 80 個不重複非 ASCII 字元）於送出任何按鍵前一次預映射並僅發送單次 `MappingNotify`，隨後依原字元順序精準注入中文與英文（重複字共用槽位、96 槽位輪轉不覆蓋前句），中英混打與長句不再漏字。
             2. **修正剪貼簿貼上偶發導致容器直接 Crash（`WindowRequests.java`、`WineRequestHandler.java`、`SelectionManager.java`）**：修正 `WindowRequests.getProperty` 在 Wine 傳入 `longLength = ~0L / INT_MAX` 讀取剪貼簿屬性時發生 32-bit 有號整數溢位拋出 `BadValue` 引發 X11 協定錯亂崩潰的問題（改為無號 64-bit `long` 計算並於鎖定輸出串流前驗證）；同時將 `WineRequestHandler` 讀寫 Android 剪貼簿改至主執行緒 `Looper` 並補齊空剪貼簿／`null` 防護，以及 `SelectionManager` 斷線保護。

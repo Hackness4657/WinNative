@@ -29,6 +29,7 @@ typedef struct VkDispatch {
     PFN_vkDestroyInstance DestroyInstance;
     PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices;
     PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties;
+    PFN_vkGetPhysicalDeviceProperties2 GetPhysicalDeviceProperties2;
     PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;
     PFN_vkGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
@@ -171,6 +172,13 @@ bool vkd_bind(void* libvulkan_handle, VkInstance instance);
 // For callers that already hold the driver's vkGetInstanceProcAddr rather than a dlopen handle
 // (the Wayland compositor resolves Turnip through adrenotools).
 bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
+
+VkInstance vkd_instance(void);
+void vkd_set_device_features(bool sync2, bool f16, bool cubic, bool ext_storage_fmt);
+bool vkd_sync2_enabled(void);
+bool vkd_f16_enabled(void);
+bool vkd_cubic_enabled(void);
+bool vkd_ext_storage_fmt_enabled(void);
 
 #ifdef __cplusplus
 }

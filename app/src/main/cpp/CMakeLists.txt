@@ -106,6 +106,7 @@ set(SHADER_LIST
     "sgsr1:frag:sgsr1_frag"
     "lsfg4_pyramid:comp:lsfg4_pyramid_comp"
     "lsfg4_edge:comp:lsfg4_edge_comp"
+    "lsfg4_shield:comp:lsfg4_shield_comp"
 )
 
 set(SHADER_HEADERS "")
@@ -137,6 +138,12 @@ add_custom_target(winlator_shaders DEPENDS ${SHADER_HEADERS})
 
 # WFG frame generator (DIS optical flow + interpolation), linked by libwinlator and libwnwayland.
 add_subdirectory(wfg)
+
+# ZeroFG 1.3 frame generator (ReallyZero dense optical flow + S.H.I.E.L.D. + R.A.N.G.E.),
+# compiled with prebuilt SPIR-V and direct RGBA8 storage output (zero blit overhead).
+set(ZEROFG_PREBUILT_SHADERS "ON" CACHE STRING "" FORCE)
+set(ZEROFG_DF_DIRECT_RGBA8 ON CACHE BOOL "" FORCE)
+add_subdirectory(zerofg)
 
 # ----------------------------------------------------------------------------
 # Winlator native library (X-server, AHB, Vulkan compositor, helpers)
@@ -194,6 +201,7 @@ target_compile_features(winlator PRIVATE cxx_std_17)
 
 target_link_libraries(winlator
         wfg
+        zerofg
         log
         android
         mediandk

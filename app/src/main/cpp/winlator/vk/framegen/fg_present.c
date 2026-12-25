@@ -103,6 +103,9 @@ struct FgPresenter {
     VkrDis* dis;
     uint32_t active_engine;
     char* cache_path;
+    bool ext_sync2;
+    bool ext_f16;
+    bool ext_cubic;
 
     pthread_t thread;
     pthread_mutex_t lock;
@@ -283,7 +286,7 @@ static bool fg_create_device(FgPresenter* fg) {
         VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
         VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
     };
-    const char* enable[10];
+    const char* enable[12];
     uint32_t enable_n = 0;
     for (uint32_t i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
         if (!fg_has_extension(exts, count, required[i])) {
@@ -299,6 +302,13 @@ static bool fg_create_device(FgPresenter* fg) {
     if (fg_has_extension(exts, count, VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME)) {
         enable[enable_n++] = VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME;
     }
+    bool enable_cubic = false;
+#ifdef VK_EXT_FILTER_CUBIC_EXTENSION_NAME
+    if (fg_has_extension(exts, count, VK_EXT_FILTER_CUBIC_EXTENSION_NAME)) {
+        enable[enable_n++] = VK_EXT_FILTER_CUBIC_EXTENSION_NAME;
+        enable_cubic = true;
+    }
+#endif
     const char* xr_low_prio_env = getenv("WINNATIVE_XR_LOW_GPU_PRIORITY");
     bool enable_low_prio = false;
 #ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
@@ -310,9 +320,19 @@ static bool fg_create_device(FgPresenter* fg) {
 #endif
     free(exts);
 
+    VkPhysicalDeviceProperties pd_props;
+    memset(&pd_props, 0, sizeof(pd_props));
+    vkGetPhysicalDeviceProperties(fg->physical_device, &pd_props);
+
+    VkPhysicalDeviceVulkan13Features v13_query = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+    };
     VkPhysicalDeviceShaderFloat16Int8Features f16_query = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
     };
+    if (pd_props.apiVersion >= VK_API_VERSION_1_3) {
+        f16_query.pNext = &v13_query;
+    }
     VkPhysicalDeviceVulkanMemoryModelFeatures memory_model = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
     };
@@ -334,6 +354,9 @@ static bool fg_create_device(FgPresenter* fg) {
         enabled.robustBufferAccess = VK_TRUE;
     }
 
+    VkPhysicalDeviceVulkan13Features enable_v13 = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+    };
     VkPhysicalDeviceShaderFloat16Int8Features enable_f16 = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
     };
@@ -342,9 +365,22 @@ static bool fg_create_device(FgPresenter* fg) {
     };
     enable_memory_model.vulkanMemoryModel = VK_TRUE;
     enable_memory_model.vulkanMemoryModelDeviceScope = memory_model.vulkanMemoryModelDeviceScope;
+    void* tail = NULL;
+    bool has_f16 = false;
+    bool has_sync2 = false;
     if (f16_query.shaderFloat16) {
         enable_f16.shaderFloat16 = VK_TRUE;
-        enable_memory_model.pNext = &enable_f16;
+        enable_f16.pNext = tail;
+        tail = &enable_f16;
+        has_f16 = true;
+    }
+    enable_memory_model.pNext = tail;
+    void* dev_pnext = &enable_memory_model;
+    if (pd_props.apiVersion >= VK_API_VERSION_1_3 && v13_query.synchronization2 == VK_TRUE) {
+        enable_v13.synchronization2 = VK_TRUE;
+        enable_v13.pNext = dev_pnext;
+        dev_pnext = &enable_v13;
+        has_sync2 = true;
     }
 
     float priority = 1.0f;
@@ -364,7 +400,7 @@ static bool fg_create_device(FgPresenter* fg) {
 #endif
 
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dci.pNext = &enable_memory_model;
+    dci.pNext = dev_pnext;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = enable_n;
@@ -376,10 +412,19 @@ static bool fg_create_device(FgPresenter* fg) {
         qci.pNext = NULL;
         res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
     }
+    if (res != VK_SUCCESS && has_sync2) {
+        has_sync2 = false;
+        dci.pNext = &enable_memory_model;
+        res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
+    }
     if (res != VK_SUCCESS) {
         FG_LOGE("vkCreateDevice -> %d", res);
         return false;
     }
+    fg->ext_sync2 = has_sync2;
+    fg->ext_f16 = has_f16;
+    fg->ext_cubic = enable_cubic;
+    vkd_set_device_features(fg->ext_sync2, fg->ext_f16, fg->ext_cubic, true);
     vkGetDeviceQueue(fg->device, fg->queue_family, 0, &fg->queue);
 
     fg->get_ahb_props = (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)vkGetDeviceProcAddr(
@@ -1129,6 +1174,7 @@ static void* fg_thread(void* arg) {
         if (!running) break;
 
         if (!vkd_bind(fg->vulkan_handle, fg->instance)) break;
+        vkd_set_device_features(fg->ext_sync2, fg->ext_f16, fg->ext_cubic, true);
         fg_apply_config(fg);
 
         while (true) {

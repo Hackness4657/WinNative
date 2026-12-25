@@ -33,10 +33,14 @@ public:
     [[nodiscard]] bool IsMixedFp16() const { return mixed_fp16; }
     [[nodiscard]] bool UsesTiledPyramid() const { return tiled_pyramid; }
     [[nodiscard]] bool HasEdgeGuard() const { return has_edge_guard; }
+    [[nodiscard]] bool HasShield() const { return has_shield; }
 
     [[nodiscard]] const KernelPipeline& KernelFor(int resource_id) const {
         if (resource_id == kEdgeKernelId) {
             return edge_kernel;
+        }
+        if (resource_id == kShieldKernelId) {
+            return shield_kernel;
         }
         return kernels.at(static_cast<size_t>(resource_id - static_cast<int>(LSFG4_SHADER_FIRST)));
     }
@@ -60,9 +64,11 @@ private:
     VkPhysicalDeviceMemoryProperties mem_props{};
     std::array<KernelPipeline, LSFG4_SHADER_COUNT> kernels{};
     KernelPipeline edge_kernel{};
+    KernelPipeline shield_kernel{};
     bool mixed_fp16{false};
     bool tiled_pyramid{false};
     bool has_edge_guard{false};
+    bool has_shield{false};
     bool valid{false};
 };
 

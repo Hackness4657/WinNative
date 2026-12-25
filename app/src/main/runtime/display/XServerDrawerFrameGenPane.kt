@@ -433,10 +433,10 @@ private fun LosslessFrameGenOptions(
             )
 
             ChipFlow {
-                if (lsfgV3Available || !lsfgV4Available) {
+                if (lsfgV3Available) {
                     HUDToggleChip(
                         label = stringResource(R.string.session_drawer_frame_generation_model_3_1),
-                        checked = lsfgModel != "4.0",
+                        checked = lsfgModel == "3.1",
                         onClick = { onModelSelected("3.1") },
                         modifier = Modifier.paneNavItem(
                             cornerRadius = (16f * paneScale).dp,
@@ -453,9 +453,23 @@ private fun LosslessFrameGenOptions(
                         onActivate = { if (lsfgV4Available) onModelSelected("4.0") },
                     ),
                 )
+                HUDToggleChip(
+                    label = stringResource(R.string.session_drawer_frame_generation_model_zerofg),
+                    checked = lsfgModel == "zerofg",
+                    onClick = { onModelSelected("zerofg") },
+                    modifier = Modifier.paneNavItem(
+                        cornerRadius = (16f * paneScale).dp,
+                        onActivate = { onModelSelected("zerofg") },
+                    ),
+                )
             }
 
-            if (!lsfgV4Available) {
+            if (lsfgModel == "zerofg") {
+                FrameGenNote(
+                    stringResource(R.string.session_drawer_frame_generation_model_zerofg_note),
+                    paneScale,
+                )
+            } else if (!lsfgV4Available) {
                 FrameGenNote(
                     stringResource(R.string.session_drawer_frame_generation_model_4_0_missing),
                     paneScale,
@@ -561,11 +575,13 @@ private fun LosslessFrameGenOptions(
             )
         }
 
-        FrameGenFlowScaleRow(
-            flowScale = flowScale,
-            onFlowScaleChanged = onFlowScaleChanged,
-            paneScale = paneScale,
-        )
+        if (lsfgModel != "zerofg") {
+            FrameGenFlowScaleRow(
+                flowScale = flowScale,
+                onFlowScaleChanged = onFlowScaleChanged,
+                paneScale = paneScale,
+            )
+        }
 
         if (showContainerRes) {
             NavBooleanRow(

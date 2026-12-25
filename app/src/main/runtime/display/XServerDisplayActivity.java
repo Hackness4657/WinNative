@@ -913,12 +913,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 parseSettingInt(getFrameGenSetting("frameGenFlowScale", containerFlowScale), 70));
         frameGenContainerRes = !"0".equals(getFrameGenSetting("frameGenContainerRes", containerResMode));
         String savedModel = getFrameGenSetting("frameGenModel", containerModel);
-        frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(savedModel)
-                ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0
-                : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+        frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(savedModel);
         frameGenFp16 = "1".equals(getFrameGenSetting("frameGenFp16", containerFp16));
 
-        if (frameGenEnabled) {
+        if (frameGenEnabled && !com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
             int result = com.winlator.cmod.feature.library.LosslessAutoImport.INSTANCE.sync(this).getResult();
             if (result != com.winlator.cmod.feature.library.LosslessAutoImport.RESULT_READY) {
                 Log.i("XServerDisplayActivity", "Lossless shader sync at launch: result=" + result);
@@ -940,7 +938,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         refreshFrameGenCachePath();
         if (frameGenCachePath == null) {
             if (frameGenEnabled) {
-                Log.w("XServerDisplayActivity", "frameGen requested but no Lossless shader cache");
+                Log.w("XServerDisplayActivity", "frameGen requested but no shader cache");
             }
             frameGenEnabled = false;
         }
@@ -951,12 +949,20 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private void refreshFrameGenCachePath() {
         frameGenV3Available = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.isV3Installed(this);
         frameGenV4Available = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.isV4Installed(this);
+        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
+            frameGenCachePath = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.getZeroFgCacheSpec(this);
+            return;
+        }
         if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(frameGenModel)
-                && !frameGenV4Available && frameGenV3Available) {
-            frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
-        } else if (!com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(frameGenModel)
-                && !frameGenV3Available && frameGenV4Available) {
-            frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0;
+                && !frameGenV4Available) {
+            frameGenModel = frameGenV3Available
+                    ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1
+                    : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG;
+        } else if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1.equals(frameGenModel)
+                && !frameGenV3Available) {
+            frameGenModel = frameGenV4Available
+                    ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0
+                    : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG;
         }
         frameGenCachePath = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.resolveCachePath(
                 this, frameGenModel, frameGenFp16);
@@ -1759,15 +1765,19 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         boolean maxChanged = maxRate != lastKnownMaxRefreshRate;
         lastKnownMaxRefreshRate = maxRate;
 
-        // If the panel can no longer reach the configured limit, cap it so we don't render above what it can show.
-        if (runtimeFpsLimit > 0 && runtimeFpsLimit > maxRate) {
-            runtimeFpsLimit = maxRate;
+        // If the panel can no longer reach the configured limit, cap the active renderer transiently without wiping the saved user limit.
+        if (runtimeFpsLimit > 0 && maxRate > 0 && runtimeFpsLimit > maxRate) {
+            int effectiveCap = maxRate;
+            if (xServerView != null && xServerView.getRenderer() != null) {
+                xServerView.getRenderer().setFpsLimit(effectiveCap);
+            }
+            if (waylandSession != null) waylandSession.setFpsLimit(effectiveCap);
+            applyPreferredRefreshRate();
+        } else if (runtimeFpsLimit > 0 && maxRate >= runtimeFpsLimit) {
             if (xServerView != null && xServerView.getRenderer() != null) {
                 xServerView.getRenderer().setFpsLimit(runtimeFpsLimit);
             }
             if (waylandSession != null) waylandSession.setFpsLimit(runtimeFpsLimit);
-            persistFpsLimit();
-            applyPreferredRefreshRate();
         }
 
         syncFrameGenerationRefreshRate();
@@ -1781,8 +1791,19 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
     }
 
+    private void loadSavedFpsLimit() {
+        String savedFpsLimit = "";
+        if (shortcut != null) {
+            savedFpsLimit = shortcut.getExtra("fpsLimit", "");
+        }
+        if ((savedFpsLimit == null || savedFpsLimit.isEmpty()) && container != null) {
+            savedFpsLimit = container.getExtra("fpsLimit", "");
+        }
+        runtimeFpsLimit = Math.max(0, parseSettingInt(savedFpsLimit, 0));
+    }
+
     private void persistFpsLimit() {
-        String value = runtimeFpsLimit > 0 ? String.valueOf(runtimeFpsLimit) : null;
+        String value = runtimeFpsLimit > 0 ? String.valueOf(runtimeFpsLimit) : "0";
         if (shortcut != null) {
             shortcut.putExtra("fpsLimit", value);
             shortcut.saveData();
@@ -2336,6 +2357,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
 
         loadScreenEffectsSettings();
+        loadSavedFpsLimit();
 
         boolean recordToFile = preferences.getBoolean("hud_record_to_file", false);
         perfController = new SessionRecordingController(this);
@@ -2477,6 +2499,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     wineInfo = WineInfo.fromIdentifier(this, contentsManager, wineVersion);
                     imageFs.setWinePath(wineInfo.path);
                     resolveDisplayBackend();
+                    loadScreenEffectsSettings();
+                    loadSavedFpsLimit();
                 }
             }
 
@@ -5626,7 +5650,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 preferences.getBoolean("invert_gyro_x", false),
                 preferences.getBoolean("invert_gyro_y", false),
                 gyroscopeCardExpanded,
-                xServerView != null ? xServerView.getRenderer().getFpsLimit() : 0,
+                runtimeFpsLimit,
                 screenEffectsCardExpanded,
                 sgsrEnabled,
                 sgsrSharpness,
@@ -6138,9 +6162,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
                     @Override
                     public void onFrameGenModelSelected(String model) {
-                        String normalized = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(model)
-                                ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0
-                                : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+                        String normalized = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(model);
                         if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(normalized)
                                 && !frameGenV4Available) {
                             return;
@@ -7056,23 +7078,25 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void saveSGSRShortcutSettings() {
+        String clampedMode = String.valueOf(normalizeSGSRShortcutUpscaleMode(sgsrUpscaleMode));
+        String clampedSharpness = String.valueOf(Math.max(0, Math.min(100, sgsrSharpness)));
         if (shortcut != null) {
-            if (sgsrEnabled) {
-                shortcut.putExtra("sgsrEnabled", "1");
-                shortcut.putExtra("sgsrUpscaleMode", String.valueOf(normalizeSGSRShortcutUpscaleMode(sgsrUpscaleMode)));
-                shortcut.putExtra("sgsrSharpness", String.valueOf(Math.max(0, Math.min(100, sgsrSharpness))));
-            } else {
-                shortcut.putExtra("sgsrEnabled", null);
-                shortcut.putExtra("sgsrUpscaleMode", null);
-                shortcut.putExtra("sgsrSharpness", String.valueOf(Math.max(0, Math.min(100, sgsrSharpness))));
-            }
+            shortcut.putExtra("sgsrEnabled", sgsrEnabled ? "1" : "0");
+            shortcut.putExtra("sgsrUpscaleMode", sgsrEnabled ? clampedMode : null);
+            shortcut.putExtra("sgsrSharpness", clampedSharpness);
             shortcut.saveData();
-        } else if (preferences != null) {
+        } else if (container != null) {
+            container.putExtra("sgsrEnabled", sgsrEnabled ? "1" : "0");
+            container.putExtra("sgsrUpscaleMode", clampedMode);
+            container.putExtra("sgsrSharpness", clampedSharpness);
+            container.saveData();
+        }
+        if (shortcut == null && preferences != null) {
             preferences.edit()
                     .putBoolean("sgsr_enabled", sgsrEnabled)
                     .putInt("sgsr_upscale_mode", clampSGSRUpscaleMode(sgsrUpscaleMode))
                     .putInt("sgsr_sharpness", Math.max(0, Math.min(100, sgsrSharpness)))
-                    .apply();
+                    .commit();
         }
     }
 
@@ -7197,23 +7221,54 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void loadScreenEffectsSettings() {
-        if (preferences == null) return;
-        boolean legacyEnabled = preferences.getBoolean("fsr_enabled", false);
-        int legacyMode = preferences.getInt("fsr_mode", 0);
-        int legacyStrength = preferences.getInt("fsr_sharpness", 35);
+        boolean legacyEnabled = preferences != null && preferences.getBoolean("fsr_enabled", false);
+        int legacyMode = preferences != null ? preferences.getInt("fsr_mode", 0) : 0;
+        int legacyStrength = preferences != null ? preferences.getInt("fsr_sharpness", 35) : 35;
+
+        String rawEnabled = "";
+        String rawMode = "";
+        String rawSharpness = "";
         if (shortcut != null) {
-            sgsrEnabled = parseBoolean(shortcut.getExtra("sgsrEnabled", shortcut.getExtra("sgsr_enabled", "0")));
-            sgsrUpscaleMode = normalizeSGSRShortcutUpscaleMode(parsePositiveInt(
-                    shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", "1"))));
-            sgsrSharpness = Math.max(0, Math.min(100, parsePositiveInt(
-                    shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "35")))));
-        } else {
+            rawEnabled = shortcut.getExtra("sgsrEnabled", shortcut.getExtra("sgsr_enabled", ""));
+            rawMode = shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", ""));
+            rawSharpness = shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", ""));
+        }
+        if (rawEnabled.isEmpty() && container != null) {
+            rawEnabled = container.getExtra("sgsrEnabled", container.getExtra("sgsr_enabled", ""));
+        }
+        if (rawMode.isEmpty() && container != null) {
+            rawMode = container.getExtra("sgsrUpscaleMode", container.getExtra("sgsr_upscale_mode", ""));
+        }
+        if (rawSharpness.isEmpty() && container != null) {
+            rawSharpness = container.getExtra("sgsrSharpness", container.getExtra("sgsr_sharpness", ""));
+        }
+
+        if (!rawEnabled.isEmpty()) {
+            sgsrEnabled = parseBoolean(rawEnabled);
+        } else if (preferences != null) {
             sgsrEnabled = preferences.contains("sgsr_enabled")
                     ? preferences.getBoolean("sgsr_enabled", false)
                     : legacyEnabled && legacyMode == 0;
-            sgsrUpscaleMode = clampSGSRUpscaleMode(preferences.getInt("sgsr_upscale_mode", 1));
-            sgsrSharpness = preferences.getInt("sgsr_sharpness", legacyStrength);
+        } else {
+            sgsrEnabled = false;
         }
+
+        if (!rawMode.isEmpty()) {
+            sgsrUpscaleMode = normalizeSGSRShortcutUpscaleMode(parsePositiveInt(rawMode));
+        } else if (preferences != null) {
+            sgsrUpscaleMode = clampSGSRUpscaleMode(preferences.getInt("sgsr_upscale_mode", 1));
+        } else {
+            sgsrUpscaleMode = 1;
+        }
+
+        if (!rawSharpness.isEmpty()) {
+            sgsrSharpness = Math.max(0, Math.min(100, parseSettingInt(rawSharpness, 35)));
+        } else if (preferences != null) {
+            sgsrSharpness = Math.max(0, Math.min(100, preferences.getInt("sgsr_sharpness", legacyStrength)));
+        } else {
+            sgsrSharpness = 35;
+        }
+
         loadScreenEffects();
     }
 
@@ -7239,7 +7294,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         if (shortcut != null) {
             String fromShortcut = shortcut.getExtra("screenEffectsSettings", "");
             if (!fromShortcut.isEmpty()) json = fromShortcut;
-        } else if (preferences != null) {
+        }
+        if ((json == null || json.isEmpty()) && container != null) {
+            String fromContainer = container.getExtra("screenEffectsSettings", "");
+            if (!fromContainer.isEmpty()) json = fromContainer;
+        }
+        if ((json == null || json.isEmpty()) && preferences != null) {
             json = preferences.getString("screenEffectsSettings", null);
         }
         if (json == null || json.isEmpty()) return;
@@ -7268,7 +7328,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void saveScreenEffectsSettings() {
-        if (shortcut == null && preferences == null) return;
+        if (shortcut == null && container == null && preferences == null) return;
         try {
             JSONObject o = new JSONObject();
             o.put("vividEnabled", vividEnabled);
@@ -7292,8 +7352,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             if (shortcut != null) {
                 shortcut.putExtra("screenEffectsSettings", json);
                 shortcut.saveData();
-            } else if (preferences != null) {
-                preferences.edit().putString("screenEffectsSettings", json).apply();
+            } else if (container != null) {
+                container.putExtra("screenEffectsSettings", json);
+                container.saveData();
+            }
+            if (shortcut == null && preferences != null) {
+                preferences.edit().putString("screenEffectsSettings", json).commit();
             }
         } catch (JSONException e) {
             Log.e("XServerDisplayActivity", "Failed to save screen effects", e);
@@ -9825,15 +9889,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String containerSwapRB = container != null ? container.getExtra("swapRB", "0") : "0";
         renderer.setSwapRB("1".equals(getShortcutSetting("swapRB", containerSwapRB)));
 
-        String savedFpsLimit = shortcut != null
-                ? shortcut.getExtra("fpsLimit", "0")
-                : (container != null ? container.getExtra("fpsLimit", "0") : "0");
-        runtimeFpsLimit = Math.max(0, parseSettingInt(savedFpsLimit, 0));
+        loadSavedFpsLimit();
         int startupMaxRate = RefreshRateUtils.getMaxSupportedRefreshRate(this);
-        if (runtimeFpsLimit > 0 && startupMaxRate > 0 && runtimeFpsLimit > startupMaxRate) {
-            runtimeFpsLimit = startupMaxRate;
-        }
-        renderer.setFpsLimit(runtimeFpsLimit);
+        int effectiveStartupFpsLimit = (runtimeFpsLimit > 0 && startupMaxRate > 0 && runtimeFpsLimit > startupMaxRate)
+                ? startupMaxRate : runtimeFpsLimit;
+        renderer.setFpsLimit(effectiveStartupFpsLimit);
 
         applyFrameGenerationSettings(renderer, container);
         applyDisFrameGenerationSettings(renderer, container);
@@ -9853,6 +9913,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             xServerView.setVisibility(View.GONE);
             startWaylandSession(rootView, rootView.indexOfChild(xServerView) + 1);
         }
+        renderDrawerMenu();
 
         globalCursorSpeed = preferences.getFloat("cursor_speed", 1.0f);
         touchpadView = new TouchpadView(this, xServer, timeoutHandler, hideControlsRunnable);

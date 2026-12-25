@@ -14,6 +14,7 @@ namespace lsfg4 {
 using Ids = std::vector<int>;
 
 constexpr int kEdgeKernelId = 433;
+constexpr int kShieldKernelId = 434;
 
 enum class Format { rgba8, rg16, r16, r8 };
 
@@ -45,6 +46,7 @@ struct Plan {
     int levels{0};
     bool mask{true};
     bool externalHistory{true};
+    bool useShield{false};
     bool valid{false};
 
     std::vector<ImageDesc> images;
@@ -75,6 +77,7 @@ struct Plan {
     std::array<Ids, 2> heads;
     Ids maskData;
     Ids mixed;
+    int shieldState{-1};
 
     int image(Extent s, Format f = Format::rgba8) {
         const int id = static_cast<int>(images.size());
@@ -102,9 +105,10 @@ struct Plan {
 
     Plan() = default;
 
-    Plan(Extent size, float fraction, bool useMask, bool useExternalHistory = true)
+    Plan(Extent size, float fraction, bool useMask, bool useExternalHistory = true,
+         bool enableShield = false)
         : screen(size), flow{}, scale(fraction), mask(useMask),
-          externalHistory(useExternalHistory) {
+          externalHistory(useExternalHistory), useShield(enableShield && useMask) {
         if (!(fraction >= 0.25f && fraction <= 1.0f) || std::min(size.w, size.h) < 128 ||
             std::max(size.w, size.h) > 4096) {
             return;
@@ -134,6 +138,9 @@ struct Plan {
         heads = {group(2, half), group(2, half)};
         if (mask) {
             maskData = {image(half, Format::r8), image(half, Format::r16)};
+        }
+        if (useShield) {
+            shieldState = image(quarter, Format::r8);
         }
         mixed = group(2, quarter, Format::r16);
 
@@ -184,6 +191,9 @@ struct Plan {
         }
         if (kernel == 404 || kernel == kEdgeKernelId) {
             g = screen.divided(16, 16);
+        }
+        if (kernel == kShieldKernelId) {
+            g = e.divided(16, 16);
         }
         steps.push_back({kernel, g, std::move(from), std::move(to), syncBefore});
     }
@@ -371,11 +381,17 @@ struct Plan {
         }
 
         auto& l = pyramid.front();
+        const int prevImg = externalHistory ? sourcePrev : originals[static_cast<size_t>(prev)];
+        const int curImg = externalHistory ? source : originals[static_cast<size_t>(cur)];
+        if (useShield && shieldState >= 0 && !maskData.empty()) {
+            emit(kShieldKernelId,
+                 {prevImg, curImg},
+                 {l.mv[0], l.mv[1], l.fine[0], l.fine[1], maskData.front(), shieldState},
+                 true);
+        }
         emit(403, join(l.fine, l.b), mixed, true);
         synthBegin = steps.size();
 
-        const int prevImg = externalHistory ? sourcePrev : originals[static_cast<size_t>(prev)];
-        const int curImg = externalHistory ? source : originals[static_cast<size_t>(cur)];
         Ids inputs = {prevImg, curImg};
         for (const auto& v : {l.mv, l.fine, l.a, l.b, mixed}) {
             inputs = join(std::move(inputs), v);

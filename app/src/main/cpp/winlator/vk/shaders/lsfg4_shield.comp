@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: Copyright 2026 AreChen / LSFG4-VK
+// SPDX-License-Identifier: GPL-3.0-only
+#version 450
+
+// Pre-synthesis persistent HUD & foreground motion-vector shield for LSFG 4.0 (Pass 434).
+// Runs at flow/4 (~224x126, <0.06ms, 100% L2-resident) BEFORE Pass 403 (mixed) & Pass 404 (synth):
+//   1) Maintains a lightweight recurrent temporal persistence map (shieldState) inspired by
+//      ZeroFG's S.H.I.E.L.D. to lock stationary HUD elements (hotbars, chat, HP bars, minimap)
+//      and stationary foreground anchors across consecutive panning frames.
+//   2) Computes race-free workgroup-shared motion shear + forward/backward inconsistency on
+//      mvFwd/mvBwd to detect background-flow bleed onto rotating/animating characters regardless
+//      of pixel color.
+//   3) Attenuates conflicting mvFwd/mvBwd/fineFwd/fineBwd vectors in place and reinforces
+//      LSFG 4.0's native staticMask (maskData[0]) BEFORE synthesis so Pass 404 never drags
+//      panning scenery across HUD or character silhouettes in the first place.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0, std140) uniform Params {
+    uvec4 flags;
+    float ratio;
+    float time;
+};
+
+layout(binding = 2) uniform sampler linearClamp;
+layout(binding = 3) uniform texture2D prevImage;
+layout(binding = 4) uniform texture2D nextImage;
+layout(binding = 16, rg16f) uniform image2D mvFwd;
+layout(binding = 17, rg16f) uniform image2D mvBwd;
+layout(binding = 18, rg16f) uniform image2D fineFwd;
+layout(binding = 19, rg16f) uniform image2D fineBwd;
+layout(binding = 20, r8) uniform image2D staticMask;
+layout(binding = 21, r8) uniform image2D shieldState;
+
+shared vec2 s_vf[16][16];
+
+float diff3(vec3 a, vec3 b) {
+    vec3 c = abs(a - b);
+    return max(c.r, max(c.g, c.b));
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 lp = ivec2(gl_LocalInvocationID.xy);
+    ivec2 mvSize = imageSize(mvFwd);
+    bool inBounds = all(lessThan(p, mvSize));
+
+    vec2 vf = inBounds ? imageLoad(mvFwd, p).xy : vec2(0.0);
+    s_vf[lp.y][lp.x] = vf;
+    barrier();
+
+    if (!inBounds) return;
+
+    vec2 vb = imageLoad(mvBwd, p).xy;
+    vec2 ff = imageLoad(fineFwd, p).xy;
+    vec2 fb = imageLoad(fineBwd, p).xy;
+    float prevState = imageLoad(shieldState, p).r;
+
+    // Race-free spatial motion shear & surrounding motion magnitude from on-chip shared memory.
+    vec2 vfL = s_vf[lp.y][max(lp.x - 1, 0)];
+    vec2 vfR = s_vf[lp.y][min(lp.x + 1, 15)];
+    vec2 vfU = s_vf[max(lp.y - 1, 0)][lp.x];
+    vec2 vfD = s_vf[min(lp.y + 1, 15)][lp.x];
+
+    float mag = max(length(vf), length(vb));
+    float neighborMag = max(max(length(vfL), length(vfR)), max(length(vfU), length(vfD)));
+    float refMag = max(mag, neighborMag);
+    float invMag = 1.0 / max(refMag, 0.0005);
+    float moveGate = smoothstep(0.0005, 0.003, refMag);
+
+    float fbBad = smoothstep(0.28, 0.85, length(vf + vb) * invMag) * moveGate;
+    float shear = max(max(length(vf - vfL), length(vf - vfR)),
+                      max(length(vf - vfU), length(vf - vfD)));
+    float shearBad = smoothstep(0.32, 0.95, shear * invMag) * moveGate;
+
+    // 5-point mini-footprint inside this flow/4 cell to measure temporal stillness and detail.
+    vec2 invSize = 1.0 / vec2(mvSize);
+    vec2 uv = (vec2(p) + 0.5) * invSize;
+    vec2 d = 0.28 * invSize;
+
+    vec3 c0 = textureLod(sampler2D(prevImage, linearClamp), uv, 0.0).rgb;
+    vec3 c1 = textureLod(sampler2D(nextImage, linearClamp), uv, 0.0).rgb;
+    float cellDiff = diff3(c0, c1);
+    float cellContrast = 0.0;
+
+    const vec2 offs[4] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
+    for (int i = 0; i < 4; ++i) {
+        vec2 u = uv + offs[i] * d;
+        vec3 a = textureLod(sampler2D(prevImage, linearClamp), u, 0.0).rgb;
+        vec3 b = textureLod(sampler2D(nextImage, linearClamp), u, 0.0).rgb;
+        cellDiff = max(cellDiff, diff3(a, b));
+        cellContrast = max(cellContrast, min(diff3(c0, a), diff3(c1, b)));
+    }
+
+    ivec2 maskSize = imageSize(staticMask);
+    ivec2 mp0 = p * 2;
+    float existingMask = 0.0;
+    if (all(lessThan(mp0, maskSize))) {
+        existingMask = imageLoad(staticMask, mp0).r;
+    }
+
+    // Recurrent temporal HUD / static foreground lock (fast ramp when world pans, fast decay on motion).
+    float isStill = 1.0 - smoothstep(0.016, 0.070, cellDiff);
+    float hasDetail = smoothstep(0.025, 0.14, cellContrast);
+    float worldMoving = smoothstep(0.0015, 0.012, neighborMag);
+    float stillEvidence = isStill * max(hasDetail, max(0.65 * existingMask, 0.50 * worldMoving));
+
+    float nextState;
+    if (isStill > 0.45) {
+        float ramp = mix(0.18, 0.48, worldMoving);
+        nextState = clamp(mix(prevState, max(prevState, stillEvidence), ramp) + 0.14 * stillEvidence * worldMoving, 0.0, 1.0);
+    } else {
+        nextState = prevState * (1.0 - 0.60 * (1.0 - isStill));
+    }
+    imageStore(shieldState, p, vec4(nextState, 0.0, 0.0, 0.0));
+
+    // Pre-synthesis flow purification:
+    // 1) hudLock: zeroes background-bleed vectors on locked HUD & static foreground cells.
+    // 2) bleedDamp: damps conflicting/high-shear background vectors bleeding across rotating
+    //    characters regardless of color (even when cellDiff is moderate).
+    float hudLock = smoothstep(0.32, 0.80, nextState) * isStill;
+    float bleedDamp = 0.72 * smoothstep(0.42, 0.90, max(fbBad, shearBad))
+                    * (1.0 - smoothstep(0.12, 0.34, cellDiff));
+    float suppress = max(hudLock, bleedDamp);
+
+    if (suppress > 0.02) {
+        float keep = clamp(1.0 - suppress, 0.0, 1.0);
+        imageStore(mvFwd, p, vec4(vf * keep, 0.0, 0.0));
+        imageStore(mvBwd, p, vec4(vb * keep, 0.0, 0.0));
+        imageStore(fineFwd, p, vec4(ff * keep, 0.0, 0.0));
+        imageStore(fineBwd, p, vec4(fb * keep, 0.0, 0.0));
+    }
+
+    // Reinforce LSFG 4.0's native staticMask (flow/2) on locked HUD/foreground cells.
+    if (hudLock > 0.18) {
+        float boosted = hudLock * 0.96;
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                ivec2 mp = mp0 + ivec2(dx, dy);
+                if (all(lessThan(mp, maskSize))) {
+                    float curM = imageLoad(staticMask, mp).r;
+                    if (boosted > curM + 0.01) {
+                        imageStore(staticMask, mp, vec4(boosted, 0.0, 0.0, 0.0));
+                    }
+                }
+            }
+        }
+    }
+}

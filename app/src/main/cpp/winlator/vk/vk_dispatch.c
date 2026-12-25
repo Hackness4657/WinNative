@@ -12,12 +12,20 @@ VkDispatch vkd;
 
 static void* vkd_owner_handle;
 static VkInstance vkd_owner_instance;
+static bool vkd_feat_sync2;
+static bool vkd_feat_f16;
+static bool vkd_feat_cubic;
+static bool vkd_feat_ext_storage_fmt;
 
 bool vkd_init(void* libvulkan_handle) {
     if (!libvulkan_handle) return false;
     memset(&vkd, 0, sizeof(vkd));
     vkd_owner_handle = libvulkan_handle;
     vkd_owner_instance = VK_NULL_HANDLE;
+    vkd_feat_sync2 = false;
+    vkd_feat_f16 = false;
+    vkd_feat_cubic = false;
+    vkd_feat_ext_storage_fmt = false;
 
     vkd.GetInstanceProcAddr =
         (PFN_vkGetInstanceProcAddr)dlsym(libvulkan_handle, "vkGetInstanceProcAddr");
@@ -53,6 +61,7 @@ bool vkd_load_instance(VkInstance instance) {
     LOAD(DestroyInstance);
     LOAD(EnumeratePhysicalDevices);
     LOAD(GetPhysicalDeviceProperties);
+    LOAD(GetPhysicalDeviceProperties2);
     LOAD(GetPhysicalDeviceMemoryProperties);
     LOAD(GetPhysicalDeviceFeatures2);
     LOAD(GetPhysicalDeviceQueueFamilyProperties);
@@ -218,4 +227,22 @@ void vkd_unload(void) {
     memset(&vkd, 0, sizeof(vkd));
     vkd_owner_handle = NULL;
     vkd_owner_instance = VK_NULL_HANDLE;
+    vkd_feat_sync2 = false;
+    vkd_feat_f16 = false;
+    vkd_feat_cubic = false;
+    vkd_feat_ext_storage_fmt = false;
 }
+
+VkInstance vkd_instance(void) { return vkd_owner_instance; }
+
+void vkd_set_device_features(bool sync2, bool f16, bool cubic, bool ext_storage_fmt) {
+    vkd_feat_sync2 = sync2;
+    vkd_feat_f16 = f16;
+    vkd_feat_cubic = cubic;
+    vkd_feat_ext_storage_fmt = ext_storage_fmt;
+}
+
+bool vkd_sync2_enabled(void) { return vkd_feat_sync2; }
+bool vkd_f16_enabled(void) { return vkd_feat_f16; }
+bool vkd_cubic_enabled(void) { return vkd_feat_cubic; }
+bool vkd_ext_storage_fmt_enabled(void) { return vkd_feat_ext_storage_fmt; }

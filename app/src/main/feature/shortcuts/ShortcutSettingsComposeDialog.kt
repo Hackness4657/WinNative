@@ -581,22 +581,25 @@ class ShortcutSettingsComposeDialog private constructor(
             Log.e(TAG, "Error loading refresh rate entries", e)
         }
 
-        // FPS Limit
-        val savedFpsLimit = shortcut.getExtra("fpsLimit", "0")
+        // FPS Limit (shortcut override -> container fallback)
+        val savedFpsLimit = shortcut.getExtra("fpsLimit", "").ifEmpty {
+            container.getExtra("fpsLimit", "0")
+        }
         state.fpsLimit.intValue = savedFpsLimit.toIntOrNull() ?: 0
 
-        // SGSR 1 per-game shortcut settings
-        state.sgsrEnabled.value = shortcut.getExtra("sgsrEnabled", "0") == "1"
-        state.sgsrUpscaleMode.intValue =
-            shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", "1"))
-                .toIntOrNull()
-                ?.coerceIn(1, 6)
-                ?: 1
-        state.sgsrSharpness.intValue =
-            shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "35"))
-                .toIntOrNull()
-                ?.coerceIn(0, 100)
-                ?: 35
+        // SGSR 1 settings (shortcut override -> container fallback)
+        val rawSgsrEnabled = shortcut.getExtra("sgsrEnabled", shortcut.getExtra("sgsr_enabled", "")).ifEmpty {
+            container.getExtra("sgsrEnabled", container.getExtra("sgsr_enabled", "0"))
+        }
+        state.sgsrEnabled.value = rawSgsrEnabled == "1" || rawSgsrEnabled.equals("true", ignoreCase = true)
+        val rawSgsrMode = shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", "")).ifEmpty {
+            container.getExtra("sgsrUpscaleMode", container.getExtra("sgsr_upscale_mode", "1"))
+        }
+        state.sgsrUpscaleMode.intValue = rawSgsrMode.toIntOrNull()?.coerceIn(1, 6) ?: 1
+        val rawSgsrSharpness = shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "")).ifEmpty {
+            container.getExtra("sgsrSharpness", container.getExtra("sgsr_sharpness", "35"))
+        }
+        state.sgsrSharpness.intValue = rawSgsrSharpness.toIntOrNull()?.coerceIn(0, 100) ?: 35
 
         state.netDriverEntries.value = listOf(
             context.getString(R.string.networking_driver_winnative),
@@ -1473,15 +1476,20 @@ class ShortcutSettingsComposeDialog private constructor(
 
             // FPS Limit
             val fpsLimit = state.fpsLimit.intValue
-            shortcut.putExtra("fpsLimit", if (fpsLimit > 0) fpsLimit.toString() else null)
+            val containerFpsLimit = container.getExtra("fpsLimit", "0").toIntOrNull() ?: 0
+            shortcut.putExtra(
+                "fpsLimit",
+                if (fpsLimit == containerFpsLimit) null else fpsLimit.toString(),
+            )
 
-            // SGSR 1 is a shortcut-only setting, not a container override.
+            // SGSR 1
+            val containerSgsrOn = container.getExtra("sgsrEnabled", "0") == "1"
             if (state.sgsrEnabled.value) {
                 shortcut.putExtra("sgsrEnabled", "1")
                 shortcut.putExtra("sgsrUpscaleMode", state.sgsrUpscaleMode.intValue.coerceIn(1, 6).toString())
                 shortcut.putExtra("sgsrSharpness", state.sgsrSharpness.intValue.coerceIn(0, 100).toString())
             } else {
-                shortcut.putExtra("sgsrEnabled", null)
+                shortcut.putExtra("sgsrEnabled", if (containerSgsrOn) "0" else null)
                 shortcut.putExtra("sgsrUpscaleMode", null)
                 shortcut.putExtra("sgsrSharpness", state.sgsrSharpness.intValue.coerceIn(0, 100).toString())
             }

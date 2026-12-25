@@ -4,6 +4,7 @@
 
 #include "shaders/lsfg4_edge_comp.spv.h"
 #include "shaders/lsfg4_pyramid_comp.spv.h"
+#include "shaders/lsfg4_shield_comp.spv.h"
 
 #include <android/log.h>
 #include <algorithm>
@@ -55,7 +56,7 @@ std::string MakePipelineCachePath(const char* cache_path, const VkPhysicalDevice
                                   bool mixed_fp16) {
     if (!cache_path || !*cache_path) return {};
     char suffix[96];
-    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v5.%04x_%04x_%u_%s.bin",
+    std::snprintf(suffix, sizeof(suffix), ".vkpipe.v6.%04x_%04x_%u_%s.bin",
                   static_cast<unsigned>(props.vendorID),
                   static_cast<unsigned>(props.deviceID),
                   static_cast<unsigned>(props.driverVersion),
@@ -356,6 +357,22 @@ Lsfg4Shaders::Lsfg4Shaders(VkDevice device, VkPhysicalDevice physical_device,
         }
     }
 
+    // Optional pre-synthesis persistent HUD & foreground motion-vector shield (pass 434).
+    if (limits.maxComputeWorkGroupInvocations >= 256u &&
+        limits.maxComputeWorkGroupSize[0] >= 16u &&
+        limits.maxComputeWorkGroupSize[1] >= 16u &&
+        limits.maxComputeSharedMemorySize >= 2048u &&
+        limits.maxPerStageDescriptorStorageImages >= 6u &&
+        limits.maxDescriptorSetStorageImages >= 6u) {
+        if (BuildKernelFromSpirv(lsfg4_shield_comp, lsfg4_shield_comp_size,
+                                 {0u, 2u, 3u, 4u, 16u, 17u, 18u, 19u, 20u, 21u}, pipeline_cache,
+                                 shield_kernel)) {
+            has_shield = true;
+        } else {
+            LSFG4_LOGW("Pre-synthesis HUD/foreground shield unavailable; continuing without pass 434");
+        }
+    }
+
     const uint32_t start_idx = tiled_pyramid ? 1u : 0u;
     const uint32_t hw_threads = std::thread::hardware_concurrency();
     const uint32_t worker_count = std::min<uint32_t>(4u, std::max<uint32_t>(1u, hw_threads));
@@ -460,12 +477,13 @@ Lsfg4Shaders::Lsfg4Shaders(VkDevice device, VkPhysicalDevice physical_device,
     }
 
     valid = true;
-    LSFG4_LOGI("LSFG 4.0 pipelines ready (32 passes, %s, Vulkan %u.%u, tiled=%d, edge=%d, "
+    LSFG4_LOGI("LSFG 4.0 pipelines ready (32 passes, %s, Vulkan %u.%u, tiled=%d, shield=%d, edge=%d, "
                "threads=%u, cache=%s)",
                mixed_fp16 ? "Mixed FP16" : "FP32",
                VK_API_VERSION_MAJOR(props.apiVersion),
                VK_API_VERSION_MINOR(props.apiVersion),
                tiled_pyramid ? 1 : 0,
+               has_shield ? 1 : 0,
                has_edge_guard ? 1 : 0,
                worker_count,
                initial_cache.empty() ? "cold" : "warm");
@@ -477,6 +495,7 @@ Lsfg4Shaders::~Lsfg4Shaders() {
         DestroyKernel(kp);
     }
     DestroyKernel(edge_kernel);
+    DestroyKernel(shield_kernel);
     if (pipeline_cache != VK_NULL_HANDLE && vkd.DestroyPipelineCache) {
         vkd.DestroyPipelineCache(owner, pipeline_cache, nullptr);
     }
@@ -493,7 +512,7 @@ Lsfg4Chain::Lsfg4Chain(const lsfg::Device& device, VkPhysicalDevice physical_dev
       shaders(&shaders_),
       output_format(format),
       graph({static_cast<int>(extent.width), static_cast<int>(extent.height)}, flow_scale, true,
-            shaders_.UsesTiledPyramid()) {
+            shaders_.UsesTiledPyramid(), shaders_.HasShield()) {
     if (owner == VK_NULL_HANDLE || physical_device == VK_NULL_HANDLE || !shaders->IsValid() ||
         !graph.valid) {
         return;

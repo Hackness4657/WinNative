@@ -125,6 +125,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
@@ -6489,22 +6490,41 @@ private fun FrameGenFlowScaleSlider(
             }
         )
 
-        Row(modifier = Modifier.fillMaxWidth()) {
-            marks.forEachIndexed { i, mark ->
-                Text(
-                    text = "$mark%",
-                    color = if (clamped == mark) AccentBlue else TextSecondary,
-                    fontSize = SettingLabelSize * 0.9f,
-                    fontWeight = if (clamped == mark) FontWeight.SemiBold else FontWeight.Normal,
-                    textAlign = when (i) {
-                        0 -> TextAlign.Start
-                        marks.size - 1 -> TextAlign.End
-                        else -> TextAlign.Center
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onFlowScaleChanged(mark) },
-                )
+        Layout(
+            modifier = Modifier.fillMaxWidth(),
+            content = {
+                marks.forEach { mark ->
+                    Text(
+                        text = "$mark%",
+                        color = if (clamped == mark) AccentBlue else TextSecondary,
+                        fontSize = SettingLabelSize * 0.9f,
+                        fontWeight = if (clamped == mark) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier.clickable { onFlowScaleChanged(mark) },
+                    )
+                }
+            },
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val placeables = measurables.map { it.measure(loose) }
+            val totalWidth = constraints.maxWidth
+            val totalHeight = placeables.maxOfOrNull { it.height } ?: 0
+            val thumbHalfPx = (SettingSliderThumbSize / 2).roundToPx()
+            val travelPx = (totalWidth - thumbHalfPx * 2).coerceAtLeast(1)
+            layout(totalWidth, totalHeight) {
+                placeables.forEachIndexed { i, p ->
+                    val fraction = ((marks[i] - 25f) / 75f).coerceIn(0f, 1f)
+                    val maxX = (totalWidth - p.width).coerceAtLeast(0)
+                    val x = when (i) {
+                        0 -> 0
+                        placeables.lastIndex -> maxX
+                        else -> {
+                            val centerX = thumbHalfPx + (fraction * travelPx).roundToInt()
+                            (centerX - p.width / 2).coerceIn(0, maxX)
+                        }
+                    }
+                    p.placeRelative(x = x, y = 0)
+                }
             }
         }
 

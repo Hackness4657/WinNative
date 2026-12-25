@@ -496,6 +496,8 @@ typedef struct VkRenderer {
     bool ext_ahb;
     bool ext_ycbcr;
     bool ext_shader_float16;
+    bool ext_sync2;
+    bool ext_storage_fmt;
 
     // Cached device capabilities populated by query_device_caps().
     VkDeviceCaps caps;

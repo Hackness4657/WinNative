@@ -428,9 +428,13 @@ static bool create_device(VkRenderer* r) {
     VkPhysicalDeviceVulkanMemoryModelFeatures vmm_feat = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
     };
+    VkPhysicalDeviceVulkan13Features v13_feat = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+    };
     VkPhysicalDeviceFeatures core_feat = {0};
     bool enable_f16 = false;
     bool enable_lsfg4 = false;
+    bool enable_sync2 = false;
     uint32_t base_enable_n = enable_n;
     {
         VkPhysicalDeviceShaderFloat16Int8FeaturesKHR q_f16 = {
@@ -439,7 +443,13 @@ static bool create_device(VkRenderer* r) {
         VkPhysicalDeviceVulkanMemoryModelFeatures q_vmm = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
         };
+        VkPhysicalDeviceVulkan13Features q_v13 = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+        };
         q_vmm.pNext = &q_f16;
+        if (pd_props.apiVersion >= VK_API_VERSION_1_3) {
+            q_f16.pNext = &q_v13;
+        }
         VkPhysicalDeviceFeatures2 probe2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         probe2.pNext = &q_vmm;
         vkGetPhysicalDeviceFeatures2(r->physical_device, &probe2);
@@ -472,10 +482,16 @@ static bool create_device(VkRenderer* r) {
                 enable[enable_n++] = VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME;
             }
         }
+        if (pd_props.apiVersion >= VK_API_VERSION_1_3 && q_v13.synchronization2 == VK_TRUE) {
+            enable_sync2 = true;
+            v13_feat.synchronization2 = VK_TRUE;
+        }
     }
     r->ext_shader_float16 = enable_f16;
-    VK_LOGI("shaderFloat16: extension=%d enabled=%d; lsfg4_features=%d (Vulkan %u.%u)",
-            has_shader_f16, enable_f16, enable_lsfg4,
+    r->ext_sync2 = enable_sync2;
+    r->ext_storage_fmt = enable_lsfg4;
+    VK_LOGI("shaderFloat16: extension=%d enabled=%d; lsfg4_features=%d; sync2=%d (Vulkan %u.%u)",
+            has_shader_f16, enable_f16, enable_lsfg4, enable_sync2,
             VK_API_VERSION_MAJOR(pd_props.apiVersion),
             VK_API_VERSION_MINOR(pd_props.apiVersion));
 
@@ -525,6 +541,10 @@ static bool create_device(VkRenderer* r) {
         vmm_feat.pNext = feature_chain;
         feature_chain = &vmm_feat;
     }
+    if (enable_sync2) {
+        v13_feat.pNext = feature_chain;
+        feature_chain = &v13_feat;
+    }
 
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = feature_chain;
@@ -540,9 +560,18 @@ static bool create_device(VkRenderer* r) {
         qci.pNext = NULL;
         dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
     }
+    if (dev_res != VK_SUCCESS && enable_sync2) {
+        VK_LOGW("vkCreateDevice with synchronization2 failed (%d); retrying without sync2", dev_res);
+        enable_sync2 = false;
+        r->ext_sync2 = false;
+        dci.pNext = enable_lsfg4 ? (void*)&vmm_feat : base_feature_chain;
+        dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
+    }
     if (dev_res != VK_SUCCESS) {
         if (enable_lsfg4) {
             VK_LOGW("vkCreateDevice with LSFG 4.0 feature chain failed; retrying without LSFG 4.0 features");
+            enable_lsfg4 = false;
+            r->ext_storage_fmt = false;
             dci.pNext = base_feature_chain;
             dci.enabledExtensionCount = base_enable_n;
             dci.pEnabledFeatures = NULL;
@@ -555,6 +584,7 @@ static bool create_device(VkRenderer* r) {
             return false;
         }
     }
+    vkd_set_device_features(r->ext_sync2, r->ext_shader_float16, r->ext_filter_cubic, r->ext_storage_fmt);
     vkGetDeviceQueue(r->device, r->graphics_queue_family, 0, &r->graphics_queue);
 
     if (r->ext_ahb) {
@@ -2027,6 +2057,8 @@ static void destroy_lsfg(VkRenderer* r) {
 
 static void create_lsfg(VkRenderer* r) {
     if (r->lsfg || !r->lsfg_cache_path || !r->device || !r->physical_device) return;
+    if (!vkd_bind(r->vulkan_handle, r->instance)) return;
+    vkd_set_device_features(r->ext_sync2, r->ext_shader_float16, r->ext_filter_cubic, r->ext_storage_fmt);
 
     r->lsfg = vkr_lsfg_create(r->device, r->physical_device, r->lsfg_cache_path);
     if (!r->lsfg) {
@@ -2655,6 +2687,7 @@ static uint64_t vkr_monotonic_ns(void) {
 static bool record_and_submit_frame(VkRenderer* r) {
     if (!r->surface_ready || !r->swapchain) return false;
     if (!vkd_bind(r->vulkan_handle, r->instance)) return false;
+    vkd_set_device_features(r->ext_sync2, r->ext_shader_float16, r->ext_filter_cubic, r->ext_storage_fmt);
 
     const uint64_t draw_begin_ns = vkr_monotonic_ns();
 
