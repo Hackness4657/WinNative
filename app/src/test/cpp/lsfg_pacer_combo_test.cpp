@@ -25,6 +25,10 @@ int main() {
     expect_combo(18.0f, 60.0f, 60.0f, 15.0f, 3, 45.0f);
     expect_combo(20.0f, 40.0f, 60.0f, 20.0f, 2, 40.0f);
     expect_combo(15.0f, 45.0f, 60.0f, 15.0f, 3, 45.0f);
+    // 72 Hz: keep custom22 30→60, and prefer 24/36 when the source can sustain them.
+    expect_combo(30.0f, 72.0f, 72.0f, 30.0f, 2, 60.0f);
+    expect_combo(36.0f, 72.0f, 72.0f, 36.0f, 2, 72.0f);
+    expect_combo(24.0f, 72.0f, 72.0f, 24.0f, 3, 72.0f);
 
     lsfg::LsfgPacer pacer;
     lsfg::LsfgPacerConfig cfg;

@@ -506,13 +506,24 @@ class SessionPerformanceController(private val activity: Activity) {
             }
         val nowNs = System.nanoTime()
         val nowMs = nowNs / 1_000_000L
-        val ceiling = thermalHeadroom.tick(nowMs, headroom)
+        val status =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    pm?.currentThermalStatus ?: 0
+                } catch (_: Throwable) {
+                    0
+                }
+            } else {
+                0
+            }
+        val ceiling = ThermalPerfPolicy.fpsCeilingForStatus(status, thermalHeadroom.tick(nowMs, headroom, status))
         if (ceiling != lastThermalCeiling) {
             lastThermalCeiling = ceiling
             lastThermalTimestampNs = nowNs
             applyEffectiveRealFrameCapLocked()
             publishPacerInputsLocked(nowNs)
-            Log.d(TAG, "Thermal headroom=$headroom ceiling=${ceiling}fps level=${thermalHeadroom.level}")
+            Log.d(TAG, "Thermal status=$status headroom=$headroom ceiling=${ceiling}fps level=${thermalHeadroom.level}")
         }
     }
 

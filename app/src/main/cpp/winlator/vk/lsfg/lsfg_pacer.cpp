@@ -67,7 +67,10 @@ float SnapWhole(float value, float epsilon) {
 
 LsfgDivisibleCombo SelectDivisibleCombo(float source_fps, float target_fps, float refresh_fps) {
     static constexpr LsfgDivisibleCombo kCombos[] = {
+        {36.0f, 2, 72.0f},
+        {24.0f, 3, 72.0f},
         {30.0f, 2, 60.0f},
+        {24.0f, 2, 48.0f},
         {20.0f, 3, 60.0f},
         {20.0f, 2, 40.0f},
         {15.0f, 3, 45.0f},
@@ -78,6 +81,14 @@ LsfgDivisibleCombo SelectDivisibleCombo(float source_fps, float target_fps, floa
         : target_fps > 1.0f                     ? target_fps
         : refresh_fps > 1.0f                    ? refresh_fps
                                                 : 60.0f;
+
+    // 72 Hz panels: keep custom22's 30→60 path when the source is already ~30 fps.
+    // Only climb to 72 when the source can sustain 24 or 36 without dropping a 30 fps base.
+    if (refresh_fps >= 71.0f && output_cap >= 59.5f) {
+        if (source_fps >= 35.25f && output_cap >= 71.5f) return LsfgDivisibleCombo{36.0f, 2, 72.0f};
+        if (source_fps >= 29.25f) return LsfgDivisibleCombo{30.0f, 2, 60.0f};
+        if (source_fps >= 23.25f && output_cap >= 71.5f) return LsfgDivisibleCombo{24.0f, 3, 72.0f};
+    }
 
     LsfgDivisibleCombo best{};
     bool found_sustainable = false;

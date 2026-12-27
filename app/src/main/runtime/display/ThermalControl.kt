@@ -30,7 +30,11 @@ class ThermalHeadroomController(
         recoverSinceMs = 0L
     }
 
-    fun tick(nowMs: Long, headroom: Float): Int {
+    fun tick(nowMs: Long, headroom: Float, thermalStatus: Int = ThermalPerfPolicy.STATUS_CRITICAL): Int {
+        if (!ThermalPerfPolicy.allowsHeadroomFpsStepDown(thermalStatus)) {
+            reset()
+            return 0
+        }
         if (headroom.isNaN() || headroom < 0f) {
             recoverSinceMs = 0L
             return realFrameCeiling
@@ -65,7 +69,8 @@ class ThermalHeadroomController(
 /**
  * Fallback thermal-status gate.
  *
- * status >= 3 (SEVERE) engages fallback; restore only after status <= 1 for 10 s.
+ * status >= 4 (CRITICAL) engages fallback; restore only after status <= 1 for 10 s.
+ * SEVERE (3) keeps custom22 clocks and FPS targets.
  */
 class ThermalStatusFallback(
     private val restoreHoldMs: Long = 10_000L,
@@ -81,7 +86,7 @@ class ThermalStatusFallback(
     }
 
     fun onStatus(nowMs: Long, status: Int): Boolean {
-        if (status >= 3) {
+        if (ThermalPerfPolicy.releasesGpuClockLock(status)) {
             engaged = true
             coolSinceMs = 0L
             return true
