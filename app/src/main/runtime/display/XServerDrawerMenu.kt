@@ -75,6 +75,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -470,7 +471,7 @@ internal enum class HUDMetricEditor(
     BACKGROUND_ALPHA(minPercent = 10, maxPercent = 100),
 }
 
-internal enum class DrawerPane { INPUT_CONTROLS, HUD, FRAME_GEN, GYROSCOPE, SCREEN_EFFECTS, RESHADE, OUTPUT, TASK_MANAGER, LOGS, TOUCH }
+internal enum class DrawerPane { INPUT_CONTROLS, HUD, FRAME_GEN, PERFORMANCE, GYROSCOPE, SCREEN_EFFECTS, RESHADE, OUTPUT, TASK_MANAGER, LOGS, TOUCH }
 
 internal const val LogsPaneMaxLines = 2000
 internal const val LogsFlushIntervalMs = 200L
@@ -527,6 +528,12 @@ private val RAIL_PANES =
             itemId = R.id.main_menu_frame_generation,
             labelRes = R.string.session_drawer_rail_label_frame_gen,
             iconOverride = Icons.Outlined.Speed,
+        ),
+        RailPaneSpec(
+            pane = DrawerPane.PERFORMANCE,
+            itemId = R.id.main_menu_performance,
+            labelRes = R.string.session_drawer_rail_label_performance,
+            iconOverride = Icons.Outlined.Bolt,
         ),
         RailPaneSpec(
             pane = DrawerPane.GYROSCOPE,
@@ -626,13 +633,18 @@ data class XServerDrawerState(
     val frameGenMultiplier: Int = 2,
     val frameGenTargetRate: Int = 0,
     val frameGenFlowScale: Int = 70,
+    val frameGenContainerRes: Boolean = true,
+    val frameGenModel: String = "3.1",
+    val frameGenV3Available: Boolean = false,
+    val frameGenV4Available: Boolean = false,
+    val frameGenFp16: Boolean = false,
     val disFrameGenEnabled: Boolean = false,
     val disFrameGenScale: Int = 180,
     val disFrameGenTargetFps: Int = 0,
     val disFrameGenDebugFlow: Boolean = false,
     val screenEffectsCardExpanded: Boolean = false,
     val sgsrEnabled: Boolean = false,
-    val sgsrSharpness: Int = 100,
+    val sgsrSharpness: Int = 35,
     val vividEnabled: Boolean = false,
     val vividStrength: Int = 100,
     val colorProfile: Int = 0,
@@ -708,6 +720,24 @@ data class XServerDrawerState(
     val mangoHudBgAlpha: Float = 0.5f,
     val mangoHudScale: Float = 0.735f,
     val mangoHudLocked: Boolean = false,
+    val perfPanelOpacityPercent: Int = 100,
+    val perfSustainedMode: Boolean = false,
+    val perfSustainedUsingGlobal: Boolean = true,
+    val perfSustainedSupported: Boolean = false,
+    val perfThreadPriorityBoost: Boolean = false,
+    val perfThreadPriorityUsingGlobal: Boolean = true,
+    val perfPreferBigCores: Boolean = false,
+    val perfPreferBigCoresUsingGlobal: Boolean = true,
+    val perfLockGpuMaxClock: Boolean = false,
+    val perfLockGpuMaxUsingGlobal: Boolean = true,
+    val perfThermalController: Boolean = false,
+    val perfThermalControllerUsingGlobal: Boolean = true,
+    val perfGpuLoadCapPercent: Int = 0,
+    val perfGpuLoadCapUsingGlobal: Boolean = true,
+    val perfLiveGpuGuardFps: Int = 0,
+    val perfAdrenoAvailable: Boolean = false,
+    val perfBigCoreCount: Int = 0,
+    val perfTotalCoreCount: Int = 0,
 )
 
 class XServerDrawerStateHolder(
@@ -1041,6 +1071,12 @@ interface XServerDrawerActionListener {
 
     fun onFrameGenFlowScaleChanged(percent: Int)
 
+    fun onFrameGenContainerResChanged(enabled: Boolean)
+
+    fun onFrameGenModelSelected(model: String)
+
+    fun onFrameGenFp16Changed(enabled: Boolean)
+
     fun onDisFrameGenEnabledChanged(enabled: Boolean)
 
     fun onDisFrameGenScaleChanged(percent: Int)
@@ -1182,6 +1218,24 @@ interface XServerDrawerActionListener {
     fun onLogsShare()
 
     fun onRecordStart(fpsIndex: Int, resolutionIndex: Int, quality: Int, recordUI: Boolean)
+
+    fun onPerformancePanelOpacityChanged(percent: Int)
+
+    fun onPerformanceSustainedChanged(enabled: Boolean)
+
+    fun onPerformanceThreadPriorityChanged(enabled: Boolean)
+
+    fun onPerformancePreferBigCoresChanged(enabled: Boolean)
+
+    fun onPerformanceLockGpuMaxChanged(enabled: Boolean)
+
+    fun onPerformanceThermalControllerChanged(enabled: Boolean)
+
+    fun onPerformanceGpuLoadCapChanged(capPercent: Int)
+
+    fun onPerformanceResetOverride(extraKey: String)
+
+    fun onPerformanceSaveAsGlobal()
 }
 
 fun buildXServerDrawerState(
@@ -1218,7 +1272,7 @@ fun buildXServerDrawerState(
     fpsLimit: Int = 0,
     screenEffectsCardExpanded: Boolean = false,
     sgsrEnabled: Boolean = false,
-    sgsrSharpness: Int = 100,
+    sgsrSharpness: Int = 35,
     vividEnabled: Boolean = false,
     vividStrength: Int = 100,
     colorProfile: Int = 0,
@@ -1282,6 +1336,12 @@ fun buildXServerDrawerState(
             XServerDrawerItem(
                 itemId = R.id.main_menu_keyboard,
                 title = context.getString(R.string.session_drawer_keyboard),
+                subtitle = "",
+                icon = Icons.Outlined.Keyboard,
+            ),
+            XServerDrawerItem(
+                itemId = R.id.main_menu_zhuyin_input,
+                title = context.getString(R.string.session_drawer_zhuyin_input),
                 subtitle = "",
                 icon = Icons.Outlined.Keyboard,
             ),
@@ -1499,6 +1559,7 @@ fun setupXServerDrawerComposeView(
     }
 }
 
+@JvmOverloads
 fun withFrameGenState(
     state: XServerDrawerState,
     available: Boolean,
@@ -1507,6 +1568,11 @@ fun withFrameGenState(
     targetRate: Int,
     flowScale: Int,
     frameGenTitle: String,
+    containerRes: Boolean = true,
+    model: String = "3.1",
+    v3Available: Boolean = available,
+    v4Available: Boolean = false,
+    fp16: Boolean = false,
 ): XServerDrawerState =
     state.copy(
         items =
@@ -1523,6 +1589,11 @@ fun withFrameGenState(
         frameGenMultiplier = multiplier.coerceIn(2, FrameGenMultipliers.last()),
         frameGenTargetRate = targetRate.coerceAtLeast(0),
         frameGenFlowScale = flowScale.coerceIn(FrameGenFlowScaleMin, FrameGenFlowScaleMax),
+        frameGenContainerRes = containerRes,
+        frameGenModel = model,
+        frameGenV3Available = v3Available,
+        frameGenV4Available = v4Available,
+        frameGenFp16 = fp16,
     )
 
 fun withDisFrameGenState(
@@ -1642,6 +1713,65 @@ fun withReshadeState(
     )
 }
 
+@JvmOverloads
+fun withPerformanceState(
+    state: XServerDrawerState,
+    performanceTitle: String,
+    panelOpacityPercent: Int,
+    sustainedMode: Boolean,
+    sustainedUsingGlobal: Boolean,
+    sustainedSupported: Boolean,
+    threadPriorityBoost: Boolean,
+    threadPriorityUsingGlobal: Boolean,
+    preferBigCores: Boolean,
+    preferBigCoresUsingGlobal: Boolean,
+    lockGpuMaxClock: Boolean,
+    lockGpuMaxUsingGlobal: Boolean,
+    thermalController: Boolean,
+    thermalControllerUsingGlobal: Boolean,
+    adrenoAvailable: Boolean,
+    bigCoreCount: Int = 0,
+    totalCoreCount: Int = 0,
+    gpuLoadCapPercent: Int = 0,
+    gpuLoadCapUsingGlobal: Boolean = true,
+    liveGpuGuardFps: Int = 0,
+): XServerDrawerState {
+    val perfItem =
+        XServerDrawerItem(
+            itemId = R.id.main_menu_performance,
+            title = performanceTitle,
+            subtitle = "",
+            icon = Icons.Outlined.Bolt,
+            active =
+                (sustainedMode && sustainedSupported) ||
+                    threadPriorityBoost ||
+                    preferBigCores ||
+                    (lockGpuMaxClock && adrenoAvailable) ||
+                    gpuLoadCapPercent > 0,
+        )
+    return state.copy(
+        items = state.items + perfItem,
+        perfPanelOpacityPercent = panelOpacityPercent.coerceIn(35, 100),
+        perfSustainedMode = sustainedMode,
+        perfSustainedUsingGlobal = sustainedUsingGlobal,
+        perfSustainedSupported = sustainedSupported,
+        perfThreadPriorityBoost = threadPriorityBoost,
+        perfThreadPriorityUsingGlobal = threadPriorityUsingGlobal,
+        perfPreferBigCores = preferBigCores,
+        perfPreferBigCoresUsingGlobal = preferBigCoresUsingGlobal,
+        perfLockGpuMaxClock = lockGpuMaxClock,
+        perfLockGpuMaxUsingGlobal = lockGpuMaxUsingGlobal,
+        perfThermalController = thermalController,
+        perfThermalControllerUsingGlobal = thermalControllerUsingGlobal,
+        perfGpuLoadCapPercent = gpuLoadCapPercent,
+        perfGpuLoadCapUsingGlobal = gpuLoadCapUsingGlobal,
+        perfLiveGpuGuardFps = liveGpuGuardFps,
+        perfAdrenoAvailable = adrenoAvailable,
+        perfBigCoreCount = bigCoreCount,
+        perfTotalCoreCount = totalCoreCount,
+    )
+}
+
 @Composable
 internal fun XServerDrawerContent(
     state: XServerDrawerState,
@@ -1756,6 +1886,7 @@ internal fun XServerDrawerContent(
                                 DrawerPane.INPUT_CONTROLS -> InputControlsPaneContent(state = state, listener = listener)
                                 DrawerPane.HUD -> HUDPaneContent(state = state, listener = listener)
                                 DrawerPane.FRAME_GEN -> FrameGenPaneContent(state = state, listener = listener)
+                                DrawerPane.PERFORMANCE -> PerformancePaneContent(state = state, listener = listener)
                                 DrawerPane.GYROSCOPE -> GyroscopePaneContent(state = state, listener = listener)
                                 DrawerPane.TOUCH -> TouchPaneContent(state = state, listener = listener, onClose = { onOpenPaneChange(null) })
                                 DrawerPane.SCREEN_EFFECTS -> ScreenEffectsPaneContent(state = state, listener = listener)
@@ -2506,6 +2637,7 @@ internal fun DrawerResetRow(label: String, onClick: () -> Unit) {
 private fun railLabelResFor(itemId: Int): Int? =
     when (itemId) {
         R.id.main_menu_keyboard -> R.string.session_drawer_rail_label_keyboard
+        R.id.main_menu_zhuyin_input -> R.string.session_drawer_rail_label_zhuyin_input
         R.id.main_menu_input_controls -> R.string.session_drawer_rail_label_input_controls
         R.id.main_menu_relative_mouse_movement -> R.string.session_drawer_rail_label_relative_mouse
         R.id.main_menu_disable_mouse -> R.string.session_drawer_rail_label_mouse

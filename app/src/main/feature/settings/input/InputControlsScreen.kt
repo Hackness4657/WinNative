@@ -186,6 +186,10 @@ data class InputControlsScreenState(
     val steamControllerEnabled: Boolean = false,
     val steamTrackpadModeIndex: Int = 1,
     val steamPaddleLabels: List<String> = emptyList(),
+    val controllerVisibilityLabel: String = "",
+    val controllerVisibilityHideVirtual: Boolean = false,
+    val controllerVisibilityHideVirtualEditable: Boolean = true,
+    val controllerVisibilityGlobalOverride: Boolean = false,
     val dialog: InputControlsDialogUiState = InputControlsDialogUiState.None,
 )
 
@@ -298,6 +302,10 @@ data class InputControlsScreenActions(
     val onSteamControllerEnabledChanged: (Boolean) -> Unit,
     val onSteamTrackpadModeSelected: (Int) -> Unit,
     val onSteamPaddleClick: (Int) -> Unit,
+    val onPickControllerVisibility: () -> Unit = {},
+    val onRescanControllerVisibility: () -> Unit = {},
+    val onControllerVisibilityHideVirtualChanged: (Boolean) -> Unit = {},
+    val onControllerVisibilityGlobalOverrideChanged: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -334,6 +342,8 @@ fun InputControlsScreen(
             ) {
                 SectionLabel(stringResource(R.string.input_controls_auto_hide_section))
                 AutoHideTouchCard(state, actions)
+                SectionLabel(stringResource(R.string.controller_visibility_section))
+                ControllerVisibilityCard(state, actions)
                 ProfileCard(state, actions)
                 SectionLabel(stringResource(R.string.input_controls_editor_input_profiles_section))
                 ActionCard(
@@ -1701,6 +1711,166 @@ private fun AutoHideTouchCard(
                 checked = state.autoHideTouchOnController,
                 onCheckedChange = actions.onAutoHideTouchOnControllerChanged,
             )
+        }
+    }
+}
+
+@Composable
+private fun ControllerVisibilityCard(
+    state: InputControlsScreenState,
+    actions: InputControlsScreenActions,
+) {
+    CardShell {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(InputItemGap),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .paneNavItem(
+                                cornerRadius = InputCardCorner,
+                                onActivate = actions.onPickControllerVisibility,
+                                highlightColor = InputNavHighlight,
+                                tapToSelect = true,
+                            ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconBox(Icons.Outlined.Visibility, InputAccent)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.controller_visibility_title),
+                            color = InputTextPrimary,
+                            fontSize = InputPrimaryTextSize,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(1.dp))
+                        Text(
+                            text = state.controllerVisibilityLabel,
+                            color = InputAccent,
+                            fontSize = InputSecondaryTextSize,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    DecorativeChevronBox()
+                }
+                Spacer(Modifier.width(6.dp))
+                IconActionButton(
+                    image = Icons.Outlined.Restore,
+                    contentDescription = stringResource(R.string.controller_visibility_rescan),
+                    tint = InputTextSecondary,
+                    onClick = actions.onRescanControllerVisibility,
+                )
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(InputOutline),
+            )
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .let { base ->
+                            if (state.controllerVisibilityHideVirtualEditable) {
+                                base.paneNavItem(
+                                    cornerRadius = InputCardCorner,
+                                    onActivate = {
+                                        actions.onControllerVisibilityHideVirtualChanged(
+                                            !state.controllerVisibilityHideVirtual,
+                                        )
+                                    },
+                                    highlightColor = InputNavHighlight,
+                                )
+                            } else {
+                                base
+                            }
+                        },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.controller_visibility_hide_virtual_title),
+                        color = if (state.controllerVisibilityHideVirtualEditable) InputTextPrimary else InputTextSecondary,
+                        fontSize = InputPrimaryTextSize,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = stringResource(R.string.controller_visibility_hide_virtual_summary),
+                        color = InputTextSecondary,
+                        fontSize = InputSecondaryTextSize,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    modifier = Modifier.scale(0.78f).focusProperties { canFocus = false },
+                    checked = state.controllerVisibilityHideVirtual,
+                    enabled = state.controllerVisibilityHideVirtualEditable,
+                    onCheckedChange = actions.onControllerVisibilityHideVirtualChanged,
+                    colors =
+                        outlinedSwitchColors(
+                            accentColor = InputAccent,
+                            textSecondaryColor = InputTextSecondary,
+                        ),
+                )
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(InputOutline),
+            )
+
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .paneNavItem(
+                            cornerRadius = InputCardCorner,
+                            onActivate = {
+                                actions.onControllerVisibilityGlobalOverrideChanged(
+                                    !state.controllerVisibilityGlobalOverride,
+                                )
+                            },
+                            highlightColor = InputNavHighlight,
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.controller_visibility_global_override_title),
+                        color = InputTextPrimary,
+                        fontSize = InputPrimaryTextSize,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        text = stringResource(R.string.controller_visibility_global_override_summary),
+                        color = InputTextSecondary,
+                        fontSize = InputSecondaryTextSize,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                AppSwitch(
+                    checked = state.controllerVisibilityGlobalOverride,
+                    onCheckedChange = actions.onControllerVisibilityGlobalOverrideChanged,
+                )
+            }
         }
     }
 }

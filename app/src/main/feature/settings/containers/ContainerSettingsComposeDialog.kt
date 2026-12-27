@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import com.winlator.cmod.app.config.DeviceProfileSettings
 import com.winlator.cmod.runtime.display.environment.components.NetworkingSettings
+import com.winlator.cmod.runtime.display.lsfg.LosslessScaling
 import com.winlator.cmod.shared.ui.nav.PANE_DIR_ACTIVATE
 import com.winlator.cmod.shared.ui.nav.PaneNavWindowHandlers
 import com.winlator.cmod.shared.ui.nav.bindPaneNav
@@ -232,6 +233,13 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
             }
 
             override fun onAddToHomeScreen() {}
+
+            override fun onRescanControllerVisibility() {
+                val idx = state.selectedControllerVisibility.intValue
+                val currentMode = state.controllerVisibilityModeValues.value.getOrNull(idx)
+                val currentLabel = state.controllerVisibilityRawLabels.value.getOrNull(idx)
+                refreshControllerVisibilityOptions(currentMode, currentLabel)
+            }
 
             override fun onRemoveEnvVar(index: Int) {
                 val list = state.envVars.value.toMutableList()
@@ -463,6 +471,11 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
                 DeviceProfileSettings.adaptiveJoysticksDefaultExtra(context),
             ).let { it ?: DeviceProfileSettings.adaptiveJoysticksDefaultExtra(context) } == "1"
 
+        val containerVis = com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.loadContainer(c)
+        refreshControllerVisibilityOptions(containerVis?.mode, containerVis?.label)
+        state.controllerVisibilityHideVirtual.value = containerVis?.hideVirtual ?: false
+        state.controllerVisibilityNeverOverride.value = containerVis?.neverOverride ?: false
+
         state.fullscreenStretched.value = c?.isFullscreenStretched() ?: false
         state.useUnixLibs.value = c?.isUseUnixLibs() ?: true
 
@@ -521,6 +534,33 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         val themeInfo = WineThemeManager.ThemeInfo(desktopThemeValue)
         state.desktopBackgroundColor.value = String.format("#%06X", themeInfo.backgroundColor and 0x00FFFFFF)
 
+    }
+
+    private fun refreshControllerVisibilityOptions(selectedMode: String?, selectedLabel: String?) {
+        val options =
+            ControllerVisibilityUiHelper.buildOptions(
+                context = context,
+                scope = ControllerVisibilityUiHelper.Scope.CONTAINER,
+                currentMode = selectedMode,
+                currentLabel = selectedLabel,
+            )
+        state.controllerVisibilityModeValues.value = options.modeValues
+        state.controllerVisibilityEntries.value = options.displayLabels
+        state.controllerVisibilityRawLabels.value = options.rawLabels
+        state.selectedControllerVisibility.intValue = options.selectedIndex
+    }
+
+    private fun buildControllerVisibilityConfig():
+        com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.ScopedConfig {
+        val idx = state.selectedControllerVisibility.intValue
+        val mode = state.controllerVisibilityModeValues.value.getOrElse(idx) { "" }
+        val label = state.controllerVisibilityRawLabels.value.getOrElse(idx) { "" }
+        return com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.ScopedConfig(
+            mode,
+            label,
+            state.controllerVisibilityHideVirtual.value,
+            state.controllerVisibilityNeverOverride.value,
+        )
     }
 
     private var pendingMouseWarpValue = "disable"
@@ -609,6 +649,21 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         state.surfaceEffectEntries.value = surfaceEffectArr
         state.selectedSurfaceEffect.intValue = if (c?.getExtra("swapRB", "0") == "1") 1 else 0
 
+        state.fpsLimit.intValue = c?.getExtra("fpsLimit", "0")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
+        val rawSgsrEnabled = c?.getExtra("sgsrEnabled", c.getExtra("sgsr_enabled", "0")).orEmpty()
+        state.sgsrEnabled.value = rawSgsrEnabled == "1" || rawSgsrEnabled.equals("true", ignoreCase = true)
+        state.sgsrUpscaleMode.intValue =
+            c?.getExtra("sgsrUpscaleMode", c.getExtra("sgsr_upscale_mode", "1"))
+                ?.toIntOrNull()
+                ?.coerceIn(1, 6)
+                ?: 1
+        state.sgsrSharpness.intValue =
+            c?.getExtra("sgsrSharpness", c.getExtra("sgsr_sharpness", "35"))
+                ?.toIntOrNull()
+                ?.coerceIn(0, 100)
+                ?: 35
+
         state.frameGenEnabled.value = c?.getExtra("frameGen", "0") == "1"
         state.frameGenMultiplier.intValue =
             c?.getExtra("frameGenMultiplier", "2")?.toIntOrNull()?.coerceIn(2, 4) ?: 2
@@ -616,6 +671,12 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
             c?.getExtra("frameGenTargetRate", "0")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         state.frameGenFlowScale.intValue =
             c?.getExtra("frameGenFlowScale", "70")?.toIntOrNull()?.coerceIn(25, 100) ?: 70
+        state.frameGenContainerRes.value =
+            c?.getExtra("frameGenContainerRes", "1") != "0"
+        state.frameGenModel.value =
+            LosslessScaling.normalizeModel(c?.getExtra("frameGenModel", LosslessScaling.MODEL_3_1))
+        state.frameGenFp16.value =
+            c?.getExtra("frameGenFp16", "0") == "1"
 
         state.netDriverEntries.value = listOf(
             context.getString(R.string.networking_driver_winnative),
@@ -939,6 +1000,10 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
                 InputControlsView.EXTRA_ADAPTIVE_JOYSTICKS,
                 if (state.adaptiveJoysticks.value) "1" else "0"
             )
+            com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.saveContainer(
+                c,
+                buildControllerVisibilityConfig()
+            )
             c.setEmulator(emulator)
             c.setEmulator64(emulator64)
             c.setWinComponents(wincomponents)
@@ -1033,6 +1098,10 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
                             InputControlsView.EXTRA_ADAPTIVE_JOYSTICKS,
                             if (state.adaptiveJoysticks.value) "1" else "0"
                         )
+                        com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.saveContainer(
+                            newContainer,
+                            buildControllerVisibilityConfig()
+                        )
                         writeFrameGenExtras(newContainer)
                         writeNetworkingExtras(newContainer)
                         newContainer.setZinkMode(if (state.selectedZinkMode.intValue == 1) "windows" else "unix")
@@ -1081,6 +1150,13 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         c.putExtra("frameGenMultiplier", state.frameGenMultiplier.intValue.coerceIn(2, 4).toString())
         c.putExtra("frameGenTargetRate", state.frameGenTargetRate.intValue.coerceAtLeast(0).toString())
         c.putExtra("frameGenFlowScale", state.frameGenFlowScale.intValue.coerceIn(25, 100).toString())
+        c.putExtra("frameGenContainerRes", if (state.frameGenContainerRes.value) "1" else "0")
+        c.putExtra("frameGenModel", LosslessScaling.normalizeModel(state.frameGenModel.value))
+        c.putExtra("frameGenFp16", if (state.frameGenFp16.value) "1" else "0")
+        c.putExtra("fpsLimit", state.fpsLimit.intValue.coerceAtLeast(0).toString())
+        c.putExtra("sgsrEnabled", if (state.sgsrEnabled.value) "1" else "0")
+        c.putExtra("sgsrUpscaleMode", state.sgsrUpscaleMode.intValue.coerceIn(1, 6).toString())
+        c.putExtra("sgsrSharpness", state.sgsrSharpness.intValue.coerceIn(0, 100).toString())
     }
 
     private fun writeNetworkingExtras(c: Container) {

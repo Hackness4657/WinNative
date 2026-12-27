@@ -107,6 +107,7 @@ import com.winlator.cmod.shared.util.Callback;
 import com.winlator.cmod.shared.util.OnExtractFileListener;
 import com.winlator.cmod.shared.ui.dialog.PreloaderDialog;
 import com.winlator.cmod.runtime.system.LinuxTaskList;
+import com.winlator.cmod.runtime.system.PerformanceTuningPolicy;
 import com.winlator.cmod.runtime.system.ProcessHelper;
 import com.winlator.cmod.runtime.system.SessionKeepAliveService;
 import com.winlator.cmod.shared.android.RefreshRateUtils;
@@ -141,6 +142,7 @@ import com.winlator.cmod.runtime.audio.alsaserver.ALSAClient;
 import com.winlator.cmod.runtime.input.ControllerAssignmentDialog;
 import com.winlator.cmod.runtime.input.controls.ControlsProfile;
 import com.winlator.cmod.runtime.input.controls.ControllerManager;
+import com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy;
 import com.winlator.cmod.runtime.input.controls.ExternalController;
 import com.winlator.cmod.runtime.input.controls.FakeInputWriter;
 import com.winlator.cmod.runtime.input.controls.GestureProfile;
@@ -188,6 +190,7 @@ import com.winlator.cmod.runtime.display.xserver.Property;
 import com.winlator.cmod.runtime.display.xserver.ScreenInfo;
 import com.winlator.cmod.runtime.display.xserver.Window;
 import com.winlator.cmod.runtime.display.xserver.WindowManager;
+import com.winlator.cmod.runtime.display.xserver.XKeycode;
 import com.winlator.cmod.runtime.display.xserver.XServer;
 
 import org.json.JSONArray;
@@ -360,9 +363,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     };
     private OnExtractFileListener onExtractFileListener;
     private WinHandler winHandler;
+    private ControllerVisibilityPolicy.EffectivePolicy controllerVisibilityPolicy =
+            ControllerVisibilityPolicy.EffectivePolicy.unrestricted();
     private com.winlator.cmod.runtime.input.controls.SteamControllerBackend steamControllerBackend;
     private boolean steamControllerSessionReady;
     private ComposeView controllerTestComposeView;
+    private ComposeView zhuyinInputComposeView;
     private final ExternalController controllerTestController = new ExternalController();
     private boolean controllerTestGuideDown = false;
     private boolean steamInputForeground = false;
@@ -500,6 +506,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private int frameGenMultiplier = 2;
     private int frameGenTargetRate = 0;
     private int frameGenFlowScale = 70;
+    private boolean frameGenContainerRes = true;
+    private String frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+    private boolean frameGenFp16 = false;
+    private boolean frameGenV3Available = false;
+    private boolean frameGenV4Available = false;
     private String frameGenCachePath = null;
     private float frameGenRefreshRate = 0f;
     private boolean disFrameGenEnabled = false;
@@ -533,7 +544,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private boolean sgsrEnabled = false;
     private boolean sgsrRuntimeEnabled = false;
     private int sgsrUpscaleMode = 1;
-    private int sgsrSharpness = 100;
+    private int sgsrSharpness = 35;
     private String sgsrBaseScreenSize = Container.DEFAULT_SCREEN_SIZE;
     private boolean vividEnabled = false;
     private int vividStrength = 100;
@@ -596,6 +607,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private boolean gyroscopeCardExpanded = false;
     private XServerDrawerStateHolder drawerStateHolder;
     private XServerDrawerActionListener drawerActionListener;
+    private SessionPerformanceController sessionPerformanceController;
+    private PerformanceTuningPolicy.ResolvedState perfTuningState;
+    private final java.util.concurrent.atomic.AtomicLong gpuGuardSourceFrames =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     private ExternalDisplayController externalDisplayController;
     private com.winlator.cmod.runtime.display.recording.GameRecorder screenRecorder;
     private int savedRenderMode = XServerSurfaceView.RENDERMODE_WHEN_DIRTY;
@@ -883,6 +898,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String containerMultiplier = container != null ? container.getExtra("frameGenMultiplier", "2") : "2";
         String containerTargetRate = container != null ? container.getExtra("frameGenTargetRate", "0") : "0";
         String containerFlowScale = container != null ? container.getExtra("frameGenFlowScale", "70") : "70";
+        String containerResMode = container != null ? container.getExtra("frameGenContainerRes", "1") : "1";
+        String containerModel = container != null
+                ? container.getExtra("frameGenModel", com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1)
+                : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
+        String containerFp16 = container != null ? container.getExtra("frameGenFp16", "0") : "0";
 
         frameGenEnabled = "1".equals(getFrameGenSetting("frameGen", containerValue));
         frameGenMultiplier = clampFrameGenMultiplier(
@@ -891,8 +911,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 parseSettingInt(getFrameGenSetting("frameGenTargetRate", containerTargetRate), 0));
         frameGenFlowScale = clampFrameGenFlowScale(
                 parseSettingInt(getFrameGenSetting("frameGenFlowScale", containerFlowScale), 70));
+        frameGenContainerRes = !"0".equals(getFrameGenSetting("frameGenContainerRes", containerResMode));
+        String savedModel = getFrameGenSetting("frameGenModel", containerModel);
+        frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(savedModel);
+        frameGenFp16 = "1".equals(getFrameGenSetting("frameGenFp16", containerFp16));
 
-        if (frameGenEnabled) {
+        if (frameGenEnabled && !com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
             int result = com.winlator.cmod.feature.library.LosslessAutoImport.INSTANCE.sync(this).getResult();
             if (result != com.winlator.cmod.feature.library.LosslessAutoImport.RESULT_READY) {
                 Log.i("XServerDisplayActivity", "Lossless shader sync at launch: result=" + result);
@@ -904,25 +928,44 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 Log.i("XServerDisplayActivity",
                         "Lossless shader discovery (frame generation off): result=" + discovery);
                 runOnUiThread(() -> {
-                    if (frameGenCachePath != null || isFinishing() || isDestroyed()) return;
-                    java.io.File found = com.winlator.cmod.runtime.display.lsfg.LosslessScaling
-                            .resolveCacheFile(this, true);
-                    if (found != null) frameGenCachePath = found.getAbsolutePath();
+                    if (isFinishing() || isDestroyed()) return;
+                    refreshFrameGenCachePath();
+                    renderDrawerMenu();
                 });
             }, "LosslessDiscovery").start();
         }
 
-        java.io.File cache = com.winlator.cmod.runtime.display.lsfg.LosslessScaling
-                .resolveCacheFile(this, true);
-        frameGenCachePath = cache != null ? cache.getAbsolutePath() : null;
+        refreshFrameGenCachePath();
         if (frameGenCachePath == null) {
             if (frameGenEnabled) {
-                Log.w("XServerDisplayActivity", "frameGen requested but no Lossless shader cache");
+                Log.w("XServerDisplayActivity", "frameGen requested but no shader cache");
             }
             frameGenEnabled = false;
         }
 
         applyFrameGeneration(renderer);
+    }
+
+    private void refreshFrameGenCachePath() {
+        frameGenV3Available = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.isV3Installed(this);
+        frameGenV4Available = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.isV4Installed(this);
+        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
+            frameGenCachePath = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.getZeroFgCacheSpec(this);
+            return;
+        }
+        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(frameGenModel)
+                && !frameGenV4Available) {
+            frameGenModel = frameGenV3Available
+                    ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1
+                    : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG;
+        } else if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1.equals(frameGenModel)
+                && !frameGenV3Available) {
+            frameGenModel = frameGenV4Available
+                    ? com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0
+                    : com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG;
+        }
+        frameGenCachePath = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.resolveCachePath(
+                this, frameGenModel, frameGenFp16);
     }
 
     private void applyFrameGeneration(VulkanRenderer renderer) {
@@ -937,13 +980,15 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         renderer.setFrameGenerationShaders(frameGenCachePath);
         float refreshRate = applyFrameGenerationDisplayMode();
         renderer.setFrameGenerationMode(frameGenMultiplier, frameGenTargetRate, frameGenFlowScale);
+        renderer.setFrameGenerationContainerRes(frameGenContainerRes);
         frameGenRefreshRate = refreshRate;
         renderer.setFrameGenerationRefreshRate(refreshRate);
         renderer.setFrameGenerationEnabled(true);
         syncFrameGenerationHud();
-        Log.i("XServerDisplayActivity", "Frame generation on: multiplier=" + frameGenMultiplier
+        Log.i("XServerDisplayActivity", "Frame generation on: model=" + frameGenModel
+                + " fp16=" + frameGenFp16 + " multiplier=" + frameGenMultiplier
                 + " targetRate=" + frameGenTargetRate + " flowScale=" + frameGenFlowScale
-                + " refreshRate=" + refreshRate);
+                + " containerRes=" + frameGenContainerRes + " refreshRate=" + refreshRate);
     }
 
     /* The Wayland compositor hosts the engines itself, so it is armed from the same fields the
@@ -1236,6 +1281,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private android.view.Display getDisplayCompat() {
+        if (externalDisplayController != null && externalDisplayController.isSwapActive()) {
+            android.view.Display presentation = externalDisplayController.getPresentationDisplay();
+            if (presentation != null) return presentation;
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             android.view.Display d = getDisplay();
             if (d != null) return d;
@@ -1256,6 +1305,49 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         renderDrawerMenu();
     }
 
+    private SessionPerformanceController ensurePerformanceController() {
+        if (sessionPerformanceController == null) {
+            sessionPerformanceController = new SessionPerformanceController(this);
+            sessionPerformanceController.setGpuCapHost(new SessionPerformanceController.GpuCapHost() {
+                @Override
+                public long readSourceFrameCount() {
+                    return gpuGuardSourceFrames.get();
+                }
+
+                @Override
+                public int readUserFpsLimit() {
+                    return runtimeFpsLimit;
+                }
+
+                @Override
+                public void applyGuardFpsCap(int fpsCap) {
+                    VulkanRenderer r = xServerView != null ? xServerView.getRenderer() : null;
+                    if (r != null) r.setGpuGuardFpsLimit(fpsCap);
+                    WaylandSession ws = waylandSession;
+                    if (ws != null) ws.setGpuGuardFpsLimit(fpsCap);
+                }
+            });
+        }
+        return sessionPerformanceController;
+    }
+
+    private void applyPerformanceTuningLive() {
+        SessionPerformanceController ctrl = ensurePerformanceController();
+        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, this);
+        int gpuCap = perfTuningState.getGpuLoadCap().getValue();
+        try {
+            android.system.Os.setenv("WINNATIVE_XR_LOW_GPU_PRIORITY", gpuCap > 0 ? "1" : "0", true);
+        } catch (Throwable ignored) {
+        }
+        ctrl.applyLive(
+                perfTuningState.getSustainedMode().getEnabled(),
+                perfTuningState.getThreadPriorityBoost().getEnabled(),
+                perfTuningState.getPreferBigCores().getEnabled(),
+                perfTuningState.getLockGpuMaxClock().getEnabled(),
+                gpuCap,
+                perfTuningState.getThermalController().getEnabled());
+    }
+
     private void saveFrameGenerationSettings() {
         if (shortcut != null) {
             boolean overridden = saveFrameGenOverride("frameGen", frameGenEnabled ? "1" : "0", "0");
@@ -1265,6 +1357,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     String.valueOf(frameGenTargetRate), "0");
             overridden |= saveFrameGenOverride("frameGenFlowScale",
                     String.valueOf(frameGenFlowScale), "70");
+            overridden |= saveFrameGenOverride("frameGenContainerRes",
+                    frameGenContainerRes ? "1" : "0", "1");
+            overridden |= saveFrameGenOverride("frameGenModel",
+                    frameGenModel, com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1);
+            overridden |= saveFrameGenOverride("frameGenFp16",
+                    frameGenFp16 ? "1" : "0", "0");
             if (overridden) shortcut.putExtra("use_container_defaults", "0");
             shortcut.saveData();
         } else if (container != null) {
@@ -1272,6 +1370,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             container.putExtra("frameGenMultiplier", String.valueOf(frameGenMultiplier));
             container.putExtra("frameGenTargetRate", String.valueOf(frameGenTargetRate));
             container.putExtra("frameGenFlowScale", String.valueOf(frameGenFlowScale));
+            container.putExtra("frameGenContainerRes", frameGenContainerRes ? "1" : "0");
+            container.putExtra("frameGenModel", frameGenModel);
+            container.putExtra("frameGenFp16", frameGenFp16 ? "1" : "0");
             container.saveData();
         }
     }
@@ -1669,18 +1770,19 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         boolean maxChanged = maxRate != lastKnownMaxRefreshRate;
         lastKnownMaxRefreshRate = maxRate;
 
-        // If the panel can no longer reach the configured limit, cap it so we don't render above what it can show.
-        if (runtimeFpsLimit > 0 && runtimeFpsLimit > maxRate) {
-            runtimeFpsLimit = maxRate;
+        // If the panel can no longer reach the configured limit, cap the active renderer transiently without wiping the saved user limit.
+        if (runtimeFpsLimit > 0 && maxRate > 0 && runtimeFpsLimit > maxRate) {
+            int effectiveCap = maxRate;
+            if (xServerView != null && xServerView.getRenderer() != null) {
+                xServerView.getRenderer().setFpsLimit(effectiveCap);
+            }
+            if (waylandSession != null) waylandSession.setFpsLimit(effectiveCap);
+            applyPreferredRefreshRate();
+        } else if (runtimeFpsLimit > 0 && maxRate >= runtimeFpsLimit) {
             if (xServerView != null && xServerView.getRenderer() != null) {
                 xServerView.getRenderer().setFpsLimit(runtimeFpsLimit);
             }
             if (waylandSession != null) waylandSession.setFpsLimit(runtimeFpsLimit);
-            if (shortcut != null) {
-                shortcut.putExtra("fpsLimit", String.valueOf(runtimeFpsLimit));
-                shortcut.saveData();
-            }
-            applyPreferredRefreshRate();
         }
 
         syncFrameGenerationRefreshRate();
@@ -1691,6 +1793,28 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         // Sync the in-drawer slider ceiling, but only if the drawer was opened (otherwise the next open rebuilds state fresh).
         if (maxChanged && drawerStateHolder != null) {
             renderDrawerMenu();
+        }
+    }
+
+    private void loadSavedFpsLimit() {
+        String savedFpsLimit = "";
+        if (shortcut != null) {
+            savedFpsLimit = shortcut.getExtra("fpsLimit", "");
+        }
+        if ((savedFpsLimit == null || savedFpsLimit.isEmpty()) && container != null) {
+            savedFpsLimit = container.getExtra("fpsLimit", "");
+        }
+        runtimeFpsLimit = Math.max(0, parseSettingInt(savedFpsLimit, 0));
+    }
+
+    private void persistFpsLimit() {
+        String value = runtimeFpsLimit > 0 ? String.valueOf(runtimeFpsLimit) : "0";
+        if (shortcut != null) {
+            shortcut.putExtra("fpsLimit", value);
+            shortcut.saveData();
+        } else if (container != null) {
+            container.putExtra("fpsLimit", value);
+            container.saveData();
         }
     }
 
@@ -1718,6 +1842,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private float requestedPanelRefreshRate() {
         android.view.Display display = getDisplayCompat();
         if (display == null) return 0f;
+        if (externalDisplayController != null && externalDisplayController.isSwapActive()) {
+            return display.getRefreshRate();
+        }
         android.view.Window window = getWindow();
         if (window != null) {
             android.view.WindowManager.LayoutParams params = window.getAttributes();
@@ -2238,11 +2365,22 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
 
         loadScreenEffectsSettings();
+        loadSavedFpsLimit();
 
         boolean recordToFile = preferences.getBoolean("hud_record_to_file", false);
         perfController = new SessionRecordingController(this);
         // Only sample per-frame stats when recording to file is on; nothing else consumes them.
         if (recordToFile) perfController.start(shortcut, container, recordToFile);
+
+        controllerVisibilityPolicy = ControllerVisibilityPolicy.resolve(this, container, shortcut);
+        if (winHandler != null) {
+            winHandler.setControllerVisibilityPolicy(controllerVisibilityPolicy);
+            controller = winHandler.getCurrentController();
+        }
+        Log.i(TAG, "Controller visibility policy: mode=" + controllerVisibilityPolicy.mode
+                + " hideVirtual=" + controllerVisibilityPolicy.hideVirtual
+                + " source=" + controllerVisibilityPolicy.source
+                + " protected=" + controllerVisibilityPolicy.protectedFromOverride);
 
         int numControllers = 1;
         if (shortcut != null) {
@@ -2252,11 +2390,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 numControllers = 1;
             }
         }
-        numControllers = Math.max(1, Math.min(numControllers, 4));
-        for (int i = 0; i < numControllers; i++) {
-            try {
-                new File(devInputDir, "event" + i).createNewFile();
-            } catch (Exception e) {
+        numControllers = controllerVisibilityPolicy.getMaxVisibleSlots(numControllers);
+        if (controllerVisibilityPolicy.shouldPrecreateEmptySlots()) {
+            for (int i = 0; i < numControllers; i++) {
+                try {
+                    new File(devInputDir, "event" + i).createNewFile();
+                } catch (Exception e) {
+                }
             }
         }
 
@@ -2367,6 +2507,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     wineInfo = WineInfo.fromIdentifier(this, contentsManager, wineVersion);
                     imageFs.setWinePath(wineInfo.path);
                     resolveDisplayBackend();
+                    loadScreenEffectsSettings();
+                    loadSavedFpsLimit();
                 }
             }
 
@@ -2579,6 +2721,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     "' effective='" + effectiveScreenSize + "' mode=" + sgsrUpscaleMode);
         }
         xServer = new XServer(new ScreenInfo(effectiveScreenSize), isNativeRenderingEnabled);
+        xServer.setHostContext(this);
         sgsrRuntimeEnabled = sgsrEnabled;
         xServer.setWinHandler(winHandler);
 
@@ -2605,6 +2748,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             @Override
             public void onFramePresented(Window window, WindowManager.FrameSource source, int serial) {
                 if (window != null && window.id == rendererWindowId) rendererWindowPresented = true;
+                if (window != null && source != WindowManager.FrameSource.UNKNOWN) {
+                    gpuGuardSourceFrames.incrementAndGet();
+                }
                 if (shouldRecordFpsFrame(window, source)) {
                     frameRating.recordGameFrame(source == WindowManager.FrameSource.PRESENT, serial);
                     if (mangoHud != null) mangoHud.recordGameFrame(source == WindowManager.FrameSource.PRESENT);
@@ -2644,7 +2790,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             } catch (Exception e) {}
         }
 
-        String controlsProfile = shortcut != null ? shortcut.getExtra("controlsProfile", "") : "";
+        String controlsProfile = shortcut != null
+                ? shortcut.getExtra("controlsProfile", "")
+                : (container != null ? container.getExtra("controlsProfile", "") : "");
 
         Runnable runnable = () -> {
             setupUI();
@@ -3443,6 +3591,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         startWaylandRendererPolling();
 
         SessionKeepAliveService.onResumeSession(this);
+        if (sessionPerformanceController != null) {
+            sessionPerformanceController.onHostResume();
+            applyPerformanceTuningLive();
+        }
         LogManager.log(TAG, "Session resumed", getApplicationContext());
         if (!isInPictureInPictureMode()) {
             // Cancel any pending stop task and re-schedule it
@@ -3462,6 +3614,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         LogManager.log(TAG, "Session paused; entering background", getApplicationContext());
         SessionKeepAliveService.onPauseSession(this);
+        if (sessionPerformanceController != null) {
+            sessionPerformanceController.onHostPause();
+        }
 
         steamInputForeground = false;
         refreshSteamControllerInput();
@@ -3766,6 +3921,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         activityDestroyed.set(true);
 
         try {
+            if (sessionPerformanceController != null) {
+                sessionPerformanceController.stopAndRevert();
+            }
+        } catch (Exception e) {
+            Log.w("XServerLeakCheck", "Failed to revert session performance tuning during " + trigger, e);
+        }
+
+        try {
             if (preferences != null) {
                 preferences.unregisterOnSharedPreferenceChangeListener(prefListener);
             }
@@ -3818,6 +3981,20 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             }
         } catch (Exception e) {
             Log.w("XServerLeakCheck", "Failed to cancel active touches during " + trigger, e);
+        }
+
+        try {
+            hideZhuyinInputBar();
+        } catch (Exception e) {
+            Log.w("XServerLeakCheck", "Failed to dismiss Zhuyin input bar during " + trigger, e);
+        }
+
+        try {
+            if (xServer != null) {
+                xServer.shutdownTextInput();
+            }
+        } catch (Exception e) {
+            Log.w("XServerLeakCheck", "Failed to shut down XServer text input during " + trigger, e);
         }
     }
 
@@ -4096,46 +4273,90 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         
         syncStoreCloudOnExit(() -> {
+            final java.util.concurrent.atomic.AtomicBoolean exitUiCompleted =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            final Runnable finishExitUi = () -> {
+                if (!exitUiCompleted.compareAndSet(false, true)) return;
+                if (preloaderDialog != null && preloaderDialog.isShowing()) {
+                    preloaderDialog.closeOnUiThread();
+                }
+                cleanupDebugDialog("exit");
+                closeAfterSessionExit();
+            };
+
             handler.postDelayed(() -> {
                 if (!beginSessionCleanup("exit")) {
+                    finishExitUi.run();
                     return;
                 }
-                savePlaytimeData(true);
+                try {
+                    if (xServerView != null) {
+                        xServerView.onPause();
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to pause xServerView during exit", t);
+                }
+                try {
+                    savePlaytimeData(true);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Failed to save playtime during exit", t);
+                }
                 cleanupActivityCallbacks("exit");
+                // Hard watchdog so a stalled native teardown call can never leave the closing spinner stuck forever.
+                handler.postDelayed(() -> {
+                    if (!exitUiCompleted.get()) {
+                        Log.w(TAG, "Exit cleanup watchdog fired after 6s; forcing UI exit");
+                        finishExitUi.run();
+                    }
+                }, 6000);
+
                 // Teardown blocks for seconds (cloud upload + clean-shutdown wait); run off the UI thread or the closing splash freezes. UI-touching calls are marshalled back.
                 new Thread(() -> {
-                    askLinuxSteamToExit();
-                    sanitizeSteamStateForNextSession("exit", true);
-                    if (midiHandler != null) midiHandler.stop();
-                    stopWinHandler("exit");
-                    if (wineRequestHandler != null) wineRequestHandler.stop();
-                    ArrayList<String> remaining = ProcessHelper.terminateSessionProcessesAndWait(sessionTerminateGraceMs(), true);
-                    ProcessHelper.drainDeadChildren("activity exit cleanup");
-                    ProcessHelper.scheduleDeadChildReapSweep("activity exit cleanup", 4000, 200);
-                    if (!remaining.isEmpty()) {
-                        Log.e(TAG, "Exit cleanup still has remaining session processes: " + remaining);
+                    try {
+                        try { askLinuxSteamToExit(); } catch (Throwable t) { Log.w(TAG, "askLinuxSteamToExit failed", t); }
+                        try { sanitizeSteamStateForNextSession("exit", true); } catch (Throwable t) { Log.w(TAG, "sanitizeSteamStateForNextSession failed", t); }
+                        try { if (midiHandler != null) midiHandler.stop(); } catch (Throwable t) { Log.w(TAG, "midiHandler.stop failed", t); }
+                        try { stopWinHandler("exit"); } catch (Throwable t) { Log.w(TAG, "stopWinHandler failed", t); }
+                        try { if (wineRequestHandler != null) wineRequestHandler.stop(); } catch (Throwable t) { Log.w(TAG, "wineRequestHandler.stop failed", t); }
+                        try {
+                            ArrayList<String> remaining = ProcessHelper.terminateSessionProcessesAndWait(sessionTerminateGraceMs(), true);
+                            ProcessHelper.drainDeadChildren("activity exit cleanup");
+                            ProcessHelper.scheduleDeadChildReapSweep("activity exit cleanup", 4000, 200);
+                            if (!remaining.isEmpty()) {
+                                Log.e(TAG, "Exit cleanup still has remaining session processes: " + remaining);
+                            }
+                        } catch (Throwable t) {
+                            Log.w(TAG, "Process termination failed during exit", t);
+                        }
+                        try {
+                            if (environment != null) {
+                                environment.stopEnvironmentComponents();
+                                environment = null;
+                                SessionKeepAliveService.clearActiveSession();
+                            }
+                        } catch (Throwable t) {
+                            Log.w(TAG, "stopEnvironmentComponents failed during exit", t);
+                        }
+                        try {
+                            LogManager.log(TAG, "Process snapshot after environment stop: "
+                                    + ProcessHelper.listRunningWineProcessDetails(), this);
+                        } catch (Throwable ignored) {}
+                        try { stopXServer("exit"); } catch (Throwable t) { Log.w(TAG, "stopXServer failed", t); }
+                        try { endWaylandSession(); } catch (Throwable t) { Log.w(TAG, "endWaylandSession failed", t); }
+                        wineRequestHandler = null;
+                        midiHandler = null;
+                        xServer = null;
+                        xServerView = null;
+                        try {
+                            SessionKeepAliveService.stopSession(XServerDisplayActivity.this);
+                        } catch (Throwable t) {
+                            Log.w(TAG, "SessionKeepAliveService.stopSession failed", t);
+                        }
+                    } finally {
+                        runOnUiThread(finishExitUi);
                     }
-                    if (environment != null) {
-                        environment.stopEnvironmentComponents();
-                        environment = null;
-                        SessionKeepAliveService.clearActiveSession();
-                    }
-                    LogManager.log(TAG, "Process snapshot after environment stop: "
-                            + ProcessHelper.listRunningWineProcessDetails(), this);
-                    stopXServer("exit");
-                    endWaylandSession();
-                    wineRequestHandler = null;
-                    midiHandler = null;
-                    xServer = null;
-                    xServerView = null;
-                    SessionKeepAliveService.stopSession(XServerDisplayActivity.this);
-                    runOnUiThread(() -> {
-                        if (preloaderDialog != null && preloaderDialog.isShowing()) preloaderDialog.closeOnUiThread();
-                        cleanupDebugDialog("exit");
-                        closeAfterSessionExit();
-                    });
                 }, "XServerExitCleanup").start();
-            }, 1000);
+            }, 300);
         });
     }
 
@@ -5143,6 +5364,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     @Override
     protected void onDestroy() {
         activityDestroyed.set(true);
+        if (sessionPerformanceController != null) {
+            sessionPerformanceController.stopAndRevert();
+            sessionPerformanceController = null;
+        }
         detachWaylandSession();
         stopSteamControllerSupport();
         hideControllerTestDialog();
@@ -5442,7 +5667,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 preferences.getBoolean("invert_gyro_x", false),
                 preferences.getBoolean("invert_gyro_y", false),
                 gyroscopeCardExpanded,
-                xServerView != null ? xServerView.getRenderer().getFpsLimit() : 0,
+                runtimeFpsLimit,
                 screenEffectsCardExpanded,
                 sgsrEnabled,
                 sgsrSharpness,
@@ -5506,7 +5731,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 frameGenMultiplier,
                 frameGenTargetRate,
                 frameGenFlowScale,
-                getString(R.string.session_drawer_frame_generation));
+                getString(R.string.session_drawer_frame_generation),
+                frameGenContainerRes,
+                frameGenModel,
+                frameGenV3Available,
+                frameGenV4Available,
+                frameGenFp16);
 
         state = XServerDrawerMenuKt.withDisFrameGenState(
                 state,
@@ -5514,6 +5744,32 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 disFrameGenScale,
                 disFrameGenTargetFps,
                 disFrameGenDebugFlow);
+
+        SessionPerformanceController perfCtrl = ensurePerformanceController();
+        if (perfTuningState == null) {
+            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, this);
+        }
+        state = XServerDrawerMenuKt.withPerformanceState(
+                state,
+                getString(R.string.session_drawer_performance_title),
+                perfTuningState.getPanelOpacityPercent(),
+                perfTuningState.getSustainedMode().getEnabled(),
+                perfTuningState.getSustainedMode().getUsingGlobalDefault(),
+                perfCtrl.getSustainedPerformanceSupported(),
+                perfTuningState.getThreadPriorityBoost().getEnabled(),
+                perfTuningState.getThreadPriorityBoost().getUsingGlobalDefault(),
+                perfTuningState.getPreferBigCores().getEnabled(),
+                perfTuningState.getPreferBigCores().getUsingGlobalDefault(),
+                perfTuningState.getLockGpuMaxClock().getEnabled(),
+                perfTuningState.getLockGpuMaxClock().getUsingGlobalDefault(),
+                perfTuningState.getThermalController().getEnabled(),
+                perfTuningState.getThermalController().getUsingGlobalDefault(),
+                perfCtrl.getAdrenoGpuAvailable(),
+                perfCtrl.getBigCoreCount(),
+                perfCtrl.getTotalCoreCount(),
+                perfTuningState.getGpuLoadCap().getValue(),
+                perfTuningState.getGpuLoadCap().getUsingGlobalDefault(),
+                perfCtrl.getActiveGuardFpsCap());
 
         // Always-present "Output" tab (live controls while swapped, otherwise a Cast entry point).
         if (externalDisplayController != null) {
@@ -5793,10 +6049,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         }
                         if (waylandSession != null) waylandSession.setFpsLimit(runtimeFpsLimit);
                         applyPreferredRefreshRate();
-                        if (shortcut != null) {
-                            shortcut.putExtra("fpsLimit", runtimeFpsLimit > 0 ? String.valueOf(runtimeFpsLimit) : null);
-                            shortcut.saveData();
-                        }
+                        persistFpsLimit();
                         renderDrawerMenu();
                     }
 
@@ -5921,6 +6174,37 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     }
 
                     @Override
+                    public void onFrameGenContainerResChanged(boolean enabled) {
+                        frameGenContainerRes = enabled;
+                        applyFrameGenerationLive();
+                    }
+
+                    @Override
+                    public void onFrameGenModelSelected(String model) {
+                        String normalized = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(model);
+                        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_4_0.equals(normalized)
+                                && !frameGenV4Available) {
+                            return;
+                        }
+                        if (com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1.equals(normalized)
+                                && !frameGenV3Available) {
+                            return;
+                        }
+                        if (normalized.equals(frameGenModel)) return;
+                        frameGenModel = normalized;
+                        refreshFrameGenCachePath();
+                        applyFrameGenerationLive();
+                    }
+
+                    @Override
+                    public void onFrameGenFp16Changed(boolean enabled) {
+                        if (frameGenFp16 == enabled) return;
+                        frameGenFp16 = enabled;
+                        refreshFrameGenCachePath();
+                        applyFrameGenerationLive();
+                    }
+
+                    @Override
                     public void onDisFrameGenEnabledChanged(boolean enabled) {
                         onFrameGenEngineSelected(enabled ? FrameGenEngine.DIS : FrameGenEngine.OFF);
                     }
@@ -5956,12 +6240,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         if (!enabled) {
                             sgsrRuntimeEnabled = false;
                             logDeferredSGSRRestoreIfNeeded(wasEnabled || wasRuntimeEnabled);
-                        } else if (!wasEnabled) {
-                            sgsrRuntimeEnabled = canEnableSGSRLiveWithoutResize();
-                            if (sgsrRuntimeEnabled) {
-                                Log.i("SGSRResize", "SGSR enabled mid-session without XServer resize");
-                            } else {
-                                Log.i("SGSRResize", "SGSR enabled mid-session; live SGSR pass and render-size reduction are deferred until next launch");
+                        } else {
+                            sgsrRuntimeEnabled = true;
+                            if (!wasEnabled) {
+                                if (canEnableSGSRLiveWithoutResize()) {
+                                    Log.i("SGSRResize", "SGSR enabled mid-session without XServer resize");
+                                } else {
+                                    Log.i("SGSRResize", "SGSR enabled mid-session; live SGSR upscaler active now, render-size reduction applies on next launch");
+                                }
                             }
                         }
                         applyScreenEffects();
@@ -6351,6 +6637,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                             shortcut.putExtra("simTouchScreen", mode == 1 ? "1" : "0");
                             shortcut.putExtra("rtsGestures", "0");
                             shortcut.saveData();
+                        } else if (container != null) {
+                            container.putExtra("screenTouchMode", String.valueOf(mode));
+                            container.putExtra("simTouchScreen", mode == 1 ? "1" : "0");
+                            container.putExtra("rtsGestures", "0");
+                            container.saveData();
                         }
                         renderDrawerMenu();
                     }
@@ -6370,6 +6661,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                             shortcut.putExtra("screenTouchMode", "0");
                             shortcut.putExtra("simTouchScreen", "0");
                             shortcut.saveData();
+                        } else if (container != null) {
+                            container.putExtra("rtsGestures", enabled ? "1" : "0");
+                            container.putExtra("screenTouchMode", "0");
+                            container.putExtra("simTouchScreen", "0");
+                            container.saveData();
                         }
                         renderDrawerMenu();
                     }
@@ -6381,6 +6677,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         GestureProfile p = profiles.get(index);
                         currentGestureProfileId = p.id;
                         if (touchpadView != null) touchpadView.setGestureConfig(p.getConfigJson());
+                        String idStr = p.id > 0 ? String.valueOf(p.id) : null;
+                        if (shortcut != null) {
+                            shortcut.putExtra("gestureProfileId", idStr);
+                            shortcut.saveData();
+                        } else if (container != null) {
+                            container.putExtra("gestureProfileId", idStr);
+                            container.saveData();
+                        }
                         renderDrawerMenu();
                     }
 
@@ -6484,6 +6788,88 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     @Override
                     public void onRecordStart(int fpsIndex, int resolutionIndex, int quality, boolean recordUI) {
                         startRecordingWithSettings(fpsIndex, resolutionIndex, quality, recordUI);
+                    }
+
+                    @Override
+                    public void onPerformancePanelOpacityChanged(int percent) {
+                        PerformanceTuningPolicy.savePanelOpacity(preferences, percent);
+                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, XServerDisplayActivity.this);
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceSustainedChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_SUSTAINED, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceThreadPriorityChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_THREAD_PRIORITY, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformancePreferBigCoresChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_PREFER_BIG_CORES, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceLockGpuMaxChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_LOCK_GPU_MAX, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceThermalControllerChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_THERMAL_CONTROLLER, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceGpuLoadCapChanged(int capPercent) {
+                        PerformanceTuningPolicy.setIntOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_GPU_LOAD_CAP, capPercent);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceResetOverride(@NonNull String extraKey) {
+                        PerformanceTuningPolicy.resetOverrideToGlobal(shortcut, container, extraKey);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceSaveAsGlobal() {
+                        if (perfTuningState == null) {
+                            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, XServerDisplayActivity.this);
+                        }
+                        PerformanceTuningPolicy.saveCurrentAsGlobal(
+                                preferences, shortcut, container, perfTuningState);
+                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, XServerDisplayActivity.this);
+                        WinToast.show(
+                                XServerDisplayActivity.this,
+                                R.string.session_drawer_performance_saved_global_toast);
+                        renderDrawerMenu();
                     }
                 };
         }
@@ -6722,23 +7108,25 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void saveSGSRShortcutSettings() {
+        String clampedMode = String.valueOf(normalizeSGSRShortcutUpscaleMode(sgsrUpscaleMode));
+        String clampedSharpness = String.valueOf(Math.max(0, Math.min(100, sgsrSharpness)));
         if (shortcut != null) {
-            if (sgsrEnabled) {
-                shortcut.putExtra("sgsrEnabled", "1");
-                shortcut.putExtra("sgsrUpscaleMode", String.valueOf(normalizeSGSRShortcutUpscaleMode(sgsrUpscaleMode)));
-                shortcut.putExtra("sgsrSharpness", String.valueOf(Math.max(0, Math.min(100, sgsrSharpness))));
-            } else {
-                shortcut.putExtra("sgsrEnabled", null);
-                shortcut.putExtra("sgsrUpscaleMode", null);
-                shortcut.putExtra("sgsrSharpness", null);
-            }
+            shortcut.putExtra("sgsrEnabled", sgsrEnabled ? "1" : "0");
+            shortcut.putExtra("sgsrUpscaleMode", sgsrEnabled ? clampedMode : null);
+            shortcut.putExtra("sgsrSharpness", clampedSharpness);
             shortcut.saveData();
-        } else if (preferences != null) {
+        } else if (container != null) {
+            container.putExtra("sgsrEnabled", sgsrEnabled ? "1" : "0");
+            container.putExtra("sgsrUpscaleMode", clampedMode);
+            container.putExtra("sgsrSharpness", clampedSharpness);
+            container.saveData();
+        }
+        if (shortcut == null && preferences != null) {
             preferences.edit()
                     .putBoolean("sgsr_enabled", sgsrEnabled)
                     .putInt("sgsr_upscale_mode", clampSGSRUpscaleMode(sgsrUpscaleMode))
                     .putInt("sgsr_sharpness", Math.max(0, Math.min(100, sgsrSharpness)))
-                    .apply();
+                    .commit();
         }
     }
 
@@ -6773,7 +7161,46 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
     }
 
+    private void applyWaylandScreenEffects() {
+        if (!waylandMode) return;
+        try {
+            // scaling: 1 = Linear, 2 = Nearest, 3 = SGSR
+            int waylandScaling = (sgsrEnabled || sgsrRuntimeEnabled)
+                    ? 3
+                    : (scaleFilter == 1 ? 2 : 1);
+            WaylandCompositor.nativeSetUpscaler(waylandScaling);
+            WaylandCompositor.nativeSetUpscaleSharpness(Math.max(0, Math.min(100, sgsrSharpness)));
+            WaylandCompositor.nativeSetCas(sharpenEnabled, Math.max(0, Math.min(100, sharpenStrength)));
+            WaylandCompositor.nativeSetHdr(colorProfile == 1);
+
+            float effBrightness = brightness;
+            float effContrast = contrast;
+            float effSaturation = saturation;
+            if (vividEnabled) {
+                float boost = Math.max(0, Math.min(100, vividStrength));
+                effSaturation = Math.min(200.0f, effSaturation + boost * 0.35f);
+                effContrast = Math.min(100.0f, effContrast + boost * 0.15f);
+            }
+            if (colorProfile == 2) {
+                effSaturation = Math.min(200.0f, effSaturation * 1.08f);
+                effContrast = Math.min(100.0f, effContrast + 6.0f);
+            }
+            WaylandCompositor.nativeSetScreenEffects(
+                    effBrightness,
+                    effContrast,
+                    Math.max(10, gammaPercent) / 100.0f,
+                    effSaturation,
+                    false,
+                    colorProfile == 4,
+                    colorProfile == 3,
+                    colorProfile == 5 || colorProfile == 6);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply Wayland screen effects", t);
+        }
+    }
+
     private void applyScreenEffects() {
+        applyWaylandScreenEffects();
         VulkanRenderer renderer = xServerView != null ? xServerView.getRenderer() : null;
         if (renderer == null) return;
         EffectComposer composer = renderer.getEffectComposer();
@@ -6863,23 +7290,54 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void loadScreenEffectsSettings() {
-        if (preferences == null) return;
-        boolean legacyEnabled = preferences.getBoolean("fsr_enabled", false);
-        int legacyMode = preferences.getInt("fsr_mode", 0);
-        int legacyStrength = preferences.getInt("fsr_sharpness", 100);
+        boolean legacyEnabled = preferences != null && preferences.getBoolean("fsr_enabled", false);
+        int legacyMode = preferences != null ? preferences.getInt("fsr_mode", 0) : 0;
+        int legacyStrength = preferences != null ? preferences.getInt("fsr_sharpness", 35) : 35;
+
+        String rawEnabled = "";
+        String rawMode = "";
+        String rawSharpness = "";
         if (shortcut != null) {
-            sgsrEnabled = parseBoolean(shortcut.getExtra("sgsrEnabled", shortcut.getExtra("sgsr_enabled", "0")));
-            sgsrUpscaleMode = normalizeSGSRShortcutUpscaleMode(parsePositiveInt(
-                    shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", "1"))));
-            sgsrSharpness = Math.max(0, Math.min(100, parsePositiveInt(
-                    shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", "100")))));
-        } else {
+            rawEnabled = shortcut.getExtra("sgsrEnabled", shortcut.getExtra("sgsr_enabled", ""));
+            rawMode = shortcut.getExtra("sgsrUpscaleMode", shortcut.getExtra("sgsr_upscale_mode", ""));
+            rawSharpness = shortcut.getExtra("sgsrSharpness", shortcut.getExtra("sgsr_sharpness", ""));
+        }
+        if (rawEnabled.isEmpty() && container != null) {
+            rawEnabled = container.getExtra("sgsrEnabled", container.getExtra("sgsr_enabled", ""));
+        }
+        if (rawMode.isEmpty() && container != null) {
+            rawMode = container.getExtra("sgsrUpscaleMode", container.getExtra("sgsr_upscale_mode", ""));
+        }
+        if (rawSharpness.isEmpty() && container != null) {
+            rawSharpness = container.getExtra("sgsrSharpness", container.getExtra("sgsr_sharpness", ""));
+        }
+
+        if (!rawEnabled.isEmpty()) {
+            sgsrEnabled = parseBoolean(rawEnabled);
+        } else if (preferences != null) {
             sgsrEnabled = preferences.contains("sgsr_enabled")
                     ? preferences.getBoolean("sgsr_enabled", false)
                     : legacyEnabled && legacyMode == 0;
-            sgsrUpscaleMode = clampSGSRUpscaleMode(preferences.getInt("sgsr_upscale_mode", 1));
-            sgsrSharpness = preferences.getInt("sgsr_sharpness", legacyStrength);
+        } else {
+            sgsrEnabled = false;
         }
+
+        if (!rawMode.isEmpty()) {
+            sgsrUpscaleMode = normalizeSGSRShortcutUpscaleMode(parsePositiveInt(rawMode));
+        } else if (preferences != null) {
+            sgsrUpscaleMode = clampSGSRUpscaleMode(preferences.getInt("sgsr_upscale_mode", 1));
+        } else {
+            sgsrUpscaleMode = 1;
+        }
+
+        if (!rawSharpness.isEmpty()) {
+            sgsrSharpness = Math.max(0, Math.min(100, parseSettingInt(rawSharpness, 35)));
+        } else if (preferences != null) {
+            sgsrSharpness = Math.max(0, Math.min(100, preferences.getInt("sgsr_sharpness", legacyStrength)));
+        } else {
+            sgsrSharpness = 35;
+        }
+
         loadScreenEffects();
     }
 
@@ -6905,7 +7363,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         if (shortcut != null) {
             String fromShortcut = shortcut.getExtra("screenEffectsSettings", "");
             if (!fromShortcut.isEmpty()) json = fromShortcut;
-        } else if (preferences != null) {
+        }
+        if ((json == null || json.isEmpty()) && container != null) {
+            String fromContainer = container.getExtra("screenEffectsSettings", "");
+            if (!fromContainer.isEmpty()) json = fromContainer;
+        }
+        if ((json == null || json.isEmpty()) && preferences != null) {
             json = preferences.getString("screenEffectsSettings", null);
         }
         if (json == null || json.isEmpty()) return;
@@ -6934,7 +7397,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void saveScreenEffectsSettings() {
-        if (shortcut == null && preferences == null) return;
+        if (shortcut == null && container == null && preferences == null) return;
         try {
             JSONObject o = new JSONObject();
             o.put("vividEnabled", vividEnabled);
@@ -6958,8 +7421,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             if (shortcut != null) {
                 shortcut.putExtra("screenEffectsSettings", json);
                 shortcut.saveData();
-            } else if (preferences != null) {
-                preferences.edit().putString("screenEffectsSettings", json).apply();
+            } else if (container != null) {
+                container.putExtra("screenEffectsSettings", json);
+                container.saveData();
+            }
+            if (shortcut == null && preferences != null) {
+                preferences.edit().putString("screenEffectsSettings", json).commit();
             }
         } catch (JSONException e) {
             Log.e("XServerDisplayActivity", "Failed to save screen effects", e);
@@ -7054,9 +7521,18 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 }
                 break;
             case R.id.main_menu_keyboard:
+                if (!waylandMode && touchpadView != null) {
+                    touchpadView.setFocusable(true);
+                    touchpadView.setFocusableInTouchMode(true);
+                    touchpadView.requestFocus();
+                }
                 AppUtils.showKeyboard(this);
                 if (waylandSession != null) waylandSession.onUserToggledKeyboard();
                 closeDrawerMenu();
+                break;
+            case R.id.main_menu_zhuyin_input:
+                closeDrawerMenu();
+                toggleZhuyinInputBar();
                 break;
             case R.id.main_menu_controller_manager:
                 ControllerAssignmentDialog.show(this, winHandler);
@@ -8198,6 +8674,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 guestProgramLauncherComponent.setContainer(this.container);
                 guestProgramLauncherComponent.setWineInfo(this.wineInfo);
                 guestProgramLauncherComponent.setWaylandMode(waylandMode);
+                guestProgramLauncherComponent.setControllerVisibilityPolicy(controllerVisibilityPolicy);
 
                 GameFixes.applyForLaunch(container, shortcut);
 
@@ -9327,6 +9804,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
             @Override
             public void onGameFrame() {
+                gpuGuardSourceFrames.incrementAndGet();
                 if (frameRating != null && (effectiveShowFPS || controllerHudMode)) {
                     frameRating.recordGameFrame(true, waylandFrameSerial.incrementAndGet());
                 }
@@ -9480,21 +9958,22 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String containerSwapRB = container != null ? container.getExtra("swapRB", "0") : "0";
         renderer.setSwapRB("1".equals(getShortcutSetting("swapRB", containerSwapRB)));
 
+        loadSavedFpsLimit();
+        int startupMaxRate = RefreshRateUtils.getMaxSupportedRefreshRate(this);
+        int effectiveStartupFpsLimit = (runtimeFpsLimit > 0 && startupMaxRate > 0 && runtimeFpsLimit > startupMaxRate)
+                ? startupMaxRate : runtimeFpsLimit;
+        renderer.setFpsLimit(effectiveStartupFpsLimit);
+
         applyFrameGenerationSettings(renderer, container);
         applyDisFrameGenerationSettings(renderer, container);
+        applyPerformanceTuningLive();
+        if (runtimeFpsLimit > 0 && !frameGenEnabled) {
+            applyPreferredRefreshRate();
+        }
 
         if (shortcut != null || (bootExePath != null && !bootExePath.isEmpty())) {
             renderer.setUnviewableWMClasses("explorer.exe");
         }
-        if (shortcut != null) {
-            String savedFpsLimit = shortcut.getExtra("fpsLimit", "0");
-            try {
-                runtimeFpsLimit = Integer.parseInt(savedFpsLimit);
-            } catch (NumberFormatException e) {
-                runtimeFpsLimit = 0;
-            }
-        }
-        renderer.setFpsLimit(runtimeFpsLimit);
 
         applyScreenEffects();
         xServer.setRenderer(renderer);
@@ -9503,9 +9982,36 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             xServerView.setVisibility(View.GONE);
             startWaylandSession(rootView, rootView.indexOfChild(xServerView) + 1);
         }
+        renderDrawerMenu();
 
         globalCursorSpeed = preferences.getFloat("cursor_speed", 1.0f);
         touchpadView = new TouchpadView(this, xServer, timeoutHandler, hideControlsRunnable);
+        touchpadView.setOnImeTextCommit(text -> {
+            deliverChineseText(
+                    text,
+                    com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode.DIRECT,
+                    false);
+            return kotlin.Unit.INSTANCE;
+        });
+        touchpadView.setOnImeDelete((before, after) -> {
+            if (waylandMode && waylandSession != null) {
+                com.winlator.cmod.runtime.display.wayland.WaylandCompositor.textInputDelete(before, after);
+            } else if (xServer != null) {
+                if (before > 0) {
+                    StringBuilder sb = new StringBuilder(before);
+                    for (int i = 0; i < before; i++) sb.append('\b');
+                    xServer.injectUnicodeText(sb.toString());
+                }
+                for (int i = 0; i < after; i++) {
+                    xServer.injectSpecialKey(XKeycode.KEY_DEL);
+                }
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+        touchpadView.setOnImeEnter(() -> {
+            sendGameControlKey(com.winlator.cmod.runtime.input.ime.GameControlKey.ENTER);
+            return kotlin.Unit.INSTANCE;
+        });
         touchpadView.setTouchscreenSink((action, rawX, rawY) ->
                 waylandSession != null && waylandSession.sendTouch(action, rawX, rawY));
         touchpadView.setTapToClickEnabled(isTapToClickEnabled);
@@ -9565,24 +10071,34 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         startFullscreenStretched = "1".equals(getShortcutSetting("fullscreenStretched",
                 container != null && container.isFullscreenStretched() ? "1" : "0"));
 
-        if (shortcut != null) {
-            String controlsProfile = shortcut.getExtra("controlsProfile");
-            if (!controlsProfile.isEmpty()) {
-                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(controlsProfile));
+        String savedControlsProfile = shortcut != null
+                ? shortcut.getExtra("controlsProfile", "")
+                : (container != null ? container.getExtra("controlsProfile", "") : "");
+        if (!savedControlsProfile.isEmpty()) {
+            try {
+                ControlsProfile profile = inputControlsManager.getProfile(Integer.parseInt(savedControlsProfile));
                 if (profile != null) showInputControls(profile);
-            }
+            } catch (NumberFormatException ignored) {}
+        }
 
-            String simTouchScreen = shortcut.getExtra("simTouchScreen");
+        if (shortcut != null || container != null) {
+            String simTouchScreen = shortcut != null
+                    ? shortcut.getExtra("simTouchScreen")
+                    : container.getExtra("simTouchScreen", "");
             // A Linux session is a desktop or the Steam client: a tap is a click where it lands
             // unless the entry says otherwise.
             int touchModeFallback = simTouchScreen.equals("1") || gamescopeMode ? 1 : 0;
-            screenTouchMode = parseSettingInt(
-                    shortcut.getExtra("screenTouchMode", String.valueOf(touchModeFallback)),
-                    touchModeFallback);
+            String rawTouchMode = shortcut != null
+                    ? shortcut.getExtra("screenTouchMode", String.valueOf(touchModeFallback))
+                    : container.getExtra("screenTouchMode", String.valueOf(touchModeFallback));
+            screenTouchMode = parseSettingInt(rawTouchMode, touchModeFallback);
             if (screenTouchMode < 0 || screenTouchMode > 2) screenTouchMode = touchModeFallback;
             touchpadView.setScreenTouchMode(screenTouchMode);
             if (winHandler != null) winHandler.setScreenTouchStickActive(screenTouchMode == 2);
-            rtsGesturesEnabled = shortcut.getExtra("rtsGestures", "0").equals("1");
+            String rawRts = shortcut != null
+                    ? shortcut.getExtra("rtsGestures", "0")
+                    : container.getExtra("rtsGestures", "0");
+            rtsGesturesEnabled = "1".equals(rawRts);
             touchpadView.setRtsGesturesEnabled(rtsGesturesEnabled);
         } else if (gamescopeMode) {
             screenTouchMode = 1;
@@ -10189,11 +10705,17 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void persistSelectedProfile(ControlsProfile profile) {
-        if (shortcut == null) return;
         String newVal = profile != null ? String.valueOf(profile.id) : "";
-        if (!newVal.equals(shortcut.getExtra("controlsProfile", ""))) {
-            shortcut.putExtra("controlsProfile", newVal.isEmpty() ? null : newVal);
-            shortcut.saveData();
+        if (shortcut != null) {
+            if (!newVal.equals(shortcut.getExtra("controlsProfile", ""))) {
+                shortcut.putExtra("controlsProfile", newVal.isEmpty() ? null : newVal);
+                shortcut.saveData();
+            }
+        } else if (container != null) {
+            if (!newVal.equals(container.getExtra("controlsProfile", ""))) {
+                container.putExtra("controlsProfile", newVal.isEmpty() ? null : newVal);
+                container.saveData();
+            }
         }
     }
 
@@ -10234,12 +10756,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private int selectedGestureProfileId() {
         if (currentGestureProfileId != 0) return currentGestureProfileId;
         int id = 0;
-        if (shortcut != null) {
-            try {
-                id = Integer.parseInt(shortcut.getExtra("gestureProfileId", "0"));
-            } catch (NumberFormatException e) {
-                id = 0;
-            }
+        String rawId = shortcut != null
+                ? shortcut.getExtra("gestureProfileId", "0")
+                : (container != null ? container.getExtra("gestureProfileId", "0") : "0");
+        try {
+            id = Integer.parseInt(rawId);
+        } catch (NumberFormatException e) {
+            id = 0;
         }
         if (id != 0) return id;
         GestureProfile def = gestureProfileManager != null ? gestureProfileManager.getDefaultProfile() : null;
@@ -10263,8 +10786,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private ControlsProfile resolvePreferredStartupProfile() {
-        if (shortcut == null) return null;
-        String cp = shortcut.getExtra("controlsProfile", "");
+        String cp = shortcut != null
+                ? shortcut.getExtra("controlsProfile", "")
+                : (container != null ? container.getExtra("controlsProfile", "") : "");
         if (cp.isEmpty()) return null;
         ControlsProfile selectedProfile;
         try {
@@ -10753,6 +11277,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (isSteamControllerShadowEvent(event.getDevice())) return true;
+        if (zhuyinInputComposeView != null && !ExternalController.isGameController(event.getDevice())) {
+            return super.dispatchKeyEvent(event);
+        }
         // A held guide button repeats; only a fresh press may close the menu it opened.
         boolean freshKey = event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_MODE || event.getRepeatCount() == 0;
         if (ExternalController.isGameController(event.getDevice())
@@ -10960,6 +11487,155 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         controllerTestComposeView = null;
         refreshSteamControllerInput();
+    }
+
+    private void toggleZhuyinInputBar() {
+        if (zhuyinInputComposeView != null) {
+            hideZhuyinInputBar();
+        } else {
+            showZhuyinInputBar();
+        }
+    }
+
+    private void showZhuyinInputBar() {
+        if (zhuyinInputComposeView != null) return;
+        android.view.ViewGroup root = findViewById(android.R.id.content);
+        if (root == null) return;
+        ComposeView view = new ComposeView(this);
+        ZhuyinOverlayHost.attach(
+                view,
+                this,
+                new ZhuyinOverlayHost.Callback() {
+                    @Override
+                    public void onSendText(
+                            String text,
+                            com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode deliveryMode,
+                            boolean pressEnter) {
+                        deliverChineseText(text, deliveryMode, pressEnter);
+                    }
+
+                    @Override
+                    public void onGameControlKey(
+                            com.winlator.cmod.runtime.input.ime.GameControlKey key) {
+                        sendGameControlKey(key);
+                    }
+
+                    @Override
+                    public void onDismiss() {
+                        hideZhuyinInputBar();
+                    }
+                });
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.Gravity.TOP);
+        root.addView(view, params);
+        zhuyinInputComposeView = view;
+    }
+
+    private void hideZhuyinInputBar() {
+        if (zhuyinInputComposeView == null) return;
+        AppUtils.hideKeyboard(zhuyinInputComposeView);
+        android.view.ViewParent parent = zhuyinInputComposeView.getParent();
+        if (parent instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) parent).removeView(zhuyinInputComposeView);
+        }
+        zhuyinInputComposeView = null;
+    }
+
+    private void sendGameControlKey(com.winlator.cmod.runtime.input.ime.GameControlKey key) {
+        if (key == null) return;
+        if (waylandMode && waylandSession != null) {
+            final Handler activeHandler =
+                    handler != null ? handler : new Handler(Looper.getMainLooper());
+            final int evdevCode;
+            switch (key) {
+                case BACKSPACE:
+                    evdevCode = 14; // KEY_BACKSPACE
+                    break;
+                case DELETE:
+                    evdevCode = 111; // KEY_DELETE
+                    break;
+                case LEFT:
+                    evdevCode = 105; // KEY_LEFT
+                    break;
+                case RIGHT:
+                    evdevCode = 106; // KEY_RIGHT
+                    break;
+                case ENTER:
+                    evdevCode = 28; // KEY_ENTER
+                    break;
+                default:
+                    return;
+            }
+            com.winlator.cmod.runtime.display.wayland.WaylandCompositor.nativeSendKey(evdevCode, 1);
+            activeHandler.postDelayed(
+                    () ->
+                            com.winlator.cmod.runtime.display.wayland.WaylandCompositor
+                                    .nativeSendKey(evdevCode, 0),
+                    20L);
+            return;
+        }
+
+        if (xServer == null) return;
+        switch (key) {
+            case BACKSPACE:
+                xServer.injectSpecialKey(XKeycode.KEY_BKSP);
+                break;
+            case DELETE:
+                xServer.injectSpecialKey(XKeycode.KEY_DEL);
+                break;
+            case LEFT:
+                xServer.injectSpecialKey(XKeycode.KEY_LEFT);
+                break;
+            case RIGHT:
+                xServer.injectSpecialKey(XKeycode.KEY_RIGHT);
+                break;
+            case ENTER:
+                xServer.injectSpecialKey(XKeycode.KEY_ENTER);
+                break;
+        }
+    }
+
+    private void deliverChineseText(
+            String text,
+            com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode deliveryMode,
+            boolean pressEnter) {
+        final boolean hasText = text != null && !text.isEmpty();
+        final boolean usePaste =
+                deliveryMode == com.winlator.cmod.runtime.input.ime.ChineseDeliveryMode.CLIPBOARD_PASTE;
+        final Handler activeHandler = handler != null ? handler : new Handler(Looper.getMainLooper());
+
+        if (waylandMode && waylandSession != null) {
+            if (usePaste) {
+                waylandSession.pasteText(hasText ? text : "", pressEnter);
+            } else {
+                waylandSession.commitText(hasText ? text : "", pressEnter);
+            }
+            return;
+        }
+
+        if (xServer == null) return;
+        if (usePaste) {
+            if (hasText) {
+                xServer.pasteText(this, text);
+            }
+            if (pressEnter) {
+                long delayMs = hasText ? 120L : 0L;
+                activeHandler.postDelayed(
+                        () -> {
+                            xServer.injectKeyPress(XKeycode.KEY_ENTER);
+                            activeHandler.postDelayed(() -> xServer.injectKeyRelease(XKeycode.KEY_ENTER), 20L);
+                        },
+                        delayMs);
+            }
+        } else {
+            String payload = hasText ? (pressEnter ? text + "\n" : text) : (pressEnter ? "\n" : "");
+            if (!payload.isEmpty()) {
+                xServer.injectUnicodeText(payload);
+            }
+        }
     }
 
     private void publishControllerTestSnapshot(android.view.InputDevice device) {

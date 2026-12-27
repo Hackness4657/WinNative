@@ -316,6 +316,11 @@ public class InputDeviceManager
             keyButMask));
   }
 
+  public void sendKeyboardMappingNotify(byte firstKeycode, int count) {
+    xServer.windowManager.broadcastEvent(
+        new MappingNotify(MappingNotify.Request.KEYBOARD, firstKeycode, count));
+  }
+
   @Override
   public void onKeyRelease(byte keycode) {
     Window focusedWindow = xServer.windowManager.getFocusedWindow();

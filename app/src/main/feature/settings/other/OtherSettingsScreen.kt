@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.BatteryAlert
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
@@ -142,6 +143,12 @@ data class OtherSettingsState(
     val heartbeatFrequency: Int = 0,
     val backgroundPauseMode: ProcessHelper.BackgroundPauseMode = ProcessHelper.BackgroundPauseMode.GAME_ONLY,
     val externalDisplayOutput: Boolean = false,
+    val perfSustainedMode: Boolean = false,
+    val perfThreadPriorityBoost: Boolean = false,
+    val perfPreferBigCores: Boolean = false,
+    val perfLockGpuMaxClock: Boolean = false,
+    val perfThermalController: Boolean = false,
+    val perfGpuLoadCapPercent: Int = 0,
     val imagefsInstallProgress: Int? = null,
 )
 
@@ -190,6 +197,12 @@ fun OtherSettingsScreen(
     onHeartbeatFrequencyChanged: (Int) -> Unit,
     onBackgroundPauseModeChanged: (ProcessHelper.BackgroundPauseMode) -> Unit,
     onExternalDisplayOutputChanged: (Boolean) -> Unit,
+    onPerfSustainedChanged: (Boolean) -> Unit = {},
+    onPerfThreadPriorityChanged: (Boolean) -> Unit = {},
+    onPerfPreferBigCoresChanged: (Boolean) -> Unit = {},
+    onPerfLockGpuMaxChanged: (Boolean) -> Unit = {},
+    onPerfThermalControllerChanged: (Boolean) -> Unit = {},
+    onPerfGpuLoadCapChanged: (Int) -> Unit = {},
     onRunSetupWizard: () -> Unit,
     onReinstallImagefs: () -> Unit,
     bridge: SettingsNavBridge? = null,
@@ -388,6 +401,53 @@ fun OtherSettingsScreen(
                 icon = Icons.Outlined.ContentCopy,
                 checked = state.shareClipboard,
                 onCheckedChange = onShareClipboardChanged,
+            )
+
+            SectionLabel(stringResource(R.string.settings_other_performance_title), modifier = Modifier.padding(top = 8.dp))
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_sustained_title),
+                subtitle = stringResource(R.string.session_drawer_performance_sustained_desc),
+                icon = Icons.Outlined.Bolt,
+                checked = state.perfSustainedMode,
+                onCheckedChange = onPerfSustainedChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_priority_title),
+                subtitle = stringResource(R.string.session_drawer_performance_priority_desc),
+                icon = Icons.Outlined.Speed,
+                checked = state.perfThreadPriorityBoost,
+                onCheckedChange = onPerfThreadPriorityChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_big_cores_title),
+                subtitle = stringResource(R.string.session_drawer_performance_big_cores_desc),
+                icon = Icons.Outlined.Tune,
+                checked = state.perfPreferBigCores,
+                onCheckedChange = onPerfPreferBigCoresChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_gpu_max_title),
+                subtitle = stringResource(R.string.session_drawer_performance_gpu_max_desc_adreno),
+                icon = Icons.Outlined.Bolt,
+                checked = state.perfLockGpuMaxClock,
+                onCheckedChange = onPerfLockGpuMaxChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_thermal_title),
+                subtitle = stringResource(R.string.session_drawer_performance_thermal_desc),
+                icon = Icons.Outlined.Bolt,
+                checked = state.perfThermalController,
+                onCheckedChange = onPerfThermalControllerChanged,
+            )
+
+            PerfGpuCapDefaultCard(
+                selectedCap = state.perfGpuLoadCapPercent,
+                onCapSelected = onPerfGpuLoadCapChanged,
             )
 
             SectionLabel(stringResource(R.string.settings_general_imagefs), modifier = Modifier.padding(top = 8.dp))
@@ -1531,5 +1591,101 @@ private fun commitFrequency(raw: String, current: Int, onFrequencyChanged: (Int)
 
     if (committed != current) {
         onFrequencyChanged(committed)
+    }
+}
+
+@Composable
+private fun PerfGpuCapDefaultCard(
+    selectedCap: Int,
+    onCapSelected: (Int) -> Unit,
+) {
+    val options = intArrayOf(0, 75, 80, 85, 90)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardDark)
+            .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Accent.copy(alpha = 0.14f))
+                    .border(1.dp, Accent.copy(alpha = 0.3f), RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Speed,
+                    contentDescription = null,
+                    tint = Accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.session_drawer_performance_gpu_cap_title),
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = stringResource(R.string.session_drawer_performance_gpu_cap_desc),
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { option ->
+                val selected = selectedCap == option
+                val label =
+                    if (option == 0) {
+                        stringResource(R.string.session_drawer_performance_gpu_cap_off)
+                    } else {
+                        stringResource(R.string.session_drawer_performance_gpu_cap_value, option)
+                    }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) Accent.copy(alpha = 0.2f) else SurfaceDark)
+                        .border(
+                            1.dp,
+                            if (selected) Accent else CardBorder,
+                            RoundedCornerShape(8.dp),
+                        )
+                        .paneNavItem(
+                            cornerRadius = 8.dp,
+                            onActivate = { onCapSelected(option) },
+                        )
+                        .clickable { onCapSelected(option) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Accent else TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }

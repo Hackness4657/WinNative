@@ -19,6 +19,7 @@
     <item type="id" name="main_menu_gyroscope" />
     <item type="id" name="main_menu_gyroscope_reset" />
     <item type="id" name="main_menu_keyboard" />
+    <item type="id" name="main_menu_zhuyin_input" />
     <item type="id" name="main_menu_fps_monitor" />
     <item type="id" name="main_menu_controller_manager" />
     <item type="id" name="main_menu_relative_mouse_movement" />
@@ -27,6 +28,7 @@
     <item type="id" name="main_menu_toggle_fullscreen" />
     <item type="id" name="main_menu_screen_effects" />
     <item type="id" name="main_menu_frame_generation" />
+    <item type="id" name="main_menu_performance" />
     <item type="id" name="main_menu_reshade" />
     <item type="id" name="main_menu_output" />
     <item type="id" name="main_menu_native_rendering" />

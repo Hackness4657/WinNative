@@ -939,6 +939,59 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="frame_generation_preset_performance_note" formatted="false">Motion estimated at 50% resolution. Around 46% of Quality\'s GPU cost, with almost no visible loss.</string>
     <string name="frame_generation_preset_balanced_note" formatted="false">Motion estimated at 70% resolution. Around 61% of Quality\'s GPU cost. Recommended for handhelds.</string>
     <string name="frame_generation_preset_quality_note" formatted="false">Motion estimated at full resolution. Highest cost; use it only when the game has GPU headroom to spare.</string>
+    <string name="session_drawer_frame_generation_flow_scale">Flow Scale</string>
+    <string name="session_drawer_frame_generation_flow_scale_note">Motion estimated at %1$d%% resolution. Lower values reduce GPU load (25%%–40%% recommended for heavy games).</string>
+    <string name="session_drawer_frame_generation_container_res">Native-Res Frame Gen</string>
+    <string name="session_drawer_frame_generation_container_res_note">Runs LSFG at container resolution before upscaling to the display (cuts GPU load by over half on 720p→1080p). When SGSR 1 is enabled, it upscales after LSFG.</string>
+    <string name="session_drawer_frame_generation_model">Frame-gen model</string>
+    <string name="session_drawer_frame_generation_model_3_1">LSFG 3.1</string>
+    <string name="session_drawer_frame_generation_model_4_0">LSFG 4.0</string>
+    <string name="session_drawer_frame_generation_model_zerofg">ZeroFG 1.3</string>
+    <string name="session_drawer_frame_generation_model_zerofg_note">Built-in Vulkan 1.3 dense optical flow with HUD S.H.I.E.L.D. &amp; Motion R.A.N.G.E. (direct RGBA8, no Lossless.dll required).</string>
+    <string name="session_drawer_frame_generation_model_4_0_missing">Import Lossless.dll from Steam\'s default branch in Game Settings to enable LSFG 4.0 (keeps 3.1 intact).</string>
+    <string name="session_drawer_frame_generation_precision">4.0 precision</string>
+    <string name="session_drawer_frame_generation_precision_fp32">FP32</string>
+    <string name="session_drawer_frame_generation_precision_fp16">Mixed FP16</string>
+    <string name="session_drawer_frame_generation_precision_note">FP32 is the default; Mixed FP16 is faster on Adreno 8xx/750 (some Adreno 740 chips run FP32 faster).</string>
+    <string name="session_drawer_rail_label_performance">Perf</string>
+    <string name="session_drawer_performance_title">Performance</string>
+    <string name="session_drawer_performance_subtitle">Applies live to this session · auto-reverts on exit</string>
+    <string name="session_drawer_performance_panel_opacity">Panel opacity</string>
+    <string name="session_drawer_performance_quick_no_root">QUICK CONTROLS · NO ROOT</string>
+    <string name="session_drawer_performance_sustained_title">Sustained Performance Mode</string>
+    <string name="session_drawer_performance_sustained_desc">Holds a stable clock to avoid thermal throttling.</string>
+    <string name="session_drawer_performance_sustained_help">Holds a stable clock so the SoC doesn\'t spike-and-throttle. No root required.</string>
+    <string name="session_drawer_performance_sustained_unsupported">Not supported by this device\'s PowerManager.</string>
+    <string name="session_drawer_performance_priority_title">Thread Priority Boost</string>
+    <string name="session_drawer_performance_priority_desc">Raises emulator thread priority so the scheduler favours the game.</string>
+    <string name="session_drawer_performance_priority_help">Raises the emulator\'s thread priority so the CPU scheduler favours the game over background work. No root required.</string>
+    <string name="session_drawer_performance_big_cores_title">Prefer Big Cores</string>
+    <string name="session_drawer_performance_big_cores_desc">Routes emulator threads onto the big / prime cluster.</string>
+    <string name="session_drawer_performance_big_cores_help">Pins the emulator\'s hot threads onto the big / prime CPU cluster instead of the efficiency cores. No root required.</string>
+    <string name="session_drawer_performance_gpu_max_title">Lock GPU to max clock</string>
+    <string name="session_drawer_performance_gpu_max_desc_adreno">Adreno: pinned via /dev/kgsl-3d0 — works without root.</string>
+    <string name="session_drawer_performance_gpu_max_desc_unavailable">Requires Qualcomm Adreno (/dev/kgsl-3d0) for no-root lock.</string>
+    <string name="session_drawer_performance_gpu_max_help">Pins the GPU to its top power level. On Adreno this uses the app-owned KGSL power constraint &amp; turbo property via /dev/kgsl-3d0 without root (thermal constraints still apply).</string>
+    <string name="session_drawer_performance_thermal_title">WinNative thermal controller</string>
+    <string name="session_drawer_performance_thermal_desc">Off = custom22 clocks and FPS at every thermal status.</string>
+    <string name="session_drawer_performance_thermal_help">When off, WinNative keeps the GPU clock lock and NOP keepalive and does not step the FPS ceiling, matching custom22. Turn on only if you want WinNative to release the clock lock and lower the FPS target at thermal critical.</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU Usage Cap (XR Headroom)</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">Note: When using XR glasses, 100% GPU usage interferes with spatial computing (3DoF/6DoF tracking &amp; display stabilization) and causes screen jitter. Capping at 85% reserves GPU headroom without root.</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">When using XR/AR glasses (such as XREAL Aura), running at 100% GPU usage starves the system spatial-computing compositor (3DoF/6DoF tracking &amp; Timewarp) and makes the floating screen jump.\n\nEnabling a GPU cap (recommended: 85% or 80%) dynamically paces frame submission to keep GPU utilization under the limit and lowers WinNative\'s compositor Vulkan queue priority so the XR compositor renders first. No root required; automatically resets on container exit.</string>
+    <string name="session_drawer_performance_gpu_cap_off">Off</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">Guard active · %1$d fps cap</string>
+    <string name="session_drawer_performance_using_global">Using global default</string>
+    <string name="session_drawer_performance_override_reset">Game override · tap to reset to global</string>
+    <string name="session_drawer_performance_save_as_global">Save current as global defaults</string>
+    <string name="session_drawer_performance_saved_global_toast">Saved as global performance defaults</string>
+    <string name="session_drawer_performance_got_it">Got it</string>
+    <string name="session_drawer_performance_telemetry">GPU %1$d MHz · Big cores %2$d/%3$d</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · Big cores %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · Cap %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · Big cores %2$d/%3$d</string>
+    <string name="session_drawer_performance_telemetry_cores_only">Big cores %1$d/%2$d</string>
+    <string name="settings_other_performance_title">Performance Defaults (No Root)</string>
     <string name="session_drawer_frame_generation_note">Interpolates between rendered frames with Lossless Scaling. Smoother motion, but one extra frame of input latency.</string>
     <string name="session_drawer_frame_generation_target_note">Climbs toward the target only while it measurably helps, instead of holding a fixed multiplier.</string>
     <string name="session_drawer_frame_generation_missing">Install Lossless Scaling in container settings to use the LSFG engine. WFG needs nothing extra.</string>
@@ -2983,4 +3036,48 @@ Installed path:
     <string name="settings_drivers_routed">Driver identified and installed for %1$s.</string>
     <string name="linux_child_processes_message">Android limits how many background processes an app may have, and a Linux session runs far more than that: Steam or a game can be killed while you play. Turn on “Disable child process restrictions” in Developer options. Open it now?</string>
     <string name="linux_child_processes_adb">Android limits how many background processes an app may have, and a Linux session runs far more than that: Steam or a game can be killed while you play. This version of Android has no switch for it. From a computer, run:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+
+    <string name="controller_visibility_section">Controller Visibility</string>
+    <string name="controller_visibility_title">Visible Controller for Game</string>
+    <string name="controller_visibility_follow_global">Follow Global Setting</string>
+    <string name="controller_visibility_follow_parent">Follow Container / Global Setting</string>
+    <string name="controller_visibility_all">All Controllers (Default)</string>
+    <string name="controller_visibility_virtual_only">Virtual Gamepad Only (Hide All Physical)</string>
+    <string name="controller_visibility_none">None (Hide All Including Virtual)</string>
+    <string name="controller_visibility_disconnected_fmt">%1$s (Disconnected)</string>
+    <string name="controller_visibility_rescan">Rescan</string>
+    <string name="controller_visibility_hide_virtual_title">Hide Virtual Gamepad</string>
+    <string name="controller_visibility_hide_virtual_summary">Prevent the game from seeing the on-screen virtual touch gamepad.</string>
+    <string name="controller_visibility_global_override_title">Override Independent Settings</string>
+    <string name="controller_visibility_global_override_summary">Force this global setting over per-container and per-game settings unless they are marked never overridden.</string>
+    <string name="controller_visibility_never_override_title">Never Override This Independent Setting</string>
+    <string name="controller_visibility_never_override_summary">Protect this independent setting even when Global Override is enabled.</string>
+
+    <string name="session_drawer_zhuyin_input">Traditional Chinese / Zhuyin Input</string>
+    <string name="session_drawer_rail_label_zhuyin_input">Zhuyin</string>
+    <string name="zhuyin_bar_mode_builtin">Built-in Zhuyin</string>
+    <string name="zhuyin_bar_mode_system">System IME</string>
+    <string name="zhuyin_bar_keypad_toggle">Zhuyin Pad</string>
+    <string name="zhuyin_bar_delivery_direct">Direct Unicode</string>
+    <string name="zhuyin_bar_delivery_paste">Paste (Ctrl+V)</string>
+    <string name="zhuyin_bar_send_enter">+Enter</string>
+    <string name="zhuyin_bar_hint_builtin">Type Daqian Zhuyin (or tap keypad)…</string>
+    <string name="zhuyin_bar_hint_system">Type Traditional Chinese with Android Zhuyin IME…</string>
+    <string name="zhuyin_bar_send">Send</string>
+    <string name="zhuyin_bar_first_tone_space">1st Tone / Space</string>
+    <string name="zhuyin_bar_backspace">Backspace</string>
+    <string name="zhuyin_bar_game_controls_label">Game:</string>
+    <string name="zhuyin_bar_game_backspace">Del</string>
+    <string name="zhuyin_bar_game_backspace_desc">Delete in game text field (hold to repeat)</string>
+    <string name="zhuyin_bar_game_delete">Del→</string>
+    <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="fps_limiter_limit">Limit</string>
+    <string name="sgsr_upscale_mode_label">Render Scale</string>
+    <string name="sgsr_upscale_mode_1">Native (1.0x → Display)</string>
+    <string name="sgsr_upscale_mode_2">Ultra Quality (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">Quality (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">Balanced (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">Performance (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">Ultra Performance (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">Scales container render resolution down at launch and upscales to the display with Snapdragon™ Game Super Resolution 1.</string>
 </resources>

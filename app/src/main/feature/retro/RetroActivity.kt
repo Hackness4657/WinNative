@@ -197,9 +197,13 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
     private val stickIsAnalog: Boolean
         get() = system?.id == RetroSystems.N64.id || RetroCoreManager.usesDolphinCore(system)
 
+    private var controllerVisibilityPolicy: com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.EffectivePolicy =
+        com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.EffectivePolicy.unrestricted()
+
     private fun anyGameControllerConnected(): Boolean =
         InputDevice.getDeviceIds().any { id ->
-            ExternalController.isGameController(InputDevice.getDevice(id))
+            val device = InputDevice.getDevice(id)
+            ExternalController.isGameController(device) && controllerVisibilityPolicy.isPhysicalDeviceAllowed(device)
         }
 
     private fun refreshControllerPresence() {
@@ -211,7 +215,10 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
     }
 
     private val touchControlsEffective: Boolean
-        get() = touchControlsSetting && (!controllerConnected || manualTouchOverride)
+        get() =
+            controllerVisibilityPolicy.isVirtualGamepadAllowed() &&
+                touchControlsSetting &&
+                (!controllerConnected || manualTouchOverride)
 
     private fun updateOverlayVisibility() {
         overlay?.visibility =
@@ -535,6 +542,12 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
         )
 
         setContentView(root)
+        controllerVisibilityPolicy =
+            com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.resolve(
+                this,
+                null,
+                loadShortcut(),
+            )
         inputManager = getSystemService(InputManager::class.java)
         inputManager?.registerInputDeviceListener(inputDeviceListener, null)
         refreshControllerPresence()
@@ -1682,6 +1695,9 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
             return true
         }
         if (retroReady && isGamepadSource(event)) {
+            if (!controllerVisibilityPolicy.isPhysicalDeviceAllowed(event.device)) {
+                return true
+            }
             if (keyCode in forwardedKeys) {
                 val mapped = mapPhysicalKey(keyCode)
                 val port = localNetplayPort()
@@ -1706,6 +1722,9 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
             event.action == MotionEvent.ACTION_MOVE &&
             event.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
         ) {
+            if (!controllerVisibilityPolicy.isPhysicalDeviceAllowed(event.device)) {
+                return true
+            }
             val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
             val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
             val stickX = if (overlay?.invertLX == true) -event.getAxisValue(MotionEvent.AXIS_X) else event.getAxisValue(MotionEvent.AXIS_X)
@@ -1757,7 +1776,7 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
         keyCode: Int,
         down: Boolean,
     ) {
-        if (!retroReady || menu.visible) return
+        if (!retroReady || menu.visible || !controllerVisibilityPolicy.isVirtualGamepadAllowed()) return
         val action = if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
         val port = localNetplayPort()
         retroView.sendKeyEvent(action, keyCode, port)
@@ -1770,7 +1789,7 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
         x: Float,
         y: Float,
     ) {
-        if (!retroReady || menu.visible) return
+        if (!retroReady || menu.visible || !controllerVisibilityPolicy.isVirtualGamepadAllowed()) return
         val port = localNetplayPort()
         retroView.sendMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, x, y, port)
         if (RetroNetplayLobby.activeSession()?.isRunning == true) {
@@ -1782,7 +1801,7 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
         x: Float,
         y: Float,
     ) {
-        if (!retroReady || menu.visible) return
+        if (!retroReady || menu.visible || !controllerVisibilityPolicy.isVirtualGamepadAllowed()) return
         val port = localNetplayPort()
         retroView.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, x, y, port)
         if (RetroNetplayLobby.activeSession()?.isRunning == true) {
@@ -1794,7 +1813,7 @@ class RetroActivity : FixedFontScaleAppCompatActivity(), RetroInputView.Listener
         x: Float,
         y: Float,
     ) {
-        if (!retroReady || menu.visible) return
+        if (!retroReady || menu.visible || !controllerVisibilityPolicy.isVirtualGamepadAllowed()) return
         val port = localNetplayPort()
         retroView.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, x, y, port)
         if (RetroNetplayLobby.activeSession()?.isRunning == true) {

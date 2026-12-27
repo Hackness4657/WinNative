@@ -116,18 +116,31 @@ public class WineRequestHandler {
 
   private void getWineClipboard(DataInputStream inputStream, DataOutputStream outputStream)
       throws IOException {
-    String clipboardData = "";
     int format = inputStream.readInt();
     int size = inputStream.readInt();
+    if (size < 0 || size > 4 * 1024 * 1024) {
+      Log.w("WineRequestHandler", "Ignoring invalid GET_WINE_CLIPBOARD size=" + size);
+      return;
+    }
     byte[] data = new byte[size];
     inputStream.readFully(data);
     if (format == 13) {
-      clipboardData = new String(data, StandardCharsets.UTF_16LE);
-      clipboardData = clipboardData.replace("\0", "");
-      ClipboardManager clpm =
-          (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-      ClipData clipData = ClipData.newPlainText("", clipboardData);
-      clpm.setPrimaryClip(clipData);
+      final String clipboardData =
+          new String(data, StandardCharsets.UTF_16LE).replace("\0", "");
+      final Context appCtx = context.getApplicationContext();
+      new android.os.Handler(android.os.Looper.getMainLooper())
+          .post(
+              () -> {
+                try {
+                  ClipboardManager clpm =
+                      (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+                  if (clpm != null) {
+                    clpm.setPrimaryClip(ClipData.newPlainText("", clipboardData));
+                  }
+                } catch (Exception e) {
+                  Log.w("WineRequestHandler", "Failed to write Android clipboard", e);
+                }
+              });
     }
     Log.d(
         "WineRequestHandler",
@@ -137,16 +150,39 @@ public class WineRequestHandler {
   private void setWineClipboard(DataInputStream inputStream, DataOutputStream outputStream)
       throws IOException {
     int format = 13;
-    ClipboardManager clipboardManager =
-        (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
-    ClipData clipData = clipboardManager.getPrimaryClip();
-    String clipText;
-    if (clipData != null) {
-      ClipData.Item item = clipData.getItemAt(0);
-      clipText = item.getText().toString();
-    } else {
-      clipText = "";
+    final Context appCtx = context.getApplicationContext();
+    final java.util.concurrent.atomic.AtomicReference<String> result =
+        new java.util.concurrent.atomic.AtomicReference<>("");
+    final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+    new android.os.Handler(android.os.Looper.getMainLooper())
+        .post(
+            () -> {
+              try {
+                ClipboardManager clipboardManager =
+                    (ClipboardManager) appCtx.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboardManager != null) {
+                  ClipData clipData = clipboardManager.getPrimaryClip();
+                  if (clipData != null && clipData.getItemCount() > 0) {
+                    ClipData.Item item = clipData.getItemAt(0);
+                    CharSequence text = item != null ? item.coerceToText(appCtx) : null;
+                    if (text != null) {
+                      result.set(text.toString());
+                    }
+                  }
+                }
+              } catch (Exception e) {
+                Log.w("WineRequestHandler", "Failed to read Android clipboard", e);
+              } finally {
+                latch.countDown();
+              }
+            });
+    try {
+      latch.await(200L, java.util.concurrent.TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
+    String clipText = result.get();
+    if (clipText == null) clipText = "";
     Log.d(
         "WineRequestHandler", "Received request code SET_WINE_CLIPBOARD for clipboard " + clipText);
     clipText = clipText + "\0";
@@ -155,5 +191,6 @@ public class WineRequestHandler {
     outputStream.writeInt(format);
     outputStream.writeInt(size);
     outputStream.write(dataByte);
+    outputStream.flush();
   }
 }

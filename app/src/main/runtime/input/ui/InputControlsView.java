@@ -867,6 +867,12 @@ public class InputControlsView extends View {
   @Override
   public boolean onGenericMotionEvent(MotionEvent event) {
     if (isInputSuspended()) return true;
+    WinHandler winHandler = xServer != null ? xServer.getWinHandler() : null;
+    if (winHandler != null
+        && ExternalController.isGameController(event.getDevice())
+        && !winHandler.isPhysicalDeviceAllowed(event.getDeviceId())) {
+      return true;
+    }
     if (!editMode && profile != null) {
       ExternalController controller = profile.getController(event.getDeviceId());
 
@@ -1248,6 +1254,12 @@ public class InputControlsView extends View {
 
   public boolean onKeyEvent(KeyEvent event) {
     if (isInputSuspended()) return false;
+    WinHandler winHandler = xServer != null ? xServer.getWinHandler() : null;
+    if (winHandler != null
+        && ExternalController.isGameController(event.getDevice())
+        && !winHandler.isPhysicalDeviceAllowed(event.getDeviceId())) {
+      return event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_MODE;
+    }
     if (profile != null && event.getRepeatCount() == 0) {
       ExternalController controller = profile.getController(event.getDeviceId());
       if (controller != null) {

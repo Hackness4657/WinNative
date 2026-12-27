@@ -114,7 +114,20 @@ jobs:
               -storepass dummypass -keypass dummypass \
               -dname "CN=CI, OU=CI, O=CI, L=CI, ST=CI, C=US"
           fi
-          ./gradlew :app:${{ matrix.flavor.gradleTask }} --build-cache --parallel -x lint
+          set +e
+          ./gradlew :app:${{ matrix.flavor.gradleTask }} --build-cache --parallel -x lint 2>&1 | tee gradle.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            err_lines=$(grep -E "(^e: |error:|FAILURE:|What went wrong|Caused by:|Execution failed)" gradle.log | tail -n 30 || true)
+            if [ -z "$err_lines" ]; then
+              err_lines=$(tail -n 30 gradle.log)
+            fi
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done <<< "$err_lines"
+            exit "$rc"
+          fi
 
       - name: Prepare APK for upload
         id: package
@@ -138,3 +151,130 @@ jobs:
           retention-days: 30
           if-no-files-found: error
           compression-level: 0
+
+  publish_release:
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download built APKs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          safe_ref=$(printf '%s' "$REF_NAME" | tr '/[:space:]' '-' | tr -cd 'A-Za-z0-9._-')
+          for variant in Standard Ludashi Pubg Antutu; do
+            gh run download "$GITHUB_RUN_ID" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name "WinNative-${safe_ref}-${variant}" \
+              --dir release-assets
+          done
+          ls -lh release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat <<'EOF' > release-notes.md
+          ## WinNative 自訂 Fork 版本
+
+          ### 新增功能
+          - **custom26：溫控控制器改為使用者開關，預設關閉＝custom22 行為**：
+            1. custom25 在 `throttle: critical` 仍會釋放 GPU 鎖頻、停止 NOP keepalive，並把 FPS 上限往下修，同一 FF14 場景仍是 GPU ~315 MHz、DXVK 15→29。
+            2. 新增「WinNative thermal controller」設定，**預設關閉**。關閉時任何 thermal status（0–6）都不釋放鎖頻、不停 NOP、不下修 FPS 上限，與 custom22 相同。
+            3. Overlay 顯示 `throttle: … (OS)` 或 `(WinNative)`，以及 `clock lock: held/off`。XR GPU 使用率上限仍可由使用者設定。注音／Google 語音輸入路徑未改。
+          - **custom25：修正 custom23/24 在 `throttle: severe` 時誤降 GPU 時脈與基礎幀率**：
+            1. custom22 在 SEVERE 仍維持 GPU 鎖頻與原本 FPS 目標；custom23/24 在 status≥3 就釋放 GPU max-clock lock、停止 NOP keepalive，並讓 thermal headroom 把真實幀上限一路降到 15，造成同一場景從 30→60 變成 15→30、GPU 從 ~533–601 MHz 掉到 ~313 MHz。
+            2. 現改為僅在 **CRITICAL（status≥4）** 才釋放鎖頻／下修 FPS 目標；SEVERE 維持 custom22 效能。GPU 使用率上限（XR 空間合成器保護）仍可由使用者設定。
+            3. 72 Hz 可整除組合補上 36×2=72、24×3=72；30→60 仍允許（與 custom22 相同）。注音／Google 語音輸入路徑未改。
+          - **custom24：修正大千注音測試把選字鍵 `2` 誤當成下一音節 `ㄉ`（好／郝），並把 `ㄕˋ` 預設候選改為常用字「是」**：
+            1. `ㄏㄠˇ` 候選本來就是「好」第一、「郝」第二；組字完成後數字 `1–9` 是選字（候選列顯示 `1.好`、`2.郝`），舊測試在確認「好」之後送出 `2`，因此提交了「郝」。
+            2. 測試改為以 `1` 提交預設候選「好」，再輸入 `的`；並補上常用音節預設候選回歸：你、我、是、的、好、中、文。X11／Wayland 送字路徑未改。
+          - **custom23：GPU 使用率上限閉迴路、LSFG/ZeroFG pacer 防震盪、雙層熱控與執行緒隔離（輸入法路徑不變）**：
+            1. **X11 GPU 上限計數修正**：`onFramePresented` 在 FPS overlay 關閉時仍累計 `gpuGuardSourceFrames`，GPU cap 不再依賴 HUD。
+            2. **GPU cap governor**：每 200 ms 取樣、5 點 1 秒移動平均；僅在超過 target+3 時收緊（每步最多 -10%），每次調整後持有 1.5 s；連續 1.5 s 低於 target-5 才放寬（每步 +5%）。負載 = busy% × cur_freq / kgsl `max_clock_mhz`。
+            3. **pacer 接收 guard**：guard 變更後以 guard timestamp 做 1.5 s grace 並重設 `rate_at_raise`，避免把來源幀下降誤判為 FG 成本（修正 60↔39 震盪）。
+            4. **雙層熱控**：每秒讀取 `getThermalHeadroom(10)` 作為 pacer 真實幀上限（>0.85 降一級、<0.75 持續 5 s 升一級、每級至少持有 3 s）；`THERMAL_STATUS_SEVERE` 時釋放 GPU 鎖、停止 NOP keepalive 與 affinity/nice sweep 並還原原始 nice（排除 IME/輸入執行緒），status≤1 持續 10 s 後才恢復。
+            5. **低於 30 native fps** 時 adaptive target 只使用整數可整除組合：30×2=60、20×3=60、20×2=40、15×3=45。
+            6. **拆分 SessionPerfTuning**：NOP keepalive 獨立執行緒；governor + sweep 另一執行緒；WAITTIMESTAMP timeout 0；新執行緒 nice 0 且不列入 hot-thread。
+            7. **affinity 改為與現況交集**、大核改依相對最高頻分類、revert 還原原始 nice、排除 `XServerUnicodeInput` / `WaylandTextPaste`。
+            8. FG presenter 執行緒命名 `FrameGenPresent`；FG 啟動時 `cost_limit` 從 ceiling 開始；swapchain 只加實際需要的影像；XR 預設開啟 GPU cap、手機預設關閉；外接 Presentation 顯示器讀取其 refresh rate；`onPause` 釋放 GPU clock lock。
+          - **全鏈路極致打磨版：ZeroFG 1.3 UBWC 零管線停頓優化 + LSFG 4.0 `18×18` 無接縫光暈護盾 + Wayland 13 道畫面特效即時串接與防閃爍去重 + 容器／捷徑設定全面補齊（custom22）**：
+            1. **ZeroFG 1.3 Adreno UBWC 佈局修正與零管線停頓優化（`df_context.cc`）**：
+               - 修正 `RecordPicturePart` 直寫 Swapchain／合成目標時誤以 `oldLayout = GENERAL` 轉換（實際取得之影像可能為 `UNDEFINED` / `PRESENT_SRC_KHR` / `TRANSFER_SRC_OPTIMAL` / `SHADER_READ_ONLY_OPTIMAL`）可能導致的 Adreno UBWC 壓縮標頭錯亂風險；改為 `VK_IMAGE_LAYOUT_UNDEFINED -> VK_IMAGE_LAYOUT_GENERAL`，同時讓 Adreno UBWC 控制器直接捨棄舊圖塊中繼資料、免除無謂的 LPDDR5X 解壓讀取頻寬。
+               - 移除每張生成影格前後的 `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`（會觸發 Adreno `CP_WAIT_FOR_IDLE` 全 GPU 管線清空停頓），精確收斂至 `COMPUTE / TRANSFER / FRAGMENT / COLOR_ATTACHMENT` 階段；並於 3×/4× 多相推論（`repeat == true`）時跳過多餘的 `kDown` / `kDownB` 全金字塔 `vkUpdateDescriptorSets` 驅動呼叫。
+            2. **LSFG 4.0 Pass 434 升級為 `18×18` 共享記憶體光暈＋瞬間場景切換解鎖＋高對比輪廓抗撕裂（`lsfg4_shield.comp` / `.vkpipe.v7`）**：
+               - 將 `16×16` 工作群組共享記憶體擴充為含 1 像素邊界光暈的 `18×18` 協作載入，徹底消除原本 23.4% 圖塊邊界像素的鄰域剪切盲區並支援完整 8 鄰域（含對角線）光流剪切偵測。
+               - 新增全螢幕選單／過場動畫切換（`cellDiff >= 0.28`）瞬間解鎖機制，避免舊 HUD 鎖定殘影；並在「前後向光流不一致＋空間運動剪切」同時成立時保留最高 `0.80` 遮蔽衰減，保護旋轉視角下的高對比角色髮絲與武器輪廓不被背景光流撕裂。
+            3. **Wayland 合成器 13 道 Vulkan 畫面特效即時串接＋游標／非內容重繪防閃爍去重（`XServerDisplayActivity.java`、`effects_chain.c`、`compositor.c`、`framegen_bridge.c`）**：
+               - 正式串接 Wayland 端先前從未被呼叫的完整 Vulkan 後處理管線（**SGSR1 超解析度、SGSR 邊緣銳利度、CAS 銳化、亮度／對比度／Gamma／飽和度、鮮豔強化、HDR／自然／卡通／CRT／NTSC 色彩設定檔、線性／最近鄰縮放濾鏡**），並修正 `effects_chain.c` 負值對比度（`-100..0`）被錯誤鉗位為 `0` 的問題，同時讓 X11 遊戲中開啟 SGSR1 也能立即生效。
+               - 修正 Wayland 隱藏游標表面（`ROLE_NONE`）每次移動皆喚醒整張場景重繪並把重複舊畫面灌入 LSFG 4.0 / ZeroFG 1.3 的問題，新增 `g_content_serial` 可見緩衝區序號去重，徹底消除 Wayland 游標移動與特效切換引發的光流歸零頻閃與多餘頻寬消耗。
+            4. **容器設定與捷徑設定介面全面補齊＋捷徑覆寫遺失錯誤修正（`GameSettings.kt`、`ContainerSettingsComposeDialog.kt`、`ShortcutSettingsComposeDialog.kt`、`RetroFrameGen.kt`）**：
+               - 容器與捷徑設定新增 **補幀模型選擇（LSFG 3.1 / LSFG 4.0 / ZeroFG 1.3）** 與 **4.0 運算精度（FP32 / 混合 FP16）**（未匯入 `Lossless.dll` 亦可直接啟用內建 `ZeroFG 1.3`），新增 **Snapdragon™ 遊戲超解析度 1（SGSR 1）算繪縮放倍率（1.0×–2.0×）與邊緣銳利度設定卡片**，並對容器設定開放 **FPS 限制器**（全 23 國語言 100% 完整翻譯，繁體中文 2,892/2,892 零缺漏）。
+               - 修正捷徑設定中僅修改 `FPS 限制器` 或 `SGSR 1` 時未標記 `hasContainerOverride`（導致 `use_container_defaults=1` 覆寫失效）的隱藏錯誤，並讓 `RetroFrameGen` 自動相容 LSFG 4.0 與內建 ZeroFG 1.3。
+          - **LSFG 4.0 與 ZeroFG 1.3 雙補幀引擎極致優化 + 修正 SGSR1／銳化／FPS 限制器重開容器被重置 + 修正光流比例條刻度錯位（custom21）**：
+            1. **LSFG 4.0 合成前持續 HUD／主角光流護盾（Pass 434 `lsfg4_shield.comp` / `.vkpipe.v6`）**：於 Pass 403/404 畫面合成「之前」，以 `flow/4`（約 `224×126`、全程駐留 Adreno L2 快取、`16×16` shared-memory 零資料競爭）維護時間持久 `R8_UNORM` HUD／前景鎖定圖（約 28 KB）；當鏡頭旋轉或背景平移時，在合成前直接衰減 HUD、角色輪廓與高剪切／前後向不一致區的光流向量（`mvFwd` / `mvBwd` / `fineFwd` / `fineBwd`）並強化 `staticMask`，從源頭徹底壓低 HUD 與角色頻閃（不依賴顏色），再配合 Pass 433 形成雙層防護。
+            2. **完整整合並針對 Adreno 7xx／8xx 極致優化 `ZeroFG 1.3`（ReallyZero 稠密光流引擎，內建 HUD S.H.I.E.L.D.＋Motion R.A.N.G.E.＋Clean S.C.O.U.T.）**：
+               - 支援 X11、DRI3 與 Wayland 三種顯示路徑，並於側邊欄「補幀模型版本」與 **LSFG 3.1 / LSFG 4.0** 並列為第三個引擎（**無需 `Lossless.dll`**，遊戲中可即時熱切換）。
+               - 啟用 **Direct RGBA8 零 Blit 直寫**（省去每幀 10-bit 中介層與全解析度 Blit，大幅節省 XREAL Aura / Z Fold 7 LPDDR5X 頻寬）、**延遲分配 `fallback_output_`**（直接省下約 8.3 MB 顯存）、**磁碟持久化 `VkPipelineCache` ＋ 啟動前預熱 `rgba8_final/phase/clean` 管線**（消除切換 2×/3×/4× 首幀卡頓），並於 X11／DRI3／Wayland 全面啟用 Vulkan 1.3 `synchronization2`、Adreno 8-lane quad shuffle／FP16／硬體 Cubic 快速路徑，以及雙影格金字塔與多相位流程重用。
+            3. **修正 SGSR1、銳化（螢幕效果）與 FPS 限制器重開容器後被重置的問題（`XServerDisplayActivity.java`、`ShortcutSettingsComposeDialog.kt`）**：
+               - 將 `SGSR1` 與 `螢幕效果（含銳化）` 改為直接寫入容器設定檔（`container.putExtra` + `container.saveData()`）並同步 `commit()` 至偏好設定，載入順序統一為「捷徑覆寫 → 容器設定 → 舊偏好設定」，同時修正容器覆寫後重載與 `setupUI()` 結束立即同步側邊欄狀態。
+               - 提早載入 `runtimeFpsLimit`（於更新率與 Wayland/Gamescope 環境設定之前）、捷徑自動繼承容器 FPS 限制、側邊欄直接顯示 `runtimeFpsLimit`（避免 Wayland 或早開抽屜顯示為關閉），並修正螢幕更新率暫態變化時誤把已儲存的 FPS 限制覆寫清空的問題。
+            4. **修正光流解析度比例（Flow Scale）滑桿刻度標示嚴重錯位（`GameSettings.kt`）**：原本以均分 5 欄排列 `25% / 40% / 50% / 70% / 100%` 導致 `50%` 標示落在正中央而實際滑塊位於 1/3 處；改為依滑桿線性行程 `(mark - 25) / 75` 精準對齊每個刻度文字至滑塊中心點。
+            5. **補齊全 23 種語系翻譯（繁體中文 100% 滿貫零缺漏）**：將本 Fork 新增的全部 83 條字串（補幀模型／ZeroFG 1.3／LSFG 4.0 精度／光流比例／效能控制面板／手把可見過濾／注音輸入列）完整翻譯並同步至全 22 個非英語語系，同時補齊繁體中文剩餘 7 條上游字串達 2,883/2,883（100%）。
+          - **修正 X11 中英混打漏中文字（如 `我的RAM只有12GB` → 只剩 `RAM12GB`）、修正剪貼簿貼上導致容器當機 + LSFG 4.0 光流一致性／去遮蔽全域抗頻閃穩定器（custom20）**：
+            1. **徹底修正 X11 直送模式中英混打漏掉中文字（`XServer.java`）**：移除先前後端逾時就中止鍵碼注入改走剪貼簿的錯誤退回機制（Wine `winex11.drv` 的 `XRefreshKeyboardMapping` 為延遲讀取且 `gdi_display` 與視窗執行緒分屬不同 `XClient`，導致 `custom17–19` 逾時直接丟棄中文批次）；改為將整句（最多 80 個不重複非 ASCII 字元）於送出任何按鍵前一次預映射並僅發送單次 `MappingNotify`，隨後依原字元順序精準注入中文與英文（重複字共用槽位、96 槽位輪轉不覆蓋前句），中英混打與長句不再漏字。
+            2. **修正剪貼簿貼上偶發導致容器直接 Crash（`WindowRequests.java`、`WineRequestHandler.java`、`SelectionManager.java`）**：修正 `WindowRequests.getProperty` 在 Wine 傳入 `longLength = ~0L / INT_MAX` 讀取剪貼簿屬性時發生 32-bit 有號整數溢位拋出 `BadValue` 引發 X11 協定錯亂崩潰的問題（改為無號 64-bit `long` 計算並於鎖定輸出串流前驗證）；同時將 `WineRequestHandler` 讀寫 Android 剪貼簿改至主執行緒 `Looper` 並補齊空剪貼簿／`null` 防護，以及 `SelectionManager` 斷線保護。
+            3. **LSFG 4.0 升級為「不依賴顏色」的光流一致性＋去遮蔽抗頻閃穩定器（`lsfg4_edge.comp` / `lsfg4_graph.hpp` / `.vkpipe.v5`）**：直接掛載 LSFG 4.0 既有的 L2 快取內前向／後向光流場（`mvFwd` / `mvBwd`）與神經靜態遮罩（`staticMask`），以尺度不變的前後向光流不一致率與運動邊界剪切率偵測角色旋轉／動態變色／去遮蔽光暈處的光流崩壞，執行 5-tap 鄰域色域鉗位（TAA/DLSS 等級抗幻覺）與嚴重去遮蔽清晰錨點回穩；正常平移背景仍直接早退維持近零額外 LPDDR5X 頻寬。
+          - **全域 1–120 FPS LSFG 零頻閃深度修正（重複影格去重 + 細粒度多尺度前景穩定器，custom19，完整包含 custom18 全部輸入法與語音修正）**：
+            1. **LSFG 重複影格去重（`vk_renderer.c` / `lsfg_last_source_frames`）**：修正先前在 1–120 FPS 下，只要觸控拖曳旋轉視角、移動游標或開關鍵盤（60–120 Hz `WAKE_CURSOR` / `WAKE_WINDOW` 重繪）且遊戲尚未送出新影格時，`vk_renderer.c` 仍會把同一張舊畫面重複灌入 LSFG 歷史緩衝區（`(A, A)` → 零光流 → 下一幀突然大位移），造成光流在「零 / 大位移」之間高頻震盪引發全域角色頻閃與多餘 GPU 算力浪費；現在非新遊戲影格僅正常更新螢幕顯示，絕不汙染 LSFG 歷史環。
+            2. **全域 1–120 FPS 緊湊多尺度前景與邊緣穩定器（`lsfg4_edge.comp` / `.vkpipe.v4`）**：將 `custom17` 的 `±5px` 保護半徑收緊為 `±2px / ±3px` 並引入 `error / change` 比例閘門（`1.6–3.2×`）與最高 `0.98` 穩定權重，精準保護四肢、頭髮、貓耳、武器、衣甲與 UI/HUD 而不受周邊快速移動背景滲透；動態背景像素仍直接早退維持近零額外頻寬（兼顧 XREAL Aura / Z Fold 7 / Adreno 7xx 共享記憶體頻寬）。
+          - **三星鍵盤語音即時串流中文 + 修正低幀率（10–18 FPS）與長句／中英混打漏字問題（custom18）**：
+            1. **三星語音即時漢字串流（`TouchpadView` / `WaylandTextInput`）**：將組字文字拆分為「已確定字首（漢字／英文）」與「未選字拼音尾段（注音 `ㄅ–ㄦ`、聲調 `˙ˊˇˋ`）」，三星語音念中文時即講即出字、不再被扣在組字緩衝區等靜音逾時 3–5 秒，同時仍保證打注音時絕不漏出未選字的 `ㄅㄆㄇ` 符號，也以 code point 精準處理退格。
+            2. **修正 X11 背景進程（`explorer.exe`）誤回應 `GetKeyboardMapping` 導致中英混打只剩英文（`...RAM...` → 只剩 `RAM`）與語音漏字（`我想加入` → 只剩 `我`）**：`XServer.onKeyboardMappingRead(client)` 改為只認目前焦點遊戲視窗所屬的 `XClient` 回應（逾時放寬至 `250 ms`＋回應後 `25 ms` 讓 `winex11` 完成鍵表重建，逾時自動轉剪貼簿貼上），將單批 Unicode 上限由 `32` 字大幅擴充至 `80` 字（修正超過 32 字被截斷在第二批的問題），並修正背景執行緒同步 Android 剪貼簿的 Looper 例外。
+          - **修正 LSFG 4.0 原生 18–20 FPS 旋轉視角角色頻閃 + 修正遊戲輸入欄轉為「英」狀態後中文無法輸入問題（custom17）**：
+            1. **LSFG 4.0 雙模式靜止前景與邊緣穩定器（`lsfg4_edge.comp` / `.vkpipe.v3`）**：針對原生 18–20 FPS（每幀 50–68 ms）旋轉視角時大位移背景光流滲透覆蓋中央主角衣服／頭髮造成 18–20 Hz 頻閃的問題，於既有高對比邊緣保護之外新增 `±2px / ±5px` 8 鄰域時間穩定性前景保護（動態背景像素仍直接早退不佔頻寬），顯著抑制低原生幀率下的中央角色頻閃。
+            2. **修正 X11 低幀率（18–20 FPS）與焦點／修飾鍵導致中文直送失效**：將 `MappingNotify` 改為依 X11 規範廣播至所有連線客戶端，並以真實 `GetKeyboardMapping` 握手取代原本固定 `35 ms` 盲等（最長等 `140 ms`，若 `winex11` 未回應則自動切換剪貼簿 `Ctrl+V` 貼上），同時於送出 Unicode 與 `Ctrl+V` 前清除卡住的 `Shift / Ctrl / Alt` 修飾鍵並修正 `syntheticShiftDown` 殘留。
+            3. **修正 Wayland 遊戲欄位轉為「英」停用 `zwp_text_input_v3` 後中文輸入失效**：當遊戲關閉 Wayland 文字輸入（顯示 `[英]` 指標）時，保留手動開啟的三星鍵盤輸入連線並自動將非 ASCII（繁體中文）無縫切換至佇列化的 Wayland 剪貼簿 `Ctrl+V` 貼上（含 `+Enter` 嚴格串行化），純英文則直走 `wl_keyboard`，不再發生無論三星鍵盤或系統注音浮動列皆無法送出中文的狀況。
+          - **LSFG 4.0（含共用 LSFG 3.1 合成層）深度頻寬、流暢度與穩定性重構（專為 XREAL Aura / Z Fold 7 / Adreno 7xx 共享記憶體頻寬優化，custom16）**：
+            1. **根治補幀畫面閃爍、跳動與 UBWC 錯亂（WAR 資料競爭修正）**：將 `vk_renderer.c` 與 `fg_present.c` 的補幀合成目標全面改為依 `FRAMES_IN_FLIGHT` 雙緩衝隔離（`VKR_LSFG_MAX_TARGETS` / `LSFG_MAX_TARGETS` 擴充至 `12`），並補齊 LSFG 4.0 與 LSFG 3.1 目標寫入前的 `TRANSFER / FRAGMENT / COLOR_ATTACHMENT -> COMPUTE` 同步屏障，徹底避免 Frame N+1 覆寫正在 blit 或 SGSR1 升頻中的 Frame N 畫面。
+            2. **Shared-Memory `16×16` Tiled Pyramid + 零冗餘全解析度複製（`lsfg4_pyramid.comp`）**：取代原本 DXBC `32×32`（1024-thread）Pass 401，直接由歷史影格紋理建構 `level0..level6` 並改以 `flow.divided(64, 64)` 派發，完全省去 2 張全解析度 `originals` 顯存與每幀 100% 的全解析度 DRAM 寫入，派發工作群組數在 50% Flow 下最多降為 1/4。
+            3. **Parity + 雙向 Wave-Batching（全 GPU 屏障砍半 >52% + Adreno L2/UCHE 熱快取重用）**：`416..421` 依奇偶層分批（42–48 道屏障壓成 12 道），光流 `405..410 / 411..415 / 422..426` 以獨立雙 `scratch` bank 讓前向與後向同波執行，命中 L2 快取並大幅減少與遊戲爭搶 LPDDR5X 頻寬；3×/4× 合成階段僅於首張補幀執行一次全域 Compute 屏障，跨張重用熱快取。
+            4. **單一大塊連續顯存池（Single-Slab Sub-Allocation）**：將原本 170–200 次零散 `vkAllocateMemory` 合併為每個相容記憶體型別 1 塊連續 `DEVICE_LOCAL` 顯存（依對齊由大到小緊密排列），降低 KGSL/SMMU TLB 衝擊與 OOM 崩潰風險。
+            5. **靜止邊緣保護（`lsfg4_edge.comp` Pass 433）**：整合輕量靜止邊緣穩定著色器（動態像素直接早退），在轉動視角時抑制畫面中央主角與 UI/HUD 邊緣閃爍（於 `RGBA8_UNORM` 目標自動啟用）。
+            6. **多執行緒平行編譯管線 + `VK_ERROR_DEVICE_LOST` 防護**：最多以 4 執行緒搭配獨立 `VkPipelineCache` 平行編譯 32 個著色器並 `vkMergePipelineCaches` 持久化，消除冷啟動卡頓；於 `vkWaitForFences` 與 `vkQueueSubmit` 加入 `VK_ERROR_DEVICE_LOST` 安全處置，避免 GPU 逾時後進入無限重試／當機迴圈。
+          - **修正直接啟動容器時 5 項側邊欄設定無法記憶問題 + 跑分變異體（Antutu / Ludashi）移除遊戲分類標記（custom15）**：
+            1. 修正 **FPS 限制器**、**螢幕觸控模式**、**RTS 手勢開關**、**手勢設定檔**（原本連捷徑也未存檔）與 **虛擬按鍵設定檔** 於直接開啟容器時未寫入 `container`、重開即歸零的問題，並調整啟動順序讓 `runtimeFpsLimit` 於 LSFG 螢幕更新率匹配之前載入。
+            2. 完整保留全部 4 個變異體的獨立圖示與包名（`Standard`、`Ludashi`、`Pubg`、`Antutu`），僅將 `android:appCategory="game"` 與 `android:isGame="true"` 移至 `Standard` 與 `Pubg` 專屬 Manifest，讓 `Antutu` 與 `Ludashi` 不再於 APK 層宣告為遊戲，避免三星 One UI 8.5 / 9.0 GOS 強制歸類為遊戲壓頻。
+          - **加速「GPU 使用率上限鎖（XR 空間餘裕護航）」負載下降後的 FPS 回升與解除速度（custom14）**：維持 `200 ms` 防震盪輪詢與 `target - 6%..target` 穩定死區，但將大幅降載時向下 EMA 權重提升至 `0.40`、起跳延遲縮短為 `400 ms`，並依實際餘裕分級加速放寬（餘裕 `≥ 20%` 每 200ms `+4..+10 fps`、`12%..20%` 每 200ms `+3 fps`、`6%..12%` 每 400ms 微調 `+1 fps`），同時在餘裕充足且遊戲已低於護航上限滿 `1 秒` 時提早解除回待機（從過往 5–10 秒縮短至約 1–1.5 秒）。
+          - **正式修正全系列 Adreno 6xx／7xx／8xx（含 XREAL Aura 與 Z Fold 7）免 Root「鎖定 GPU 最高頻率」失效與維持問題（custom13）**：依照高通 KGSL 核心機制，於 `perf_tuning.c` 建立 8-byte 通用 Type-7 `CP_NOP`（`0x70100001, 0x00000000`）零算力空指令心跳並搭配 `KGSL_CMDBATCH_PWR_CONSTRAINT` 每 `40 ms`（小於核心 80ms 逾時）提交一次，取代原本不會觸發升頻的重複 `SETPROPERTY`；同時解決 XREAL Aura 鎖不住頻停在 `319 MHz` 與 Z Fold 7（Adreno 830）需 GMU context 註冊的問題，全程維持 DCVS 開啟、絕不掉回 `222 MHz`、退出容器自動等待 retire 並完全釋放；另強化 `TouchpadView` IME 組字狀態跨執行緒同步保護。
+          - **修正三星鍵盤等預測輸入法打英文需點建議字且多出空白鍵的問題（支援 X11／Wayland 與 XREAL Aura，custom12）**：於 `TouchpadView` 與 `WaylandTextInput` 區分純 ASCII（英文／數字／密碼符號）與非 ASCII（注音／中文）組字狀態；純英文組字改為即時逐字差異輸出（Live-Diff），每按一鍵即直接出現在遊戲輸入欄，無須點選建議字也不會自動附加空白鍵（避免輸入密碼失敗），切換點擊不同欄位自動重置組字緩衝而不關閉鍵盤；同時完整保留繁體中文注音組字、Shift／Caps 大小寫與 XREAL Aura（Android XR）相容性。
+          - **修正 Adreno 830／Snapdragon 8 Elite 開啟「鎖定 GPU 最高頻率」反而掉回 `222 MHz` 的問題（custom11）**：移除會關閉 GPU DCVS 並將現代高通核心鎖死在最低 `default_pwrlevel`（`222 MHz`）的舊版 `KGSL_PROP_PWRCTRL=0` / `adrenotools_set_turbo(true)` 路徑，改採純 `KGSL_PROP_PWR_CONSTRAINT = KGSL_CONSTRAINT_PWR_MAX` 持續維持最高檔位同時保持 DCVS 正常運作（已修正 Z Fold 7 等 Adreno 830 裝置鎖頻異常問題）。
+          - **GPU 使用率上限鎖（XR 空間計算餘裕保護）＋ Vulkan 低優先權禮讓（免 Root，custom10）**：於效能側邊欄與全域預設新增 **GPU 使用率上限鎖（關閉 / 75% / 80% / 85% / 90%）**，並在全部 23 種語系明確註記「使用 XR 眼鏡時 100% GPU 使用率會影響空間計算（3DoF/6DoF 定位與畫面穩像）導致虛擬螢幕跳動」；啟用後每 200ms 閉迴路平滑調控 X11 / Wayland 遊戲送幀節奏將 GPU 負載壓在設定上限以內（絕不覆寫使用者原本的 FPS 鎖），並於啟動時自動申請 `VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT` 禮讓 XREAL Aura 等裝置的系統空間合成器；全程免 Root，關閉容器自動還原。
+          - **LSFG 4.0 原生 Vulkan Compute 引擎（與 LSFG 3.1 並存 + 混合 FP16，custom9）**：基於 GPL-3.0 Clean-Room 架構實作 32-pass LSFG 4.0 計算管線、PE32+ `RT_RCDATA`（401..432）SHA-256 驗證與磁碟 `VkPipelineCache` 持久化；匯入 Steam 預設正式版 `Lossless.dll`（4.0）絕不會覆蓋原本的 3.1 快取，遊戲內側邊欄「影格生成」頁面可即時熱切換 **LSFG 3.1 / LSFG 4.0** 及 **FP32 / 混合 FP16** 精度（支援 X11、DRI3、Wayland，每個遊戲／容器獨立記憶）。
+          - **免 Root Adreno KGSL 硬體週期計數器 GPU 頻率讀取（custom8）**：解決 XREAL Aura 等 SELinux 限制裝置在 MangoHUD 與效能面板無法讀取 GPU 即時頻率（MHz）的問題，閒置或關閉容器時自動釋放資源。
+          - **免 Root 效能控制（Performance）快速面板與全域預設（custom7）**：側邊欄新增效能分頁與全域預設，支援面板透明度（35%–100%）、持續效能模式（Sustained Performance）、執行緒優先權提升、優先大核（Big Cores）與 Adreno GPU 鎖定最高頻率；全程免 Root，關閉容器時自動還原所有狀態。
+          - **修正容器退出時無限轉圈圈／卡死問題（custom6）**：修正關閉容器時的死鎖與等待逾時，確保正常快速退出。
+          - **補幀效能與畫質優化（custom5）**：新增「以遊戲／容器解析度跑 LSFG 補幀」、細粒度 Flow Scale 滑桿調整，以及同時開啟 SGSR 1 時改於 LSFG 之後升頻以大幅降低 GPU 負載。
+          - **遊戲可見手把過濾（支援 Proton 11.0-2，custom1 – custom4）**：支援全域 / 容器 / 單一遊戲（含 Retro）三層獨立設定，可指定僅讓遊戲看到單一實體手把、僅虛擬手把、全部手把或全部隱藏（含隱藏虛擬觸控手把）；全域可切換是否覆蓋獨立設定，且獨立設定提供「**獨立設定永遠不被覆蓋**」保護選項；並支援 P1/P2 手把休眠喚醒記憶原槽位與指定單一手把休眠保留 P1 節點不斷線。
+          - **繁體中文注音輸入、英文大寫與直接控制鍵（支援 Proton 11.0-2，custom1 – custom4）**：修正 X11 Unicode keysym 映射與 `CLIPBOARD` 剪貼簿協定、支援 Wayland IME 與系統注音鍵盤，浮動「**中文／注音輸入**」列內建標準大千注音詞庫與螢幕注音鍵盤、修正 Shift / Caps Lock 大寫英文輸入，並提供直接與遊戲文字欄互動的 **退格 (`⌫`)**、**左右游標 (`←` / `→`)**、**往後刪字 (`Del→`)** 與 **`↵ Enter`**（不含 `Ctrl+A` 清空鍵以避免誤觸遊戲快捷鍵）。
+          - **修正桌面當機連帶導致 APP 卡死／閃退問題（custom4）**：修正 `XConnectorEpoll.killConnection` 逾時、將共用全域 `epoll_event` 改為執行緒獨立堆疊變數、縮短 X11 socket 寫入逾時與加入 `MSG_NOSIGNAL`、同步保護 `XOutputStream.release()` 與 `WinHandler` 執行緒安全映射表。
+          EOF
+
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$TAG_NAME" release-assets/*.apk \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "WinNative ${TAG_NAME}" \
+              --notes-file release-notes.md
+          fi
+

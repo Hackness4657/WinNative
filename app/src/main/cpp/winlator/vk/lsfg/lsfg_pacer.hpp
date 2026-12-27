@@ -20,6 +20,20 @@ struct LsfgPacerConfig {
     float source_rate{};
 };
 
+struct LsfgDivisibleCombo {
+    float native_fps{};
+    uint32_t multiplier{};
+    float output_fps{};
+};
+
+/** Below 30 native fps, pick an integer-divisible combo (never 23→60 style ratios). */
+LsfgDivisibleCombo SelectDivisibleCombo(float source_fps, float target_fps, float refresh_fps);
+
+extern "C" {
+void lsfg_pacer_set_inputs(int gpu_guard_fps, int64_t gpu_guard_timestamp_ns,
+                           int thermal_ceiling_fps, int64_t thermal_timestamp_ns);
+}
+
 struct LsfgPlan {
     size_t generations{};
     bool warm{};
@@ -87,6 +101,9 @@ private:
     [[nodiscard]] size_t HeadroomLimit() const;
     [[nodiscard]] size_t SlotLimit() const;
     void TrackCost(Clock::time_point now, size_t ceiling);
+    void ApplyExternalInputs(Clock::time_point now, size_t ceiling);
+    [[nodiscard]] float EffectiveTargetRate() const;
+    [[nodiscard]] size_t EffectiveGenerationCeiling(size_t ceiling) const;
 
     LsfgPacerConfig config;
 
@@ -117,6 +134,12 @@ private:
     std::optional<Clock::time_point> drop_since;
     int64_t last_now_ns{};
     float last_instant{};
+    bool cost_limit_armed{};
+    int64_t seen_guard_timestamp_ns{};
+    int gpu_guard_fps{};
+    int thermal_ceiling_fps{};
+    float snapped_target_rate{};
+    uint32_t snapped_multiplier{};
 };
 
 }

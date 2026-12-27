@@ -451,9 +451,9 @@ static int dev_init(void) {
     g_vk.GetPhysicalDeviceMemoryProperties(g_pd, &g_memprops);
 
     /* Verify the dmabuf-import extensions are present, and log any that are missing. */
-    const char *dev_exts[7] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_external_memory_fd",
+    const char *dev_exts[8] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_external_memory_fd",
                                "VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier",
-                               "VK_KHR_image_format_list", NULL, NULL};
+                               "VK_KHR_image_format_list", NULL, NULL, NULL};
     uint32_t n_dev_exts = 5;
     uint32_t ne = 0;
     g_vk.EnumerateDeviceExtensionProperties(g_pd, NULL, &ne, NULL);
@@ -472,11 +472,31 @@ static int dev_init(void) {
      * back to waiting for them on the CPU without it. */
     const int want_sem_fd = has_ext(exts, ne, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
     if (want_sem_fd) dev_exts[n_dev_exts++] = VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
+    const char *xr_low_prio_env = getenv("WINNATIVE_XR_LOW_GPU_PRIORITY");
+    int enable_low_prio = 0;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    if (xr_low_prio_env && xr_low_prio_env[0] == '1' &&
+        has_ext(exts, ne, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME)) {
+        dev_exts[n_dev_exts++] = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+        enable_low_prio = 1;
+    }
+#endif
     free(exts);
 
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                    .queueFamilyIndex = g_qfam, .queueCount = 1, .pQueuePriorities = &prio};
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    VkDeviceQueueGlobalPriorityCreateInfoEXT global_prio = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        .pNext = NULL,
+        .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT
+    };
+    if (enable_low_prio) {
+        qci.pNext = &global_prio;
+        wnc_log("perf", "XR headroom guard: requesting VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT for Wayland compositor queue");
+    }
+#endif
     /* Frame generation (framegen_bridge.c): the LSFG chain needs the memory-model and
      * storage-image features enabled at device creation; the probe hands back the pNext chain
      * for them, or NULL on a device that cannot run it (then WFG Native alone is offered). A
@@ -486,6 +506,12 @@ static int dev_init(void) {
                               .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                               .enabledExtensionCount = n_dev_exts, .ppEnabledExtensionNames = dev_exts};
     VkResult dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
+    if (dr != VK_SUCCESS && qci.pNext) {
+        wnc_log("perf", "driver refused LOW global priority (%s); retrying with default priority",
+                   vk_result_name(dr));
+        qci.pNext = NULL;
+        dr = g_vk.CreateDevice(g_pd, &dci, NULL, &g_dev);
+    }
     if (dr != VK_SUCCESS && fg_features) {
         wnc_log("framegen", "the driver refused the LSFG feature set (%s); device created without it",
                    vk_result_name(dr));

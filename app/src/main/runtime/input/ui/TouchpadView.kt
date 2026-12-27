@@ -260,6 +260,7 @@ class TouchpadView(
     }
 
     private fun handleStylusLeftClick(event: MotionEvent) {
+        resetImeComposingSession()
         val transformedPoint = XForm.transformPoint(xform, event.x, event.y)
         xServer.injectPointerMove(transformedPoint[0].toInt(), transformedPoint[1].toInt())
         xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
@@ -307,6 +308,7 @@ class TouchpadView(
                 }
                 if (simTouchScreen && tapToClickEnabled) {
                     val clickDelay = Runnable { if (continueClick) {
+                        resetImeComposingSession()
                         xServer.injectPointerMove(lastTouchedPosX, lastTouchedPosY)
                         xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
                     } }
@@ -504,6 +506,7 @@ class TouchpadView(
     }
 
     private fun pressAt(x: Float, y: Float, rawX: Float, rawY: Float) {
+        if (tapToClickEnabled) resetImeComposingSession()
         if (tapToClickEnabled && sinkTouchDown(rawX, rawY)) return
         val transformedPoint = XForm.transformPoint(xform, x, y)
         var tx = transformedPoint[0].toInt()
@@ -720,6 +723,7 @@ class TouchpadView(
     private fun pressPointerButtonLeft(finger: Finger) {
         if (isInputSuspended) return
         if (pointerButtonLeftEnabled && !xServer.pointer.isButtonPressed(Pointer.Button.BUTTON_LEFT)) {
+            resetImeComposingSession()
             xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
             fingerPointerButtonLeft = finger
         }
@@ -796,6 +800,7 @@ class TouchpadView(
             }
             11 -> {
                 if (actionButton == 1) {
+                    resetImeComposingSession()
                     if (xServer.isRelativeMouseMovement) xServer.winHandler.mouseEvent(MouseEventFlags.LEFTDOWN, 0, 0, 0) else xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT)
                 } else if (actionButton == 2) {
                     if (xServer.isRelativeMouseMovement) xServer.winHandler.mouseEvent(MouseEventFlags.RIGHTDOWN, 0, 0, 0) else xServer.injectPointerButtonPress(Pointer.Button.BUTTON_RIGHT)
@@ -942,6 +947,265 @@ class TouchpadView(
     fun cancelMousePointerTimeout() {
         if (timeoutHandler != null && hideControlsRunnable != null) {
             timeoutHandler.removeCallbacks(hideControlsRunnable)
+        }
+    }
+
+    var onImeTextCommit: ((String) -> Unit)? = null
+    var onImeDelete: ((Int, Int) -> Unit)? = null
+    var onImeEnter: (() -> Unit)? = null
+
+    private val imeLock = Any()
+    private var liveEchoedComposing: String = ""
+    private var bufferedPhoneticComposing: String? = null
+
+    fun resetImeComposingSession() {
+        val hadComposing = synchronized(imeLock) {
+            val active = liveEchoedComposing.isNotEmpty() || !bufferedPhoneticComposing.isNullOrEmpty()
+            liveEchoedComposing = ""
+            bufferedPhoneticComposing = null
+            active
+        }
+        if (hadComposing) {
+            try {
+                val imm =
+                    context.getSystemService(Context.INPUT_METHOD_SERVICE)
+                        as? android.view.inputmethod.InputMethodManager
+                imm?.updateSelection(this, 0, 0, -1, -1)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onFocusChanged(
+        gainFocus: Boolean,
+        direction: Int,
+        previouslyFocusedRect: android.graphics.Rect?,
+    ) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) {
+            synchronized(imeLock) {
+                liveEchoedComposing = ""
+                bufferedPhoneticComposing = null
+            }
+        }
+    }
+
+    /**
+     * Returns true for intermediate phonetic symbols (Bopomofo ㄅ-ㄦ, tone marks ˙ˊˇˋ, Hangul Jamo)
+     * that must stay buffered until the IME converts them to final characters. Finished Hanzi
+     * (e.g. from Samsung Voice Input) and printable ASCII are NOT phonetic and stream live.
+     */
+    private fun isPhoneticComposingChar(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x3105..0x312F) || // Bopomofo
+            (code in 0x31A0..0x31BF) || // Bopomofo Extended
+            code == 0x02D9 || code == 0x02CA || code == 0x02C7 || code == 0x02CB || // Tone marks
+            (code in 0x1100..0x11FF) || (code in 0x3130..0x318F) // Hangul Jamo
+    }
+
+    private fun firstPhoneticIndex(text: String): Int {
+        for (i in text.indices) {
+            if (isPhoneticComposingChar(text[i])) return i
+        }
+        return -1
+    }
+
+    private fun commonPrefixLength(a: String, b: String): Int {
+        val max = minOf(a.length, b.length)
+        var i = 0
+        while (i < max && a[i] == b[i]) i++
+        // Avoid splitting a UTF-16 surrogate pair
+        if (i > 0 && i < a.length && Character.isLowSurrogate(a[i])) i--
+        return i
+    }
+
+    private fun codePointCount(text: String, start: Int = 0, end: Int = text.length): Int =
+        if (start >= end) 0 else Character.codePointCount(text, start, end)
+
+    private fun deliverImeText(text: String) {
+        if (text.isEmpty()) return
+        val cb = onImeTextCommit
+        if (cb != null) {
+            cb(text)
+        } else {
+            xServer.injectUnicodeText(text)
+        }
+    }
+
+    private fun deliverImeDelete(before: Int, after: Int) {
+        if (before <= 0 && after <= 0) return
+        val cb = onImeDelete
+        if (cb != null) {
+            cb(before, after)
+        } else {
+            if (before > 0) {
+                xServer.injectUnicodeText("\b".repeat(before))
+            }
+            repeat(after) {
+                xServer.injectSpecialKey(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_DEL)
+            }
+        }
+    }
+
+    private fun deliverImeEnter() {
+        val cb = onImeEnter
+        if (cb != null) {
+            cb()
+        } else {
+            xServer.injectSpecialKey(com.winlator.cmod.runtime.display.xserver.XKeycode.KEY_ENTER)
+        }
+    }
+
+    private fun applyLiveDiff(prev: String, next: String) {
+        val common = commonPrefixLength(prev, next)
+        val deleteCount = codePointCount(prev, common, prev.length)
+        val toAppend = next.substring(common)
+        if (deleteCount > 0) {
+            deliverImeDelete(deleteCount, 0)
+        }
+        if (toAppend.isNotEmpty()) {
+            deliverImeText(toAppend)
+        }
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = isFocused
+
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+        synchronized(imeLock) {
+            liveEchoedComposing = ""
+            bufferedPhoneticComposing = null
+        }
+        outAttrs.inputType =
+            android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.imeOptions =
+            android.view.inputmethod.EditorInfo.IME_ACTION_NONE or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        return object : android.view.inputmethod.BaseInputConnection(this, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                val str = text?.toString().orEmpty()
+                val prev = synchronized(imeLock) {
+                    bufferedPhoneticComposing = null
+                    val p = liveEchoedComposing
+                    liveEchoedComposing = ""
+                    p
+                }
+                if (prev.isNotEmpty()) {
+                    if (str.isEmpty()) {
+                        deliverImeDelete(codePointCount(prev), 0)
+                    } else {
+                        applyLiveDiff(prev, str)
+                    }
+                } else if (str.isNotEmpty()) {
+                    deliverImeText(str)
+                }
+                return true
+            }
+
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                val str = text?.toString().orEmpty()
+                if (str.isEmpty()) {
+                    val deleteCount = synchronized(imeLock) {
+                        bufferedPhoneticComposing = null
+                        val count = codePointCount(liveEchoedComposing)
+                        liveEchoedComposing = ""
+                        count
+                    }
+                    if (deleteCount > 0) {
+                        deliverImeDelete(deleteCount, 0)
+                    }
+                    return true
+                }
+                val phoneticAt = firstPhoneticIndex(str)
+                val stablePrefix = if (phoneticAt < 0) str else str.substring(0, phoneticAt)
+                val phoneticTail = if (phoneticAt < 0) null else str.substring(phoneticAt)
+                val prev = synchronized(imeLock) {
+                    val p = liveEchoedComposing
+                    liveEchoedComposing = stablePrefix
+                    bufferedPhoneticComposing = phoneticTail
+                    p
+                }
+                applyLiveDiff(prev, stablePrefix)
+                return true
+            }
+
+            override fun setComposingRegion(start: Int, end: Int): Boolean = true
+
+            override fun finishComposingText(): Boolean {
+                // Non-phonetic composing text (ASCII + Samsung Voice Hanzi) was already live-echoed;
+                // drop any unfinished raw phonetic tail rather than leaking Bopomofo symbols.
+                synchronized(imeLock) {
+                    liveEchoedComposing = ""
+                    bufferedPhoneticComposing = null
+                }
+                return true
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                val before = beforeLength.coerceIn(0, 64)
+                val after = afterLength.coerceIn(0, 64)
+                synchronized(imeLock) {
+                    bufferedPhoneticComposing = null
+                    if (before > 0 && liveEchoedComposing.isNotEmpty()) {
+                        val cpTotal = codePointCount(liveEchoedComposing)
+                        liveEchoedComposing =
+                            if (before >= cpTotal) ""
+                            else liveEchoedComposing.substring(
+                                0,
+                                Character.offsetByCodePoints(liveEchoedComposing, liveEchoedComposing.length, -before),
+                            )
+                    }
+                }
+                deliverImeDelete(before, after)
+                return true
+            }
+
+            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+                deleteSurroundingText(beforeLength, afterLength)
+
+            override fun sendKeyEvent(event: android.view.KeyEvent): Boolean {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                    synchronized(imeLock) {
+                        when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DEL -> {
+                                if (!bufferedPhoneticComposing.isNullOrEmpty()) {
+                                    bufferedPhoneticComposing = null
+                                } else if (liveEchoedComposing.isNotEmpty()) {
+                                    val newEnd = Character.offsetByCodePoints(
+                                        liveEchoedComposing,
+                                        liveEchoedComposing.length,
+                                        -1,
+                                    )
+                                    liveEchoedComposing = liveEchoedComposing.substring(0, newEnd)
+                                }
+                            }
+                            android.view.KeyEvent.KEYCODE_ENTER,
+                            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+                            android.view.KeyEvent.KEYCODE_SPACE,
+                            android.view.KeyEvent.KEYCODE_TAB,
+                            android.view.KeyEvent.KEYCODE_ESCAPE,
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                liveEchoedComposing = ""
+                                bufferedPhoneticComposing = null
+                            }
+                        }
+                    }
+                }
+                return super.sendKeyEvent(event)
+            }
+
+            override fun performEditorAction(actionCode: Int): Boolean {
+                synchronized(imeLock) {
+                    liveEchoedComposing = ""
+                    bufferedPhoneticComposing = null
+                }
+                deliverImeEnter()
+                return true
+            }
         }
     }
 }

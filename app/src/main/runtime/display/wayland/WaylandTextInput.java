@@ -54,6 +54,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
     private boolean autoShown;         // we opened the keyboard ourselves
     private boolean userForced;        // the app's keyboard toggle opened it
     private View focusBefore;          // who had focus before we took it for the IME
+    private java.util.function.Consumer<String> fallbackTextDeliverer;
 
     public WaylandTextInput(Activity activity, SurfaceInputView view) {
         this.activity = activity;
@@ -66,10 +67,16 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         view.setFocusableInTouchMode(false);
     }
 
-    /** IME text mode: only once a program has both enabled text input AND placed a caret. Without
-     *  the caret (winewayland enables for every focused window) the keyboard stays in key mode, so
-     *  a game gets key events, not IME strings. */
-    boolean textMode() { return textActive && caretKnown; }
+    public boolean isTextActive() { return textActive; }
+
+    public void setFallbackTextDeliverer(java.util.function.Consumer<String> deliverer) {
+        this.fallbackTextDeliverer = deliverer;
+    }
+
+    /** IME text mode: active when a program has both enabled text input AND placed a caret, OR
+     *  whenever the user explicitly toggled the soft keyboard (even if the game turned off
+     *  zwp_text_input_v3, e.g. FF14's English indicator, so non-ASCII can fall back to paste). */
+    boolean textMode() { return userForced || (textActive && caretKnown); }
 
     public void start() { WaylandCompositor.setTextInputListener(this); }
 
@@ -79,8 +86,16 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
     public void onUserToggledKeyboard() {
         userForced = !userForced;
         autoShown = false;
-        if (userForced && textMode() && !view.hasFocus()) takeFocus();
-        else if (!userForced && !autoShown) giveFocusBack();
+        if (userForced && textMode()) {
+            if (!view.hasFocus()) takeFocus();
+            if (imm != null) {
+                imm.restartInput(view);
+                imm.showSoftInput(view, 0);
+            }
+        } else if (!userForced && !autoShown) {
+            giveFocusBack();
+            if (imm != null) imm.restartInput(view);
+        }
     }
 
     private boolean hardwareKeyboardPresent() {
@@ -111,6 +126,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
             textActive = enabled;
             caretKnown = enabled && w > 0 && h > 0;
             if (textMode() && !wasTextMode) {
+                resetComposingState();
                 if (!autoShown && !userForced && !hardwareKeyboardPresent()) {
                     takeFocus();
                     if (imm != null && imm.showSoftInput(view, 0)) autoShown = true;
@@ -120,6 +136,7 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
                 }
                 if (imm != null) imm.restartInput(view);
             } else if (!textMode() && wasTextMode) {
+                resetComposingState();
                 if (autoShown) {
                     if (imm != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
                     autoShown = false;
@@ -131,23 +148,115 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
         });
     }
 
+    private String liveEchoedComposing = "";
+    private String bufferedPhoneticComposing;
+
+    private void resetComposingState() {
+        liveEchoedComposing = "";
+        bufferedPhoneticComposing = null;
+    }
+
+    private void deliverToGuest(String text) {
+        if (text == null || text.isEmpty()) return;
+        if (textActive) {
+            WaylandCompositor.textInputCommit(text);
+        } else if (fallbackTextDeliverer != null) {
+            fallbackTextDeliverer.accept(text);
+        } else {
+            WaylandCompositor.textInputCommit(text);
+        }
+    }
+
+    private static boolean isPhoneticComposingChar(char ch) {
+        return (ch >= 0x3105 && ch <= 0x312F)
+                || (ch >= 0x31A0 && ch <= 0x31BF)
+                || ch == 0x02D9 || ch == 0x02CA || ch == 0x02C7 || ch == 0x02CB
+                || (ch >= 0x1100 && ch <= 0x11FF)
+                || (ch >= 0x3130 && ch <= 0x318F);
+    }
+
+    private static int firstPhoneticIndex(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (isPhoneticComposingChar(s.charAt(i))) return i;
+        }
+        return -1;
+    }
+
+    private static int commonPrefixLength(String a, String b) {
+        int max = Math.min(a.length(), b.length());
+        int i = 0;
+        while (i < max && a.charAt(i) == b.charAt(i)) i++;
+        if (i > 0 && i < a.length() && Character.isLowSurrogate(a.charAt(i))) i--;
+        return i;
+    }
+
+    private static int codePointCount(String s, int start, int end) {
+        return start >= end ? 0 : Character.codePointCount(s, start, end);
+    }
+
     /** What the IME types goes to the guest as text; keys it sends go the wl_keyboard way. */
     final class GuestInputConnection extends BaseInputConnection {
-        private String composing;
+        GuestInputConnection(View target) {
+            super(target, true);
+            resetComposingState();
+        }
 
-        GuestInputConnection(View target) { super(target, true); }
+        private void applyLiveDiff(String prev, String next) {
+            int common = commonPrefixLength(prev, next);
+            int deleteCount = codePointCount(prev, common, prev.length());
+            String toAppend = next.substring(common);
+            if (deleteCount > 0) {
+                WaylandCompositor.textInputDelete(deleteCount, 0);
+            }
+            if (!toAppend.isEmpty()) {
+                deliverToGuest(toAppend);
+            }
+        }
 
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
-            composing = null;
-            WaylandCompositor.textInputCommit(text == null ? "" : text.toString());
+            String str = text == null ? "" : text.toString();
+            bufferedPhoneticComposing = null;
+            if (!liveEchoedComposing.isEmpty()) {
+                String prev = liveEchoedComposing;
+                liveEchoedComposing = "";
+                if (str.isEmpty()) {
+                    WaylandCompositor.textInputDelete(codePointCount(prev, 0, prev.length()), 0);
+                } else {
+                    applyLiveDiff(prev, str);
+                }
+            } else if (!str.isEmpty()) {
+                deliverToGuest(str);
+            } else if (textActive) {
+                WaylandCompositor.textInputPreedit("", 0);
+            }
             return true;
         }
 
         @Override
         public boolean setComposingText(CharSequence text, int newCursorPosition) {
-            composing = text == null ? "" : text.toString();
-            WaylandCompositor.textInputPreedit(composing, -1);
+            String str = text == null ? "" : text.toString();
+            if (str.isEmpty()) {
+                if (bufferedPhoneticComposing != null) {
+                    bufferedPhoneticComposing = null;
+                    if (textActive) WaylandCompositor.textInputPreedit("", 0);
+                }
+                if (!liveEchoedComposing.isEmpty()) {
+                    int deleteCount = codePointCount(liveEchoedComposing, 0, liveEchoedComposing.length());
+                    liveEchoedComposing = "";
+                    WaylandCompositor.textInputDelete(deleteCount, 0);
+                }
+                return true;
+            }
+            int phoneticAt = firstPhoneticIndex(str);
+            String stablePrefix = phoneticAt < 0 ? str : str.substring(0, phoneticAt);
+            String phoneticTail = phoneticAt < 0 ? null : str.substring(phoneticAt);
+            applyLiveDiff(liveEchoedComposing, stablePrefix);
+            liveEchoedComposing = stablePrefix;
+            bufferedPhoneticComposing = phoneticTail;
+            if (textActive) {
+                WaylandCompositor.textInputPreedit(phoneticTail != null ? phoneticTail : "", -1);
+            }
             return true;
         }
 
@@ -156,16 +265,32 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean finishComposingText() {
-            if (composing != null && !composing.isEmpty()) WaylandCompositor.textInputCommit(composing);
-            else if (composing != null) WaylandCompositor.textInputPreedit("", 0);
-            composing = null;
+            // Non-phonetic composing text was already live-echoed; clear any unfinished phonetic tail.
+            liveEchoedComposing = "";
+            boolean hadPhonetic = bufferedPhoneticComposing != null;
+            bufferedPhoneticComposing = null;
+            if (hadPhonetic && textActive) {
+                WaylandCompositor.textInputPreedit("", 0);
+            }
             return true;
         }
 
         @Override
         public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-            composing = null;
-            WaylandCompositor.textInputDelete(beforeLength, afterLength);
+            bufferedPhoneticComposing = null;
+            int before = Math.max(0, Math.min(beforeLength, 64));
+            int after = Math.max(0, Math.min(afterLength, 64));
+            if (before > 0 && !liveEchoedComposing.isEmpty()) {
+                int cpTotal = codePointCount(liveEchoedComposing, 0, liveEchoedComposing.length());
+                liveEchoedComposing =
+                        before >= cpTotal
+                                ? ""
+                                : liveEchoedComposing.substring(
+                                        0,
+                                        Character.offsetByCodePoints(
+                                                liveEchoedComposing, liveEchoedComposing.length(), -before));
+            }
+            WaylandCompositor.textInputDelete(before, after);
             return true;
         }
 
@@ -176,11 +301,34 @@ public final class WaylandTextInput implements WaylandCompositor.TextInputListen
 
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
+            if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+                int code = event.getKeyCode();
+                if (code == KeyEvent.KEYCODE_DEL) {
+                    if (bufferedPhoneticComposing != null && !bufferedPhoneticComposing.isEmpty()) {
+                        bufferedPhoneticComposing = null;
+                    } else if (!liveEchoedComposing.isEmpty()) {
+                        int newEnd = Character.offsetByCodePoints(
+                                liveEchoedComposing, liveEchoedComposing.length(), -1);
+                        liveEchoedComposing = liveEchoedComposing.substring(0, newEnd);
+                    }
+                } else if (code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+                        || code == KeyEvent.KEYCODE_SPACE
+                        || code == KeyEvent.KEYCODE_TAB
+                        || code == KeyEvent.KEYCODE_ESCAPE
+                        || code == KeyEvent.KEYCODE_DPAD_LEFT
+                        || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                        || code == KeyEvent.KEYCODE_DPAD_UP
+                        || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    resetComposingState();
+                }
+            }
             return activity.dispatchKeyEvent(event);
         }
 
         @Override
         public boolean performEditorAction(int actionCode) {
+            resetComposingState();
             long t = System.currentTimeMillis();
             activity.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0));
             activity.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));

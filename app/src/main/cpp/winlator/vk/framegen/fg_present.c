@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "fg_present.h"
 
 #include <android/hardware_buffer.h>
@@ -31,7 +32,7 @@
 #define FG_MAX_GENERATIONS VKR_LSFG_MAX_GENERATIONS
 #endif
 
-#define FG_MAX_TARGETS (FG_FRAMES_IN_FLIGHT + FG_MAX_GENERATIONS)
+#define FG_MAX_TARGETS (FG_FRAMES_IN_FLIGHT + FG_FRAMES_IN_FLIGHT * FG_MAX_GENERATIONS)
 #define FG_MAX_SWAPCHAIN_IMAGES 8u
 #define FG_READER_IMAGES 4
 #define FG_IMPORT_CACHE 8u
@@ -103,6 +104,9 @@ struct FgPresenter {
     VkrDis* dis;
     uint32_t active_engine;
     char* cache_path;
+    bool ext_sync2;
+    bool ext_f16;
+    bool ext_cubic;
 
     pthread_t thread;
     pthread_mutex_t lock;
@@ -283,7 +287,7 @@ static bool fg_create_device(FgPresenter* fg) {
         VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME,
         VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME,
     };
-    const char* enable[8];
+    const char* enable[12];
     uint32_t enable_n = 0;
     for (uint32_t i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
         if (!fg_has_extension(exts, count, required[i])) {
@@ -299,11 +303,41 @@ static bool fg_create_device(FgPresenter* fg) {
     if (fg_has_extension(exts, count, VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME)) {
         enable[enable_n++] = VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME;
     }
+    bool enable_cubic = false;
+#ifdef VK_EXT_FILTER_CUBIC_EXTENSION_NAME
+    if (fg_has_extension(exts, count, VK_EXT_FILTER_CUBIC_EXTENSION_NAME)) {
+        enable[enable_n++] = VK_EXT_FILTER_CUBIC_EXTENSION_NAME;
+        enable_cubic = true;
+    }
+#endif
+    const char* xr_low_prio_env = getenv("WINNATIVE_XR_LOW_GPU_PRIORITY");
+    bool enable_low_prio = false;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    if (xr_low_prio_env && xr_low_prio_env[0] == '1' &&
+        fg_has_extension(exts, count, VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME)) {
+        enable[enable_n++] = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+        enable_low_prio = true;
+    }
+#endif
     free(exts);
 
+    VkPhysicalDeviceProperties pd_props;
+    memset(&pd_props, 0, sizeof(pd_props));
+    vkGetPhysicalDeviceProperties(fg->physical_device, &pd_props);
+
+    VkPhysicalDeviceVulkan13Features v13_query = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+    };
+    VkPhysicalDeviceShaderFloat16Int8Features f16_query = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
+    };
+    if (pd_props.apiVersion >= VK_API_VERSION_1_3) {
+        f16_query.pNext = &v13_query;
+    }
     VkPhysicalDeviceVulkanMemoryModelFeatures memory_model = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
     };
+    memory_model.pNext = &f16_query;
     VkPhysicalDeviceFeatures2 features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.pNext = &memory_model;
     vkGetPhysicalDeviceFeatures2(fg->physical_device, &features);
@@ -317,21 +351,57 @@ static bool fg_create_device(FgPresenter* fg) {
     VkPhysicalDeviceFeatures enabled = {0};
     enabled.shaderStorageImageWriteWithoutFormat = VK_TRUE;
     enabled.shaderStorageImageExtendedFormats = VK_TRUE;
+    if (features.features.robustBufferAccess) {
+        enabled.robustBufferAccess = VK_TRUE;
+    }
 
+    VkPhysicalDeviceVulkan13Features enable_v13 = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+    };
+    VkPhysicalDeviceShaderFloat16Int8Features enable_f16 = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES
+    };
     VkPhysicalDeviceVulkanMemoryModelFeatures enable_memory_model = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
     };
     enable_memory_model.vulkanMemoryModel = VK_TRUE;
     enable_memory_model.vulkanMemoryModelDeviceScope = memory_model.vulkanMemoryModelDeviceScope;
+    void* tail = NULL;
+    bool has_f16 = false;
+    bool has_sync2 = false;
+    if (f16_query.shaderFloat16) {
+        enable_f16.shaderFloat16 = VK_TRUE;
+        enable_f16.pNext = tail;
+        tail = &enable_f16;
+        has_f16 = true;
+    }
+    enable_memory_model.pNext = tail;
+    void* dev_pnext = &enable_memory_model;
+    if (pd_props.apiVersion >= VK_API_VERSION_1_3 && v13_query.synchronization2 == VK_TRUE) {
+        enable_v13.synchronization2 = VK_TRUE;
+        enable_v13.pNext = dev_pnext;
+        dev_pnext = &enable_v13;
+        has_sync2 = true;
+    }
 
     float priority = 1.0f;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = fg->queue_family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    VkDeviceQueueGlobalPriorityCreateInfoEXT global_prio = {
+        VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        NULL,
+        VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT
+    };
+    if (enable_low_prio) {
+        qci.pNext = &global_prio;
+    }
+#endif
 
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dci.pNext = &enable_memory_model;
+    dci.pNext = dev_pnext;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = enable_n;
@@ -339,10 +409,23 @@ static bool fg_create_device(FgPresenter* fg) {
     dci.pEnabledFeatures = &enabled;
 
     VkResult res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
+    if (res != VK_SUCCESS && qci.pNext != NULL) {
+        qci.pNext = NULL;
+        res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
+    }
+    if (res != VK_SUCCESS && has_sync2) {
+        has_sync2 = false;
+        dci.pNext = &enable_memory_model;
+        res = vkCreateDevice(fg->physical_device, &dci, NULL, &fg->device);
+    }
     if (res != VK_SUCCESS) {
         FG_LOGE("vkCreateDevice -> %d", res);
         return false;
     }
+    fg->ext_sync2 = has_sync2;
+    fg->ext_f16 = has_f16;
+    fg->ext_cubic = enable_cubic;
+    vkd_set_device_features(fg->ext_sync2, fg->ext_f16, fg->ext_cubic, true);
     vkGetDeviceQueue(fg->device, fg->queue_family, 0, &fg->queue);
 
     fg->get_ahb_props = (PFN_vkGetAndroidHardwareBufferPropertiesANDROID)vkGetDeviceProcAddr(
@@ -370,7 +453,7 @@ static void fg_destroy_swapchain(FgPresenter* fg) {
 }
 
 static uint32_t fg_wanted_images(const FgPresenter* fg) {
-    uint32_t generations = fg->target_rate != 0 ? FG_MAX_GENERATIONS
+    uint32_t generations = fg->target_rate != 0 ? 2u
                                                 : (fg->multiplier > 1 ? fg->multiplier - 1 : 1);
     if (generations > FG_MAX_GENERATIONS) generations = FG_MAX_GENERATIONS;
     return (generations + 1) * 2;
@@ -887,7 +970,8 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     }
 
     for (uint32_t g = 0; g < gen_count; g++) {
-        FgTarget* generated = &fg->targets[FG_FRAMES_IN_FLIGHT + g];
+        const uint32_t gt_idx = FG_FRAMES_IN_FLIGHT + fg->frame_index * FG_MAX_GENERATIONS + g;
+        FgTarget* generated = &fg->targets[gt_idx];
         if (fg->active_engine == FG_ENGINE_DIS) {
             // DIS blits its interpolated frame into whatever target it is given, so it goes
             // straight into the swapchain image, without a generated target and second blit.
@@ -899,7 +983,7 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, 0);
             continue;
         }
-        vkr_lsfg_generate_into(fg->lsfg, f->cmd, g, FG_FRAMES_IN_FLIGHT + g, generated->image,
+        vkr_lsfg_generate_into(fg->lsfg, f->cmd, g, gt_idx, generated->image,
                                generated->view, fg->extent.width, fg->extent.height);
         fg_barrier(f->cmd, fg->swapchain_images[gen_index[g]], VK_IMAGE_LAYOUT_UNDEFINED,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
@@ -953,9 +1037,14 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     si.signalSemaphoreCount = signal_count;
     si.pSignalSemaphores = signal;
 
-    if (vkQueueSubmit(fg->queue, 1, &si, f->fence) != VK_SUCCESS) {
-        FG_LOGE("vkQueueSubmit failed; dropping this frame");
-        vkDeviceWaitIdle(fg->device);
+    VkResult sr = vkQueueSubmit(fg->queue, 1, &si, f->fence);
+    if (sr != VK_SUCCESS) {
+        FG_LOGE("vkQueueSubmit failed (%d); dropping this frame", (int)sr);
+        if (sr == VK_ERROR_DEVICE_LOST) {
+            fg->running = false;
+        } else {
+            vkDeviceWaitIdle(fg->device);
+        }
         AImage_delete(image);
         return;
     }
@@ -1074,6 +1163,7 @@ static void fg_track_arrivals(FgPresenter* fg) {
 
 static void* fg_thread(void* arg) {
     FgPresenter* fg = (FgPresenter*)arg;
+    pthread_setname_np(pthread_self(), "FrameGenPresent");
 
     while (true) {
         pthread_mutex_lock(&fg->lock);
@@ -1086,6 +1176,7 @@ static void* fg_thread(void* arg) {
         if (!running) break;
 
         if (!vkd_bind(fg->vulkan_handle, fg->instance)) break;
+        vkd_set_device_features(fg->ext_sync2, fg->ext_f16, fg->ext_cubic, true);
         fg_apply_config(fg);
 
         while (true) {
@@ -1118,7 +1209,17 @@ static void* fg_thread(void* arg) {
 
             FgFrame* f = &fg->frames[fg->frame_index];
             if (f->submitted) {
-                vkWaitForFences(fg->device, 1, &f->fence, VK_TRUE, UINT64_MAX);
+                VkResult fw = vkWaitForFences(fg->device, 1, &f->fence, VK_TRUE, 1000000000ULL);
+                if (fw == VK_ERROR_DEVICE_LOST) {
+                    FG_LOGE("vkWaitForFences returned VK_ERROR_DEVICE_LOST; stopping presenter");
+                    AImage_delete(image);
+                    fg->running = false;
+                    break;
+                } else if (fw == VK_TIMEOUT) {
+                    FG_LOGW("vkWaitForFences timed out after 1s; dropping frame");
+                    AImage_delete(image);
+                    continue;
+                }
             }
             if (f->held) {
                 AImage_delete(f->held);

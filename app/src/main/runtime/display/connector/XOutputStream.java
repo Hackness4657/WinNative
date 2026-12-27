@@ -12,6 +12,7 @@ public class XOutputStream {
   public ByteBuffer buffer;
   public final ClientSocket clientSocket;
   private final ReentrantLock lock = new ReentrantLock();
+  private volatile boolean released = false;
   private int ancillaryFd = -1;
 
   public XOutputStream(int initialCapacity) {
@@ -23,8 +24,12 @@ public class XOutputStream {
     buffer = ByteBuffer.allocateDirect(initialCapacity);
   }
 
+  public boolean isReleased() {
+    return released || buffer == null;
+  }
+
   public void setByteOrder(ByteOrder byteOrder) {
-    buffer.order(byteOrder);
+    if (buffer != null) buffer.order(byteOrder);
   }
 
   public void setAncillaryFd(int ancillaryFd) {
@@ -32,21 +37,25 @@ public class XOutputStream {
   }
 
   public void writeByte(byte value) {
+    if (released || buffer == null) return;
     ensureSpaceIsAvailable(1);
     buffer.put(value);
   }
 
   public void writeShort(short value) {
+    if (released || buffer == null) return;
     ensureSpaceIsAvailable(2);
     buffer.putShort(value);
   }
 
   public void writeInt(int value) {
+    if (released || buffer == null) return;
     ensureSpaceIsAvailable(4);
     buffer.putInt(value);
   }
 
   public void writeLong(long value) {
+    if (released || buffer == null) return;
     ensureSpaceIsAvailable(8);
     buffer.putLong(value);
   }
@@ -57,6 +66,7 @@ public class XOutputStream {
   }
 
   public void writeString8(String str) {
+    if (released || buffer == null) return;
     byte[] bytes = str.getBytes(XServer.LATIN1_CHARSET);
     int length = -bytes.length & 3;
     ensureSpaceIsAvailable(bytes.length + length);
@@ -69,20 +79,26 @@ public class XOutputStream {
   }
 
   public void write(byte[] data, int offset, int length) {
+    if (released || buffer == null) return;
     ensureSpaceIsAvailable(length);
     buffer.put(data, offset, length);
   }
 
   public void write(ByteBuffer data) {
+    if (released || buffer == null) return;
     ensureSpaceIsAvailable(data.remaining());
     buffer.put(data);
   }
 
   public void writePad(int length) {
+    if (released || buffer == null) return;
     write(ZERO, 0, length);
   }
 
   private void flush() throws IOException {
+    if (released || buffer == null) {
+      throw new IOException("XOutputStream already released.");
+    }
     if (buffer.position() != 0) {
       buffer.flip();
 
@@ -125,8 +141,16 @@ public class XOutputStream {
   }
 
   public void release() {
-    XInputStream.freeDirectBuffer(buffer);
-    buffer = null;
+    released = true;
+    lock.lock();
+    try {
+      if (buffer != null) {
+        XInputStream.freeDirectBuffer(buffer);
+        buffer = null;
+      }
+    } finally {
+      lock.unlock();
+    }
   }
 
   public void writeSuccessReply(int sequenceNumber, int replyLength) throws IOException {

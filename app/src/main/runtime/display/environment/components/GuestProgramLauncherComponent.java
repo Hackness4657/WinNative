@@ -63,6 +63,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
   // The session runs through winewayland.drv into the embedded compositor instead of the X server.
   private boolean waylandMode = false;
+  private com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.EffectivePolicy
+      controllerVisibilityPolicy =
+          com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.EffectivePolicy
+              .unrestricted();
 
   public void setWaylandMode(boolean waylandMode) {
     this.waylandMode = waylandMode;
@@ -70,6 +74,15 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
   public boolean isWaylandMode() {
     return waylandMode;
+  }
+
+  public void setControllerVisibilityPolicy(
+      com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.EffectivePolicy policy) {
+    this.controllerVisibilityPolicy =
+        policy != null
+            ? policy
+            : com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy.EffectivePolicy
+                .unrestricted();
   }
 
   private static final String GUEST_WAYLAND_LIB_DIR = "wayland-x86_64";
@@ -968,12 +981,25 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     File byIdDir = new File(devInputDir, "by-id");
     if (!byIdDir.exists()) byIdDir.mkdirs();
 
-    int numControllers = getConfiguredControllerCount();
+    // Always clean stale udev/by-id entries first so Proton 11's winebus.sys never sees hidden slots.
+    GamepadIdentityStore.cleanupStaleSlots(udevDataDir, devInputDir);
 
-    for (int slot = 0; slot < numControllers; slot++) {
+    int configuredCount = getConfiguredControllerCount();
+    int maxSlots = controllerVisibilityPolicy.getMaxVisibleSlots(configuredCount);
+    boolean precreateEmpty = controllerVisibilityPolicy.shouldPrecreateEmptySlots();
+
+    for (int slot = 0; slot < 4; slot++) {
+      File eventNode = new File(devInputDir, "event" + slot);
+      boolean allowSlot = slot < maxSlots && (precreateEmpty || eventNode.exists());
+      if (!allowSlot) {
+        if (eventNode.exists()) {
+          eventNode.delete();
+        }
+        continue;
+      }
+
       GamepadIdentityStore.configureSlot(slot, udevDataDir);
 
-      File eventNode = new File(devInputDir, "event" + slot);
       if (!eventNode.exists()) {
         try {
           eventNode.createNewFile();

@@ -29,6 +29,7 @@ typedef struct VkDispatch {
     PFN_vkDestroyInstance DestroyInstance;
     PFN_vkEnumeratePhysicalDevices EnumeratePhysicalDevices;
     PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties;
+    PFN_vkGetPhysicalDeviceProperties2 GetPhysicalDeviceProperties2;
     PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties;
     PFN_vkGetPhysicalDeviceFeatures2 GetPhysicalDeviceFeatures2;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
@@ -94,6 +95,10 @@ typedef struct VkDispatch {
     // Pipeline
     PFN_vkCreatePipelineLayout CreatePipelineLayout;
     PFN_vkDestroyPipelineLayout DestroyPipelineLayout;
+    PFN_vkCreatePipelineCache CreatePipelineCache;
+    PFN_vkDestroyPipelineCache DestroyPipelineCache;
+    PFN_vkGetPipelineCacheData GetPipelineCacheData;
+    PFN_vkMergePipelineCaches MergePipelineCaches;
     PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
     PFN_vkCreateComputePipelines CreateComputePipelines;
     PFN_vkDestroyPipeline DestroyPipeline;
@@ -136,6 +141,7 @@ typedef struct VkDispatch {
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
     PFN_vkCmdBlitImage CmdBlitImage;
     PFN_vkCmdCopyImage CmdCopyImage;
+    PFN_vkCmdClearColorImage CmdClearColorImage;
     PFN_vkCmdDispatch CmdDispatch;
 
     // Queue
@@ -166,6 +172,13 @@ bool vkd_bind(void* libvulkan_handle, VkInstance instance);
 // For callers that already hold the driver's vkGetInstanceProcAddr rather than a dlopen handle
 // (the Wayland compositor resolves Turnip through adrenotools).
 bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
+
+VkInstance vkd_instance(void);
+void vkd_set_device_features(bool sync2, bool f16, bool cubic, bool ext_storage_fmt);
+bool vkd_sync2_enabled(void);
+bool vkd_f16_enabled(void);
+bool vkd_cubic_enabled(void);
+bool vkd_ext_storage_fmt_enabled(void);
 
 #ifdef __cplusplus
 }
@@ -239,7 +252,12 @@ bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
 
 #define vkCreatePipelineLayout vkd.CreatePipelineLayout
 #define vkDestroyPipelineLayout vkd.DestroyPipelineLayout
+#define vkCreatePipelineCache vkd.CreatePipelineCache
+#define vkDestroyPipelineCache vkd.DestroyPipelineCache
+#define vkGetPipelineCacheData vkd.GetPipelineCacheData
+#define vkMergePipelineCaches vkd.MergePipelineCaches
 #define vkCreateGraphicsPipelines vkd.CreateGraphicsPipelines
+#define vkCreateComputePipelines vkd.CreateComputePipelines
 #define vkDestroyPipeline vkd.DestroyPipeline
 #define vkCreateShaderModule vkd.CreateShaderModule
 #define vkDestroyShaderModule vkd.DestroyShaderModule
@@ -276,6 +294,9 @@ bool vkd_bind_proc(PFN_vkGetInstanceProcAddr gipa, VkInstance instance);
 #define vkCmdPipelineBarrier vkd.CmdPipelineBarrier
 #define vkCmdCopyBufferToImage vkd.CmdCopyBufferToImage
 #define vkCmdBlitImage vkd.CmdBlitImage
+#define vkCmdCopyImage vkd.CmdCopyImage
+#define vkCmdClearColorImage vkd.CmdClearColorImage
+#define vkCmdDispatch vkd.CmdDispatch
 
 #define vkQueueSubmit vkd.QueueSubmit
 #define vkQueueWaitIdle vkd.QueueWaitIdle

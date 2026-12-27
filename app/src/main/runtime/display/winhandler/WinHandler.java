@@ -21,6 +21,7 @@ import com.winlator.cmod.runtime.display.xserver.Pointer;
 import com.winlator.cmod.runtime.display.xserver.XKeycode;
 import com.winlator.cmod.runtime.display.xserver.XServer;
 import com.winlator.cmod.runtime.input.controls.ControllerManager;
+import com.winlator.cmod.runtime.input.controls.ControllerVisibilityPolicy;
 import com.winlator.cmod.runtime.input.controls.Binding;
 import com.winlator.cmod.runtime.input.controls.ControlsProfile;
 import com.winlator.cmod.runtime.input.controls.ExternalController;
@@ -106,12 +107,18 @@ public class WinHandler {
   private FakeInputWriter[] writers = new FakeInputWriter[MAX_CONTROLLERS];
   // ConcurrentHashMap: input thread mutates while the vibration thread iterates (avoid CME).
   private Map<Integer, Integer> deviceToSlot = new java.util.concurrent.ConcurrentHashMap<>();
-  private Map<String, Integer> descriptorToSlot = new HashMap<>(); // physical device → slot
+  private Map<String, Integer> descriptorToSlot =
+      new java.util.concurrent.ConcurrentHashMap<>(); // active physical device → slot
+  private final Map<String, Integer> stickyDescriptorToSlot =
+      new java.util.concurrent.ConcurrentHashMap<>(); // session sticky device → slot
+  private final Map<Integer, String> slotReservedByDescriptor =
+      new java.util.concurrent.ConcurrentHashMap<>(); // slot → reserved device
   private final Map<Integer, ExternalController> sdlPads =
       new java.util.concurrent.ConcurrentHashMap<>();
   private volatile SteamControllerBackend sdlBackend;
-  private Map<Integer, String> deviceToDescriptor = new HashMap<>(); // deviceId → descriptor
-  private Set<Integer> usedSlots = new HashSet();
+  private Map<Integer, String> deviceToDescriptor =
+      new java.util.concurrent.ConcurrentHashMap<>(); // deviceId → descriptor
+  private Set<Integer> usedSlots = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private boolean xinputDisabledInitialized = false;
   private LocalServerSocket vibrationServer;
   private volatile boolean vibrationRunning = false;
@@ -202,24 +209,90 @@ public class WinHandler {
     this.gamepadRumbleManager.setMode(this.gcmRumbleMode);
   }
 
+  private volatile ControllerVisibilityPolicy.EffectivePolicy controllerVisibilityPolicy =
+      ControllerVisibilityPolicy.EffectivePolicy.unrestricted();
+
+  public void setControllerVisibilityPolicy(ControllerVisibilityPolicy.EffectivePolicy policy) {
+    this.controllerVisibilityPolicy =
+        policy != null ? policy : ControllerVisibilityPolicy.EffectivePolicy.unrestricted();
+    if (this.currentController != null
+        && !isPhysicalDeviceAllowed(this.currentController.getDeviceId())) {
+      this.currentController = null;
+    }
+    this.stickyDescriptorToSlot.clear();
+    this.slotReservedByDescriptor.clear();
+    for (Integer deviceId : new ArrayList<>(this.deviceToSlot.keySet())) {
+      if (deviceId == null) continue;
+      boolean allowed =
+          deviceId == OSC_DEVICE_ID
+              ? isVirtualGamepadAllowed()
+              : isPhysicalDeviceAllowed(deviceId);
+      if (!allowed) {
+        releaseSlot(deviceId, true);
+      } else if (deviceId != OSC_DEVICE_ID) {
+        String desc = this.deviceToDescriptor.get(deviceId);
+        Integer slot = this.deviceToSlot.get(deviceId);
+        if (desc != null && slot != null) {
+          this.stickyDescriptorToSlot.put(desc, slot);
+          this.slotReservedByDescriptor.put(slot, desc);
+        }
+      }
+    }
+  }
+
+  public ControllerVisibilityPolicy.EffectivePolicy getControllerVisibilityPolicy() {
+    return this.controllerVisibilityPolicy;
+  }
+
+  public boolean isVirtualGamepadAllowed() {
+    return this.controllerVisibilityPolicy.isVirtualGamepadAllowed();
+  }
+
+  public boolean isPhysicalDeviceAllowed(int deviceId) {
+    if (deviceId == OSC_DEVICE_ID) {
+      return isVirtualGamepadAllowed();
+    }
+    ExternalController sdlPad = this.sdlPads.get(deviceId);
+    if (sdlPad != null) {
+      return this.controllerVisibilityPolicy.isSdlPadAllowed(sdlPad);
+    }
+    android.view.InputDevice device = android.view.InputDevice.getDevice(deviceId);
+    return this.controllerVisibilityPolicy.isPhysicalDeviceAllowed(device);
+  }
+
+  public boolean isSlotAssigned(int slot) {
+    return this.usedSlots.contains(slot);
+  }
+
   public int preAssignConnectedControllers() {
     if (this.fakeInputBasePath == null || this.fakeInputBasePath.isEmpty()) {
       Log.w(TAG, "Skipping pre-assignment: fake input path is not set yet.");
       return 0;
     }
 
+    int maxSlots = this.controllerVisibilityPolicy.getMaxVisibleSlots(MAX_CONTROLLERS);
     int assignedCount = 0;
-    for (int deviceId : getConnectedGamepadDeviceIds()) {
-      if (this.usedSlots.size() >= MAX_CONTROLLERS) {
-        break;
-      }
-      if (assignConnectedDeviceIfPossible(deviceId, "startup-scan")) {
-        assignedCount++;
+    if (maxSlots > 0) {
+      for (int deviceId : getConnectedGamepadDeviceIds()) {
+        if (this.usedSlots.size() >= maxSlots) {
+          break;
+        }
+        if (assignConnectedDeviceIfPossible(deviceId, "startup-scan")) {
+          assignedCount++;
+        }
       }
     }
 
     GamepadIdentityStore.configurePreAssignedControllers(this.controllers, this.deviceToSlot);
-    Log.d(TAG, "Pre-assigned " + assignedCount + " controller(s) before Wine startup.");
+    Log.d(
+        TAG,
+        "Pre-assigned "
+            + assignedCount
+            + " controller(s) before Wine startup (policy="
+            + this.controllerVisibilityPolicy.mode
+            + ", hideVirtual="
+            + this.controllerVisibilityPolicy.hideVirtual
+            + ").");
     return assignedCount;
   }
 
@@ -259,12 +332,23 @@ public class WinHandler {
       return false;
     }
 
-    if (this.usedSlots.size() >= MAX_CONTROLLERS) {
+    int maxSlots = this.controllerVisibilityPolicy.getMaxVisibleSlots(MAX_CONTROLLERS);
+    if (maxSlots <= 0 || !isPhysicalDeviceAllowed(deviceId)) {
+      Log.d(TAG, "Ignoring device " + deviceId + " from " + source + ": hidden by visibility policy.");
+      return false;
+    }
+
+    if (this.usedSlots.size() >= maxSlots) {
       // Still allow a reconnecting / sub-device that will reuse an existing
-      // physical controller's slot instead of consuming a new one. Without this,
-      // a transient remove/add while all four slots are full would be dropped.
+      // physical controller's slot or reclaim its sticky slot (e.g. from virtual pad)
+      // instead of consuming a new slot.
       String descriptor = descriptorOf(deviceId);
-      if (descriptor == null || !this.descriptorToSlot.containsKey(descriptor)) {
+      Integer stickySlot = descriptor != null ? this.stickyDescriptorToSlot.get(descriptor) : null;
+      boolean canReclaimSticky =
+          stickySlot != null && stickySlot >= 0 && stickySlot < maxSlots && !isPhysicalSlotOccupied(stickySlot);
+      boolean canReuseActive = descriptor != null && this.descriptorToSlot.containsKey(descriptor);
+      boolean canDisplaceVirtual = this.deviceToSlot.containsKey(OSC_DEVICE_ID);
+      if (!canReuseActive && !canReclaimSticky && !canDisplaceVirtual) {
         Log.d(
             TAG,
             "Ignoring device " + deviceId + " from " + source + ": slot limit reached.");
@@ -708,6 +792,10 @@ public class WinHandler {
   }
 
   public void sendGamepadState() {
+    if (!isVirtualGamepadAllowed()) {
+      releaseSlot(OSC_DEVICE_ID);
+      return;
+    }
     setLastGamepadSource(GAMEPAD_SOURCE_VIRTUAL, null);
     maybeClearGyroTarget(GAMEPAD_SOURCE_VIRTUAL, null);
     writeVirtualGamepadState(shouldApplyGyroToTarget(GAMEPAD_SOURCE_VIRTUAL, null));
@@ -725,6 +813,10 @@ public class WinHandler {
   }
 
   public void representVirtualGamepad() {
+    if (!isVirtualGamepadAllowed()) {
+      releaseSlot(OSC_DEVICE_ID);
+      return;
+    }
     Integer slot = this.deviceToSlot.get(OSC_DEVICE_ID);
     if (slot == null || slot < 0 || slot >= MAX_CONTROLLERS) {
       LogManager.log(TAG, "No slot for virtual gamepad. Slot value: " + slot);
@@ -741,11 +833,13 @@ public class WinHandler {
     for (int i = 0; i < MAX_CONTROLLERS; i++) {
       if (this.writers[i] != null) this.writers[i].requestFullResend();
     }
-    if (this.lastGamepadSource == GAMEPAD_SOURCE_CONTROLLER && this.currentController != null) {
+    if (this.lastGamepadSource == GAMEPAD_SOURCE_CONTROLLER
+        && this.currentController != null
+        && isPhysicalDeviceAllowed(this.currentController.getDeviceId())) {
       writeControllerGamepadState(
           this.currentController,
           shouldApplyGyroToTarget(GAMEPAD_SOURCE_CONTROLLER, this.currentController));
-    } else {
+    } else if (isVirtualGamepadAllowed()) {
       writeVirtualGamepadState(shouldApplyGyroToTarget(GAMEPAD_SOURCE_VIRTUAL, null));
     }
     XServer xServer = activity.getXServer();
@@ -754,6 +848,9 @@ public class WinHandler {
   }
 
   public boolean canUseScreenTouchStick() {
+    if (!isVirtualGamepadAllowed()) {
+      return false;
+    }
     ControlsProfile profile = this.activity.getInputControlsView().getProfile();
     return profile != null && profile.isVirtualGamepad();
   }
@@ -780,10 +877,12 @@ public class WinHandler {
   }
 
   private void writeScreenTouchStickFrame() {
-    if (this.lastGamepadSource == GAMEPAD_SOURCE_CONTROLLER && this.currentController != null) {
+    if (this.lastGamepadSource == GAMEPAD_SOURCE_CONTROLLER
+        && this.currentController != null
+        && isPhysicalDeviceAllowed(this.currentController.getDeviceId())) {
       writeControllerGamepadState(
           this.currentController, shouldApplyGyroToTarget(GAMEPAD_SOURCE_CONTROLLER, this.currentController));
-    } else {
+    } else if (isVirtualGamepadAllowed()) {
       writeVirtualGamepadState(shouldApplyGyroToTarget(GAMEPAD_SOURCE_VIRTUAL, null), true);
     }
   }
@@ -799,6 +898,7 @@ public class WinHandler {
 
   // allowHiddenControls relaxes the on-screen-controls gate for gesture-driven gamepad output.
   public void injectGestureGamepad(Binding binding, boolean pressed) {
+    if (!isVirtualGamepadAllowed()) return;
     if (binding == null || !binding.isGamepad()) return;
     ControlsProfile profile = this.activity.getInputControlsView().getProfile();
     if (profile == null || !profile.isVirtualGamepad()) return;
@@ -810,6 +910,12 @@ public class WinHandler {
   }
 
   private void writeVirtualGamepadState(boolean applyGyroOverlay, boolean allowHiddenControls) {
+    if (!isVirtualGamepadAllowed()) {
+      if (this.deviceToSlot.containsKey(OSC_DEVICE_ID)) {
+        releaseSlot(OSC_DEVICE_ID);
+      }
+      return;
+    }
     ControlsProfile profile = this.activity.getInputControlsView().getProfile();
     boolean useVirtualGamepad =
         profile != null
@@ -842,6 +948,7 @@ public class WinHandler {
 
   /** A guide press released before the hold opens the menu: the guest gets a tap (Steam opens its menu). */
   public void tapGuide(int deviceId) {
+    if (!isPhysicalDeviceAllowed(deviceId)) return;
     if (Looper.myLooper() != Looper.getMainLooper()) {
       this.inputHandler.post(() -> tapGuide(deviceId));
       return;
@@ -870,9 +977,10 @@ public class WinHandler {
   }
 
   public void sendGamepadState(ExternalController controller) {
-    if (controller != null) {
-      this.currentController = controller;
+    if (controller == null || !isPhysicalDeviceAllowed(controller.getDeviceId())) {
+      return;
     }
+    this.currentController = controller;
     setLastGamepadSource(GAMEPAD_SOURCE_CONTROLLER, controller);
     maybeClearGyroTarget(GAMEPAD_SOURCE_CONTROLLER, controller);
     writeControllerGamepadState(
@@ -995,8 +1103,48 @@ public class WinHandler {
     return -1;
   }
 
+  private int findPreferredPhysicalSlot(String descriptor, int maxSlots) {
+    int limit = Math.min(maxSlots, MAX_CONTROLLERS);
+    if (limit <= 0) {
+      return -1;
+    }
+    // 1. If this physical controller previously owned a slot in this session (e.g. P1 waking
+    //    from sleep), reclaim that exact slot if it is not physically occupied.
+    if (descriptor != null) {
+      Integer stickySlot = this.stickyDescriptorToSlot.get(descriptor);
+      if (stickySlot != null && stickySlot >= 0 && stickySlot < limit && !isPhysicalSlotOccupied(stickySlot)) {
+        return stickySlot;
+      }
+    }
+    // 2. Otherwise prefer a free slot that is NOT reserved by a sleeping physical controller so
+    //    newly connected controllers do not steal a sleeping P1's slot.
+    for (int slot = 0; slot < limit; slot++) {
+      if (!isPhysicalSlotOccupied(slot)) {
+        String reservedOwner = this.slotReservedByDescriptor.get(slot);
+        if (reservedOwner == null || reservedOwner.equals(descriptor)) {
+          return slot;
+        }
+      }
+    }
+    // 3. Fallback: all unreserved slots are taken, reuse the lowest unoccupied slot.
+    for (int slot = 0; slot < limit; slot++) {
+      if (!isPhysicalSlotOccupied(slot)) {
+        return slot;
+      }
+    }
+    return -1;
+  }
+
   private int findPreferredVirtualSlot(Integer currentSlot) {
     int minSlot = getHighestPhysicalSlot() + 1;
+    // First pass: prefer a slot not reserved by a sleeping physical controller.
+    for (int slot = minSlot; slot < MAX_CONTROLLERS; slot++) {
+      if (((currentSlot != null && currentSlot == slot) || !this.usedSlots.contains(slot))
+          && !this.slotReservedByDescriptor.containsKey(slot)) {
+        return slot;
+      }
+    }
+    // Second pass: fall back to any free slot >= minSlot.
     for (int slot = minSlot; slot < MAX_CONTROLLERS; slot++) {
       if ((currentSlot != null && currentSlot == slot) || !this.usedSlots.contains(slot)) {
         return slot;
@@ -1009,13 +1157,37 @@ public class WinHandler {
     this.usedSlots.add(slot);
     this.deviceToSlot.put(deviceId, slot);
     if (descriptor != null) {
+      Integer previousSlot = this.stickyDescriptorToSlot.put(descriptor, slot);
+      if (previousSlot != null && previousSlot != slot) {
+        if (descriptor.equals(this.slotReservedByDescriptor.get(previousSlot))) {
+          this.slotReservedByDescriptor.remove(previousSlot);
+        }
+      }
+      String displacedDescriptor = this.slotReservedByDescriptor.put(slot, descriptor);
+      if (displacedDescriptor != null && !displacedDescriptor.equals(descriptor)) {
+        Integer displacedSlot = this.stickyDescriptorToSlot.get(displacedDescriptor);
+        if (displacedSlot != null && displacedSlot == slot) {
+          this.stickyDescriptorToSlot.remove(displacedDescriptor);
+        }
+      }
       this.descriptorToSlot.put(descriptor, slot);
       this.deviceToDescriptor.put(deviceId, descriptor);
     }
     ensureWriterForSlot(slot);
+    if (this.writers[slot] != null) {
+      this.writers[slot].requestFullResend();
+    }
     // Republish even when the writer already existed: the slot may have just changed
     // hands (virtual pad -> physical pad, or one pad for another).
     GamepadIdentityStore.refreshSlot(slot, getController(deviceId));
+  }
+
+  private boolean keepSlotAliveOnDisconnect(int deviceId) {
+    if (slotsOutliveDevices()) {
+      return true;
+    }
+    return deviceId != OSC_DEVICE_ID
+        && this.controllerVisibilityPolicy.shouldKeepSlotAliveOnDisconnect();
   }
 
   private boolean moveVirtualGamepadToSlot(int targetSlot, boolean releaseVacatedSlot) {
@@ -1097,6 +1269,19 @@ public class WinHandler {
   }
 
   private int assignSlot(int deviceId) {
+    if (deviceId == OSC_DEVICE_ID) {
+      if (!isVirtualGamepadAllowed()) {
+        return -1;
+      }
+    } else if (!isPhysicalDeviceAllowed(deviceId)) {
+      return -1;
+    }
+
+    int maxSlots = this.controllerVisibilityPolicy.getMaxVisibleSlots(MAX_CONTROLLERS);
+    if (maxSlots <= 0) {
+      return -1;
+    }
+
     if (deviceId != OSC_DEVICE_ID && !this.sdlPads.containsKey(deviceId)) {
       cancelPendingVirtualGamepadRebalance();
       android.view.InputDevice physicalDevice = android.view.InputDevice.getDevice(deviceId);
@@ -1150,7 +1335,7 @@ public class WinHandler {
 
     if (deviceId == OSC_DEVICE_ID) {
       int virtualSlot = findPreferredVirtualSlot(null);
-      if (virtualSlot >= 0) {
+      if (virtualSlot >= 0 && virtualSlot < maxSlots) {
         bindDeviceToSlot(deviceId, null, virtualSlot);
         Log.d(TAG, "Assigned virtual gamepad to slot " + virtualSlot + ".");
         return virtualSlot;
@@ -1159,8 +1344,8 @@ public class WinHandler {
       return -1;
     }
 
-    int preferredPhysicalSlot = findLowestAvailablePhysicalSlot();
-    if (preferredPhysicalSlot < 0) {
+    int preferredPhysicalSlot = findPreferredPhysicalSlot(descriptor, maxSlots);
+    if (preferredPhysicalSlot < 0 || preferredPhysicalSlot >= maxSlots) {
       Log.w(TAG, "No slots available for device " + deviceId);
       return -1;
     }
@@ -1168,7 +1353,7 @@ public class WinHandler {
     Integer virtualSlot = this.deviceToSlot.get(OSC_DEVICE_ID);
     if (virtualSlot != null && virtualSlot == preferredPhysicalSlot) {
       int relocatedVirtualSlot = findPreferredVirtualSlot(null);
-      moveVirtualGamepadToSlot(relocatedVirtualSlot, false);
+      moveVirtualGamepadToSlot(relocatedVirtualSlot < maxSlots ? relocatedVirtualSlot : -1, false);
     }
 
     bindDeviceToSlot(deviceId, descriptor, preferredPhysicalSlot);
@@ -1185,6 +1370,10 @@ public class WinHandler {
   }
 
   private void releaseSlot(int deviceId) {
+    releaseSlot(deviceId, false);
+  }
+
+  private void releaseSlot(int deviceId, boolean forceDestroy) {
     if (deviceId == OSC_DEVICE_ID) {
       cancelPendingVirtualGamepadRebalance();
     }
@@ -1210,8 +1399,10 @@ public class WinHandler {
         if (this.fallbackSlot == slot) {
           this.fallbackSlot = -1;
         }
-        if (this.writers[slot] != null && slotsOutliveDevices()) {
-          // Released to neutral and kept for the next pad; the guest would never find a new one.
+        boolean keepAlive = !forceDestroy && keepSlotAliveOnDisconnect(deviceId);
+        if (this.writers[slot] != null && keepAlive) {
+          // Released to neutral and kept open so games without hotplug recovery keep P1 bound
+          // seamlessly when the sleeping controller wakes back up.
           this.writers[slot].reset();
         } else if (this.writers[slot] != null) {
           // Remove the discovery node so winebus sees a disconnect; event bytes live in
@@ -1220,8 +1411,18 @@ public class WinHandler {
           this.writers[slot] = null;
         }
         this.usedSlots.remove(slot);
-        GamepadIdentityStore.refreshSlot(slot, null);
-        Log.d(TAG, "Device " + deviceId + " disconnected. Slot " + slot + " released.");
+        if (!keepAlive && !this.controllerVisibilityPolicy.shouldPrecreateEmptySlots()) {
+          GamepadIdentityStore.removeSlotMetadata(slot);
+        } else if (!keepAlive) {
+          GamepadIdentityStore.refreshSlot(slot, null);
+        }
+        Log.d(
+            TAG,
+            "Device "
+                + deviceId
+                + " disconnected. Slot "
+                + slot
+                + (keepAlive ? " reset and preserved for wake." : " released."));
       } else {
         Log.d(
             TAG,
@@ -1562,7 +1763,11 @@ public class WinHandler {
       return sdlPad.getId();
     }
     android.view.InputDevice device = android.view.InputDevice.getDevice(deviceId);
-    return device != null ? device.getDescriptor() : null;
+    if (device == null) {
+      return null;
+    }
+    String id = ExternalController.getPhysicalDeviceIdentifier(device);
+    return (id != null && !id.isEmpty()) ? id : null;
   }
 
   private boolean isShadowedBySdl(android.view.InputDevice device) {
@@ -1603,6 +1808,8 @@ public class WinHandler {
     GamepadIdentityStore.reset();
     this.deviceToSlot.clear();
     this.descriptorToSlot.clear();
+    this.stickyDescriptorToSlot.clear();
+    this.slotReservedByDescriptor.clear();
     this.deviceToDescriptor.clear();
     this.usedSlots.clear();
     this.controllers.clear();
@@ -1670,8 +1877,11 @@ public class WinHandler {
 
   public boolean onGenericMotionEvent(MotionEvent event) {
     if (!this.running) return false;
-    boolean handled = false;
     int deviceId = event.getDeviceId();
+    if (ExternalController.isGameController(event.getDevice()) && !isPhysicalDeviceAllowed(deviceId)) {
+      return true;
+    }
+    boolean handled = false;
     ExternalController controller = getController(deviceId);
     if (controller != null && (handled = controller.updateStateFromMotionEvent(event))) {
       this.currentController = controller;
@@ -1682,8 +1892,12 @@ public class WinHandler {
 
   public boolean onKeyEvent(KeyEvent event) {
     if (!this.running) return false;
-    boolean handled = false;
     int deviceId = event.getDeviceId();
+    if (ExternalController.isGameController(event.getDevice()) && !isPhysicalDeviceAllowed(deviceId)) {
+      // Allow Guide button to still reach the activity's hold-to-open-menu handler; consume other keys.
+      return event.getKeyCode() != KeyEvent.KEYCODE_BUTTON_MODE;
+    }
+    boolean handled = false;
     ExternalController controller = getController(deviceId);
     if (controller != null && event.getRepeatCount() > 0) {
       // A held button repeats. Its state is already set; passed on, a repeat would move Android's
@@ -1716,7 +1930,12 @@ public class WinHandler {
   }
 
   public void initializeController() {
-    currentController = getController(0);
+    ExternalController candidate = getController(0);
+    if (candidate != null && isPhysicalDeviceAllowed(candidate.getDeviceId())) {
+      currentController = candidate;
+    } else {
+      currentController = null;
+    }
   }
 
   private long steamGyroTimestamp;
@@ -2053,6 +2272,9 @@ public class WinHandler {
   private ExternalController getPreferredGyroController() {
     if (this.currentController != null) {
       int deviceId = this.currentController.getDeviceId();
+      if (!isPhysicalDeviceAllowed(deviceId)) {
+        return null;
+      }
       if (this.sdlPads.containsKey(deviceId)) {
         return this.currentController;
       }
@@ -2060,20 +2282,25 @@ public class WinHandler {
           ? this.currentController
           : null;
     }
-    
-    // Fallback: Use the first tracked controller that is still connected
+
+    // Fallback: Use the first tracked controller that is still connected and allowed
     if (!this.controllers.isEmpty()) {
-        for (ExternalController controller : this.controllers.values()) {
-            int deviceId = controller.getDeviceId();
-            if (deviceId >= 0 && android.view.InputDevice.getDevice(deviceId) != null) {
-                return controller;
-            }
+      for (ExternalController controller : this.controllers.values()) {
+        int deviceId = controller.getDeviceId();
+        if (deviceId >= 0
+            && isPhysicalDeviceAllowed(deviceId)
+            && android.view.InputDevice.getDevice(deviceId) != null) {
+          return controller;
         }
+      }
     }
     return null;
   }
 
   private boolean canUseVirtualGamepad() {
+    if (!isVirtualGamepadAllowed()) {
+      return false;
+    }
     ControlsProfile profile = this.activity.getInputControlsView().getProfile();
     return profile != null
         && profile.isVirtualGamepad()

@@ -381,6 +381,343 @@ public class XServer {
     sinkKey(xKeycode, false);
   }
 
+  private static final int UNICODE_KEYCODE_START = 140;
+  private static final int UNICODE_KEYCODE_POOL_SIZE = 96;
+  private static final int UNICODE_BATCH_LIMIT = 80;
+  private static final long MAPPING_NOTIFY_ACK_TIMEOUT_MS = 100L;
+  private static final long MAPPING_NOTIFY_POST_ACK_MS = 25L;
+  private static final long UNICODE_KEY_HOLD_MS = 10L;
+  private static final long UNICODE_KEY_GAP_MS = 4L;
+  private static final long CLIPBOARD_PASTE_DELAY_MS = 50L;
+
+  private final java.util.concurrent.ExecutorService textInputExecutor =
+      java.util.concurrent.Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "XServerUnicodeInput");
+            t.setDaemon(true);
+            return t;
+          });
+  private final Object mappingAckLock = new Object();
+  private int mappingNotifyGen = 0;
+  private int mappingAckGen = 0;
+  private int unicodeKeycodeCursor = 0;
+  private volatile android.content.Context hostContext;
+
+  public void setHostContext(android.content.Context context) {
+    this.hostContext = context != null ? context.getApplicationContext() : null;
+  }
+
+  public void onKeyboardMappingRead(XClient client) {
+    if (client == null) return;
+    synchronized (mappingAckLock) {
+      mappingAckGen = mappingNotifyGen;
+      mappingAckLock.notifyAll();
+    }
+  }
+
+  public void shutdownTextInput() {
+    textInputExecutor.shutdownNow();
+  }
+
+  public void setHostClipboardText(String text) {
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER)) {
+      selectionManager.setHostClipboardText(text, windowManager.rootWindow);
+    }
+  }
+
+  /**
+   * Injects arbitrary Unicode text (including Traditional Chinese) into the focused X11 window
+   * using a rotating pool of unused X11 keycodes mapped to standard X11 Unicode keysyms
+   * ({@code 0x01000000 | codePoint}), compatible with Proton 11.0-2's {@code winex11.drv}.
+   */
+  public void injectUnicodeText(String text) {
+    if (text == null || text.isEmpty() || textInputExecutor.isShutdown()) return;
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              injectUnicodeTextBlocking(text);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to inject Unicode text", t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
+  }
+
+  /**
+   * Queues a single non-character keystroke (e.g. Backspace, Delete, Left, Right, Enter) on the
+   * same serial executor as {@link #injectUnicodeText(String)} so edits execute in strict order.
+   */
+  public void injectSpecialKey(XKeycode keycode) {
+    if (keycode == null || textInputExecutor.isShutdown()) return;
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              injectKeyPress(keycode);
+              sleepQuietly(UNICODE_KEY_HOLD_MS);
+              injectKeyRelease(keycode);
+              if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to inject special key " + keycode, t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
+  }
+
+  /**
+   * Syncs {@code text} to both Android's clipboard and XServer's standard X11 {@code CLIPBOARD}
+   * selection, then injects {@code Ctrl+V} so games in Proton 11.0-2 X11 paste Traditional Chinese
+   * reliably even if they ignore synthetic keymap changes.
+   */
+  public void pasteText(android.content.Context context, String text) {
+    if (text == null || text.isEmpty() || textInputExecutor.isShutdown()) return;
+    final android.content.Context effectiveCtx = context != null ? context : hostContext;
+    try {
+      textInputExecutor.execute(
+          () -> {
+            try {
+              pasteTextBlocking(effectiveCtx, text);
+            } catch (Throwable t) {
+              Log.w("XServer", "Failed to paste text", t);
+            }
+          });
+    } catch (java.util.concurrent.RejectedExecutionException ignored) {
+    }
+  }
+
+  private void releaseStuckModifiers(boolean includeCtrl) {
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+      keyboard.clearSyntheticShift();
+      keyboard.setKeyRelease(XKeycode.KEY_SHIFT_L.id);
+      keyboard.setKeyRelease(XKeycode.KEY_SHIFT_R.id);
+      keyboard.setKeyRelease(XKeycode.KEY_ALT_L.id);
+      keyboard.setKeyRelease(XKeycode.KEY_ALT_R.id);
+      if (includeCtrl) {
+        keyboard.setKeyRelease(XKeycode.KEY_CTRL_L.id);
+        keyboard.setKeyRelease(XKeycode.KEY_CTRL_R.id);
+      }
+    }
+  }
+
+  private void pasteTextBlocking(android.content.Context context, String text) {
+    if (text == null || text.isEmpty()) return;
+    if (context != null) {
+      final android.content.Context appCtx = context.getApplicationContext();
+      new android.os.Handler(android.os.Looper.getMainLooper())
+          .post(
+              () -> {
+                try {
+                  android.content.ClipboardManager cm =
+                      (android.content.ClipboardManager)
+                          appCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                  if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("WinNative", text));
+                  }
+                } catch (Exception ignored) {
+                }
+              });
+    }
+    setHostClipboardText(text);
+    sleepQuietly(CLIPBOARD_PASTE_DELAY_MS);
+    releaseStuckModifiers(true);
+    injectKeyPress(XKeycode.KEY_CTRL_L);
+    sleepQuietly(10L);
+    injectKeyPress(XKeycode.KEY_V);
+    sleepQuietly(20L);
+    injectKeyRelease(XKeycode.KEY_V);
+    injectKeyRelease(XKeycode.KEY_CTRL_L);
+    sleepQuietly(20L);
+    if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+  }
+
+  private void injectUnicodeTextBlocking(String text) {
+    final int len = text.length();
+    int offset = 0;
+
+    // Process in chunks of up to UNICODE_BATCH_LIMIT unique non-ASCII characters so an entire
+    // mixed Chinese+English sentence (e.g. "我的RAM只有12GB") needs only ONE MappingNotify before
+    // any keystroke is sent, avoiding mid-sentence map churn and never dropping Chinese chunks.
+    int[] uniqueKeysyms = new int[UNICODE_BATCH_LIMIT];
+    while (offset < len) {
+      int uniqueCount = 0;
+      int chunkEnd = offset;
+      while (chunkEnd < len) {
+        int cp = text.codePointAt(chunkEnd);
+        int charLen = Character.charCount(cp);
+        if (cp != '\r' && cp != '\n' && cp != '\t' && cp != '\b') {
+          boolean isDirectAscii = (cp >= 0x20 && cp <= 0x7E && Keyboard.asciiToXKeycode(cp) != null);
+          if (!isDirectAscii) {
+            int ks = Keyboard.unicodeCodePointToKeysym(cp);
+            if (ks != 0 && findKeysymIndex(uniqueKeysyms, uniqueCount, ks) < 0) {
+              if (uniqueCount >= UNICODE_BATCH_LIMIT) {
+                break;
+              }
+              uniqueKeysyms[uniqueCount++] = ks;
+            }
+          }
+        }
+        chunkEnd += charLen;
+      }
+
+      int firstCode = UNICODE_KEYCODE_START;
+      if (uniqueCount > 0) {
+        firstCode = mapUnicodeKeysyms(uniqueKeysyms, uniqueCount);
+        releaseStuckModifiers(true);
+      }
+
+      for (int pos = offset; pos < chunkEnd; ) {
+        int cp = text.codePointAt(pos);
+        pos += Character.charCount(cp);
+
+        if (cp == '\r') {
+          continue;
+        }
+        if (cp == '\n' || cp == '\t' || cp == '\b') {
+          XKeycode special =
+              cp == '\n'
+                  ? XKeycode.KEY_ENTER
+                  : (cp == '\t' ? XKeycode.KEY_TAB : XKeycode.KEY_BKSP);
+          injectKeyPress(special);
+          sleepQuietly(UNICODE_KEY_HOLD_MS);
+          injectKeyRelease(special);
+          if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+          continue;
+        }
+
+        if (cp >= 0x20 && cp <= 0x7E) {
+          XKeycode asciiKey = Keyboard.asciiToXKeycode(cp);
+          if (asciiKey != null) {
+            boolean shifted = Keyboard.isAsciiShifted(cp);
+            boolean isLetter = (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+            boolean capsOn = false;
+            if (isLetter) {
+              try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
+                capsOn =
+                    keyboard.getModifiersMask().isSet(
+                        Keyboard.getModifierFlag(XKeycode.KEY_CAPS_LOCK.id));
+              }
+            }
+            boolean needShift = isLetter ? (shifted ^ capsOn) : shifted;
+            injectAsciiKeystroke(asciiKey, needShift);
+            continue;
+          }
+        }
+
+        int ks = Keyboard.unicodeCodePointToKeysym(cp);
+        if (ks == 0) continue;
+        int idx = findKeysymIndex(uniqueKeysyms, uniqueCount, ks);
+        if (idx < 0) continue;
+
+        byte kc = (byte) (firstCode + idx);
+        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+          keyboard.setKeyPress(kc, ks);
+        }
+        sleepQuietly(UNICODE_KEY_HOLD_MS);
+        try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+          keyboard.setKeyRelease(kc);
+        }
+        if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+        if (pos < chunkEnd) {
+          sleepQuietly(UNICODE_KEY_GAP_MS);
+        }
+      }
+
+      offset = chunkEnd;
+    }
+  }
+
+  private static int findKeysymIndex(int[] keysyms, int count, int target) {
+    for (int i = 0; i < count; i++) {
+      if (keysyms[i] == target) return i;
+    }
+    return -1;
+  }
+
+  private int mapUnicodeKeysyms(int[] keysyms, int count) {
+    int startOffset = unicodeKeycodeCursor;
+    if (startOffset + count > UNICODE_KEYCODE_POOL_SIZE) {
+      startOffset = 0;
+    }
+    int firstCode = UNICODE_KEYCODE_START + startOffset;
+    unicodeKeycodeCursor = (startOffset + count) % UNICODE_KEYCODE_POOL_SIZE;
+
+    final int targetGen;
+    try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+      synchronized (mappingAckLock) {
+        targetGen = ++mappingNotifyGen;
+      }
+      for (int i = 0; i < count; i++) {
+        byte kc = (byte) (firstCode + i);
+        keyboard.setKeysyms(kc, keysyms[i], keysyms[i]);
+      }
+      inputDeviceManager.sendKeyboardMappingNotify((byte) firstCode, count);
+    }
+
+    // Wait briefly for any Wine/X11 client to call GetKeyboardMapping after MappingNotify.
+    // Note: libX11's XRefreshKeyboardMapping lazily defers GetKeyboardMapping until the next key
+    // event on some clients (and Wine's gdi_display uses a separate XClient from the window
+    // thread), so NEVER abort keycode injection on timeout—the MappingNotify already precedes
+    // our KeyPress events in FIFO order on the X11 socket.
+    long deadline = System.nanoTime() + MAPPING_NOTIFY_ACK_TIMEOUT_MS * 1_000_000L;
+    synchronized (mappingAckLock) {
+      while (mappingAckGen < targetGen) {
+        long remainNs = deadline - System.nanoTime();
+        if (remainNs <= 0L) break;
+        try {
+          mappingAckLock.wait(remainNs / 1_000_000L, (int) (remainNs % 1_000_000L));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return firstCode;
+        }
+      }
+    }
+    sleepQuietly(MAPPING_NOTIFY_POST_ACK_MS);
+    return firstCode;
+  }
+
+  private void injectAsciiKeystroke(XKeycode keycode, boolean needShift) {
+    boolean alreadyShifted;
+    try (XLock lock = lock(Lockable.INPUT_DEVICE)) {
+      keyboard.clearSyntheticShift();
+      alreadyShifted =
+          keyboard.getModifiersMask().isSet(Keyboard.getModifierFlag(XKeycode.KEY_SHIFT_L.id));
+    }
+    boolean pressedShift = false;
+    boolean releasedShiftTemporarily = false;
+    if (needShift && !alreadyShifted) {
+      injectKeyPress(XKeycode.KEY_SHIFT_L);
+      pressedShift = true;
+      sleepQuietly(6L);
+    } else if (!needShift && alreadyShifted) {
+      injectKeyRelease(XKeycode.KEY_SHIFT_L);
+      releasedShiftTemporarily = true;
+      sleepQuietly(6L);
+    }
+    injectKeyPress(keycode);
+    sleepQuietly(UNICODE_KEY_HOLD_MS);
+    injectKeyRelease(keycode);
+    if (pressedShift) {
+      sleepQuietly(4L);
+      injectKeyRelease(XKeycode.KEY_SHIFT_L);
+    } else if (releasedShiftTemporarily) {
+      sleepQuietly(4L);
+      injectKeyPress(XKeycode.KEY_SHIFT_L);
+    }
+    if (renderer != null) renderer.requestRenderCoalesced(VulkanRenderer.WAKE_WINHANDLER);
+  }
+
+  private static void sleepQuietly(long ms) {
+    if (ms <= 0) return;
+    try {
+      Thread.sleep(ms);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   private void registerExtension(Extension ext, int[] nextEventId, int[] nextErrorId) {
     if (ext.getNumEvents() > 0) {
       ext.setFirstEventId((byte) nextEventId[0]);

@@ -14,7 +14,7 @@ namespace lsfg {
 namespace {
 
 constexpr uint32_t FIXED_DESCRIPTOR_SETS = 64;
-constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 112;
+constexpr uint32_t DESCRIPTOR_SETS_PER_SLOT = 128;
 [[nodiscard]] constexpr bool HasDelta(size_t i) {
     return i >= LSFG_FIRST_DELTA_LEVEL && i <= LSFG_LAST_DELTA_LEVEL;
 }

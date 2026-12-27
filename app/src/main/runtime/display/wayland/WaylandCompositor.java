@@ -158,6 +158,8 @@ public final class WaylandCompositor {
     public static native void nativeSetOutputSize(int width, int height);
     public static native void nativeSetScaleMode(int scaleMode, int alignment);
     public static native void nativeSetFpsLimit(int fps);
+    public static native void nativeSetPacerInputs(
+            int gpuGuardFps, long gpuGuardTimestampNs, int thermalCeilingFps, long thermalTimestampNs);
     public static native void nativeSetLayerFrameRate(float hz);
 
     // Zero-copy display layer and buffer layout.

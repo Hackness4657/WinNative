@@ -96,6 +96,7 @@ public class VulkanRenderer
 
     private static final int MAX_FPS_LIMIT = 1000;
     private volatile int currentFpsLimit = 0;
+    private volatile int gpuGuardFpsLimit = 0;
 
     // Must mirror VK_MAX_RENDERABLE_WINDOWS / VK_MAX_EFFECTS in vk_state.h.
     private static final int MAX_WINDOWS = 64;
@@ -315,6 +316,7 @@ public class VulkanRenderer
                 }
                 nativeSetFrameGenerationMode(nativeHandle, frameGenerationMultiplier,
                         frameGenerationTargetRate, frameGenerationFlowScale);
+                nativeSetFrameGenerationContainerRes(nativeHandle, frameGenerationContainerRes);
                 nativeSetFrameGenerationRefreshRate(nativeHandle, frameGenerationRefreshRate);
                 if (frameGenerationRequested) {
                     nativeSetFrameGenerationEnabled(nativeHandle, true);
@@ -1006,6 +1008,17 @@ public class VulkanRenderer
 
     public int getFpsLimit() { return currentFpsLimit; }
 
+    public void setGpuGuardFpsLimit(int fps) {
+        gpuGuardFpsLimit = Math.max(0, Math.min(fps, MAX_FPS_LIMIT));
+    }
+
+    public int getEffectiveFpsLimit() {
+        int user = currentFpsLimit;
+        int guard = gpuGuardFpsLimit;
+        if (user > 0 && guard > 0) return Math.min(user, guard);
+        return user > 0 ? user : guard;
+    }
+
     // Compositor present-mode constants must mirror the switch in nativeSetPresentMode.
     public static final int PRESENT_MODE_FIFO      = 0;
     public static final int PRESENT_MODE_MAILBOX   = 1;
@@ -1024,11 +1037,18 @@ public class VulkanRenderer
     private int frameGenerationMultiplier = 2;
     private int frameGenerationTargetRate = 0;
     private int frameGenerationFlowScale = 70;
+    private boolean frameGenerationContainerRes = true;
     private float frameGenerationRefreshRate = 0f;
 
     public void setFrameGenerationEnabled(boolean enabled) {
         frameGenerationRequested = enabled;
         if (nativeHandle != 0) nativeSetFrameGenerationEnabled(nativeHandle, enabled);
+    }
+
+    public void setFrameGenerationContainerRes(boolean enabled) {
+        if (frameGenerationContainerRes == enabled) return;
+        frameGenerationContainerRes = enabled;
+        if (nativeHandle != 0) nativeSetFrameGenerationContainerRes(nativeHandle, enabled);
     }
 
     public void setFrameGenerationShaders(String cachePath) {
@@ -1169,6 +1189,7 @@ public class VulkanRenderer
     private static native void nativeSetFrameGenerationMode(long handle, int multiplier,
                                                             int targetRate,
                                                             int flowScalePercent);
+    private static native void nativeSetFrameGenerationContainerRes(long handle, boolean enabled);
     private static native void nativeSetDisFrameGenerationEnabled(long handle, boolean enabled);
     private static native void nativeSetDisFrameGenerationScale(long handle, int scalePercent);
     private static native void nativeSetDisFrameGenerationTargetFps(long handle, int targetFps);

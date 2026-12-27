@@ -26,6 +26,7 @@ public final class GamepadIdentityStore {
   private static final int MAX_NAME_LENGTH = 80;
 
   private static File udevDataDir;
+  private static File devInputDir;
   private static Map<Integer, ExternalController> controllers;
   private static Map<Integer, Integer> deviceToSlot;
 
@@ -41,6 +42,52 @@ public final class GamepadIdentityStore {
     return new File(udevDir, "c13:" + (EVENT_MINOR_BASE + slot));
   }
 
+  public static File getByIdSymlink(File inputDir, int slot) {
+    return new File(
+        new File(inputDir, "by-id"),
+        "usb-WinNative_Generic_HID_Gamepad_" + slot + "-event-joystick");
+  }
+
+  public static synchronized void setDirectories(File udevDir, File inputDir) {
+    udevDataDir = udevDir;
+    devInputDir = inputDir;
+  }
+
+  public static synchronized void cleanupStaleSlots(File udevDir, File inputDir) {
+    udevDataDir = udevDir;
+    devInputDir = inputDir;
+    for (int slot = 0; slot < MAX_SLOTS; slot++) {
+      if (udevDir != null) {
+        File udevData = getUdevDataFile(udevDir, slot);
+        if (udevData.exists()) {
+          udevData.delete();
+        }
+      }
+      if (inputDir != null) {
+        File byIdLink = getByIdSymlink(inputDir, slot);
+        if (byIdLink.exists() || java.nio.file.Files.isSymbolicLink(byIdLink.toPath())) {
+          byIdLink.delete();
+        }
+      }
+    }
+  }
+
+  public static synchronized void removeSlotMetadata(int slot) {
+    if (slot < 0 || slot >= MAX_SLOTS) return;
+    if (udevDataDir != null) {
+      File udevData = getUdevDataFile(udevDataDir, slot);
+      if (udevData.exists()) {
+        udevData.delete();
+      }
+    }
+    if (devInputDir != null) {
+      File byIdLink = getByIdSymlink(devInputDir, slot);
+      if (byIdLink.exists() || java.nio.file.Files.isSymbolicLink(byIdLink.toPath())) {
+        byIdLink.delete();
+      }
+    }
+  }
+
   public static void configurePreAssignedControllers(Map<Integer,ExternalController> whandlerControllers, Map<Integer, Integer> whandlerDeviceToSlot) {
     controllers = whandlerControllers;
     deviceToSlot = whandlerDeviceToSlot;
@@ -54,31 +101,34 @@ public final class GamepadIdentityStore {
       String name = getDefaultName(slot);
 
       // Find a device id bound to this slot if any
-      for (Map.Entry<Integer, Integer> entry : deviceToSlot.entrySet()) {
-        if (entry.getValue() == slot) {
-          int deviceId = entry.getKey();
-          ExternalController controller = controllers.getOrDefault(deviceId, null);
-          if (controller != null && controller.isUseRealIdentity())
-          {
-            InputDevice device = InputDevice.getDevice(controller.getDeviceId());
-            name = sanitizeName(device.getName());
-            vendor = formatId(device.getVendorId());
-            product = formatId(device.getProductId());
+      if (deviceToSlot != null && controllers != null) {
+        for (Map.Entry<Integer, Integer> entry : deviceToSlot.entrySet()) {
+          if (entry.getValue() == slot) {
+            int deviceId = entry.getKey();
+            ExternalController controller = controllers.getOrDefault(deviceId, null);
+            if (controller != null && controller.isUseRealIdentity()) {
+              InputDevice device = InputDevice.getDevice(controller.getDeviceId());
+              if (device != null) {
+                name = sanitizeName(device.getName());
+                vendor = formatId(device.getVendorId());
+                product = formatId(device.getProductId());
 
-            // AYN Thor specific hack, for some reason the Thor rewrites all vendor and product ids
-            // to 2020:0111, so use the device name to workaround that here
-            if (vendor.equals("2020") && product.equals("0111")) {
-              if (name.contains("XBOX") || name.contains("Xbox")) { // Matches Xbox One controllers and XBOX 360
-                vendor = formatId(DEFAULT_VENDOR_ID);
-                product = formatId(DEFAULT_PRODUCT_ID);
-              } else if (name.contains("PLAYSTATION") || name.contains("DualShock")) { // Matches PLAYSTATION(R)3 Controller and DS4/5
-                vendor = formatId(SONY_VENDOR_ID);
-                product = formatId(DS4_PRODUCT_ID);
+                // AYN Thor specific hack, for some reason the Thor rewrites all vendor and product ids
+                // to 2020:0111, so use the device name to workaround that here
+                if (vendor.equals("2020") && product.equals("0111")) {
+                  if (name.contains("XBOX") || name.contains("Xbox")) { // Matches Xbox One controllers and XBOX 360
+                    vendor = formatId(DEFAULT_VENDOR_ID);
+                    product = formatId(DEFAULT_PRODUCT_ID);
+                  } else if (name.contains("PLAYSTATION") || name.contains("DualShock")) { // Matches PLAYSTATION(R)3 Controller and DS4/5
+                    vendor = formatId(SONY_VENDOR_ID);
+                    product = formatId(DS4_PRODUCT_ID);
+                  }
+                }
+
+                Log.d(TAG, "Published gamepad identity for slot "
+                        + slot + ": " + name + " (" + vendor + ":" + product + ")");
               }
             }
-
-            Log.d(TAG, "Published gamepad identity for slot "
-                    + slot + ": " + name + " (" + vendor + ":" + product + ")");
           }
         }
       }
@@ -102,6 +152,19 @@ public final class GamepadIdentityStore {
 
       File udevData = GamepadIdentityStore.getUdevDataFile(udevDataDir, slot);
       FileUtils.writeString(udevData, content);
+
+      if (devInputDir != null) {
+        File byIdDir = new File(devInputDir, "by-id");
+        if (!byIdDir.exists()) byIdDir.mkdirs();
+        File byIdLink = getByIdSymlink(devInputDir, slot);
+        if (!byIdLink.exists() && !java.nio.file.Files.isSymbolicLink(byIdLink.toPath())) {
+          try {
+            FileUtils.symlink("../event" + slot, byIdLink.getPath());
+          } catch (Exception e) {
+            Log.w(TAG, "Failed to create fake input by-id symlink " + byIdLink, e);
+          }
+        }
+      }
     }
   }
 
@@ -112,6 +175,7 @@ public final class GamepadIdentityStore {
       }
     }
     udevDataDir = null;
+    devInputDir = null;
     controllers = null;
     deviceToSlot = null;
   }
@@ -119,6 +183,10 @@ public final class GamepadIdentityStore {
   public static synchronized void refreshSlot(int slot, ExternalController slotDevice) {
     if (udevDataDir == null) {
       return;
+    }
+    File udevData = getUdevDataFile(udevDataDir, slot);
+    if (!udevData.isFile()) {
+      configureSlot(slot, udevDataDir);
     }
     refreshSlotLocked(slot, slotDevice);
   }

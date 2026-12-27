@@ -232,7 +232,7 @@ static bool create_instance(VkRenderer* r) {
     app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     app.pEngineName = "WinNativeVk";
     app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    app.apiVersion = VK_API_VERSION_1_1;
+    app.apiVersion = VK_API_VERSION_1_3;
 
     VkInstanceCreateInfo ic = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ic.pApplicationInfo = &app;
@@ -242,6 +242,10 @@ static bool create_instance(VkRenderer* r) {
     ic.ppEnabledLayerNames = enabled_layers;
 
     VkResult res = vkCreateInstance(&ic, NULL, &r->instance);
+    if (res == VK_ERROR_INCOMPATIBLE_DRIVER) {
+        app.apiVersion = VK_API_VERSION_1_1;
+        res = vkCreateInstance(&ic, NULL, &r->instance);
+    }
     if (res != VK_SUCCESS) {
         VK_LOGE("vkCreateInstance failed: %d", res);
         return false;
@@ -377,10 +381,22 @@ static bool create_device(VkRenderer* r) {
     bool has_cubic = has_extension(exts, ext_count, VK_EXT_FILTER_CUBIC_EXTENSION_NAME);
     bool has_shader_f16 = has_extension(exts, ext_count,
                                         VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME);
+    bool has_float_ctrl = has_extension(exts, ext_count,
+                                        VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME);
+    bool has_spirv_14 = has_extension(exts, ext_count,
+                                      VK_KHR_SPIRV_1_4_EXTENSION_NAME);
+    bool has_vmm_ext = has_extension(exts, ext_count,
+                                     VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME);
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    bool has_global_prio = has_extension(exts, ext_count,
+                                         VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME);
+#else
+    bool has_global_prio = false;
+#endif
 
     free(exts);
 
-    const char* enable[16];
+    const char* enable[22];
     uint32_t enable_n = 0;
     enable[enable_n++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 
@@ -394,27 +410,90 @@ static bool create_device(VkRenderer* r) {
     }
     if (has_ycbcr) enable[enable_n++] = VK_KHR_SAMPLER_YCBCR_CONVERSION_EXTENSION_NAME;
     if (has_cubic) enable[enable_n++] = VK_EXT_FILTER_CUBIC_EXTENSION_NAME;
+    const char* xr_low_prio_env = getenv("WINNATIVE_XR_LOW_GPU_PRIORITY");
+    bool enable_low_prio = has_global_prio && xr_low_prio_env && xr_low_prio_env[0] == '1';
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    if (enable_low_prio) {
+        enable[enable_n++] = VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME;
+    }
+#endif
     (void)has_extmem_caps;
+
+    VkPhysicalDeviceProperties pd_props = {0};
+    vkGetPhysicalDeviceProperties(r->physical_device, &pd_props);
 
     VkPhysicalDeviceShaderFloat16Int8FeaturesKHR f16_feat = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR
     };
+    VkPhysicalDeviceVulkanMemoryModelFeatures vmm_feat = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
+    };
+    VkPhysicalDeviceVulkan13Features v13_feat = {
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+    };
+    VkPhysicalDeviceFeatures core_feat = {0};
     bool enable_f16 = false;
-    if (has_shader_f16) {
-        VkPhysicalDeviceShaderFloat16Int8FeaturesKHR probe = {
+    bool enable_lsfg4 = false;
+    bool enable_sync2 = false;
+    uint32_t base_enable_n = enable_n;
+    {
+        VkPhysicalDeviceShaderFloat16Int8FeaturesKHR q_f16 = {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR
         };
+        VkPhysicalDeviceVulkanMemoryModelFeatures q_vmm = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES
+        };
+        VkPhysicalDeviceVulkan13Features q_v13 = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
+        };
+        q_vmm.pNext = &q_f16;
+        if (pd_props.apiVersion >= VK_API_VERSION_1_3) {
+            q_f16.pNext = &q_v13;
+        }
         VkPhysicalDeviceFeatures2 probe2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-        probe2.pNext = &probe;
+        probe2.pNext = &q_vmm;
         vkGetPhysicalDeviceFeatures2(r->physical_device, &probe2);
-        enable_f16 = probe.shaderFloat16 == VK_TRUE;
-        if (enable_f16) {
+
+        if ((pd_props.apiVersion >= VK_API_VERSION_1_2 || has_shader_f16) &&
+            q_f16.shaderFloat16 == VK_TRUE) {
+            enable_f16 = true;
             f16_feat.shaderFloat16 = VK_TRUE;
-            enable[enable_n++] = VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME;
+            if (pd_props.apiVersion < VK_API_VERSION_1_2 && has_shader_f16) {
+                enable[enable_n++] = VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME;
+            }
+        }
+        base_enable_n = enable_n;
+
+        bool v11_exts_ok = (pd_props.apiVersion >= VK_API_VERSION_1_2) ||
+                           (has_float_ctrl && has_spirv_14 && has_vmm_ext);
+        if (v11_exts_ok && q_vmm.vulkanMemoryModel == VK_TRUE &&
+            probe2.features.robustBufferAccess == VK_TRUE &&
+            probe2.features.shaderStorageImageExtendedFormats == VK_TRUE &&
+            probe2.features.shaderStorageImageWriteWithoutFormat == VK_TRUE) {
+            enable_lsfg4 = true;
+            core_feat.robustBufferAccess = VK_TRUE;
+            core_feat.shaderStorageImageExtendedFormats = VK_TRUE;
+            core_feat.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+            vmm_feat.vulkanMemoryModel = VK_TRUE;
+            vmm_feat.vulkanMemoryModelDeviceScope = q_vmm.vulkanMemoryModelDeviceScope;
+            if (pd_props.apiVersion < VK_API_VERSION_1_2) {
+                enable[enable_n++] = VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME;
+                enable[enable_n++] = VK_KHR_SPIRV_1_4_EXTENSION_NAME;
+                enable[enable_n++] = VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME;
+            }
+        }
+        if (pd_props.apiVersion >= VK_API_VERSION_1_3 && q_v13.synchronization2 == VK_TRUE) {
+            enable_sync2 = true;
+            v13_feat.synchronization2 = VK_TRUE;
         }
     }
     r->ext_shader_float16 = enable_f16;
-    VK_LOGI("shaderFloat16: extension=%d enabled=%d", has_shader_f16, enable_f16);
+    r->ext_sync2 = enable_sync2;
+    r->ext_storage_fmt = enable_lsfg4;
+    VK_LOGI("shaderFloat16: extension=%d enabled=%d; lsfg4_features=%d; sync2=%d (Vulkan %u.%u)",
+            has_shader_f16, enable_f16, enable_lsfg4, enable_sync2,
+            VK_API_VERSION_MAJOR(pd_props.apiVersion),
+            VK_API_VERSION_MINOR(pd_props.apiVersion));
 
     r->ext_ahb = ahb_ok;
     r->ext_ycbcr = has_ycbcr;
@@ -430,20 +509,41 @@ static bool create_device(VkRenderer* r) {
     qci.queueFamilyIndex = r->graphics_queue_family;
     qci.queueCount = 1;
     qci.pQueuePriorities = &qprio;
+#ifdef VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME
+    VkDeviceQueueGlobalPriorityCreateInfoEXT global_prio = {
+        VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT,
+        NULL,
+        VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT
+    };
+    if (enable_low_prio) {
+        qci.pNext = &global_prio;
+        VK_LOGI("XR headroom guard: requesting VK_QUEUE_GLOBAL_PRIORITY_LOW_EXT for compositor/LSFG queue");
+    }
+#endif
 
     VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr_feat = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES
     };
     ycbcr_feat.samplerYcbcrConversion = has_ycbcr ? VK_TRUE : VK_FALSE;
 
-    void* feature_chain = NULL;
+    void* base_feature_chain = NULL;
     if (has_ycbcr) {
-        ycbcr_feat.pNext = feature_chain;
-        feature_chain = &ycbcr_feat;
+        ycbcr_feat.pNext = base_feature_chain;
+        base_feature_chain = &ycbcr_feat;
     }
     if (enable_f16) {
-        f16_feat.pNext = feature_chain;
-        feature_chain = &f16_feat;
+        f16_feat.pNext = base_feature_chain;
+        base_feature_chain = &f16_feat;
+    }
+
+    void* feature_chain = base_feature_chain;
+    if (enable_lsfg4) {
+        vmm_feat.pNext = feature_chain;
+        feature_chain = &vmm_feat;
+    }
+    if (enable_sync2) {
+        v13_feat.pNext = feature_chain;
+        feature_chain = &v13_feat;
     }
 
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
@@ -452,11 +552,39 @@ static bool create_device(VkRenderer* r) {
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = enable_n;
     dci.ppEnabledExtensionNames = enable;
+    dci.pEnabledFeatures = enable_lsfg4 ? &core_feat : NULL;
 
-    if (vkCreateDevice(r->physical_device, &dci, NULL, &r->device) != VK_SUCCESS) {
-        VK_LOGE("vkCreateDevice failed");
-        return false;
+    VkResult dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
+    if (dev_res != VK_SUCCESS && qci.pNext != NULL) {
+        VK_LOGW("vkCreateDevice with LOW global priority failed (%d); retrying with default priority", dev_res);
+        qci.pNext = NULL;
+        dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
     }
+    if (dev_res != VK_SUCCESS && enable_sync2) {
+        VK_LOGW("vkCreateDevice with synchronization2 failed (%d); retrying without sync2", dev_res);
+        enable_sync2 = false;
+        r->ext_sync2 = false;
+        dci.pNext = enable_lsfg4 ? (void*)&vmm_feat : base_feature_chain;
+        dev_res = vkCreateDevice(r->physical_device, &dci, NULL, &r->device);
+    }
+    if (dev_res != VK_SUCCESS) {
+        if (enable_lsfg4) {
+            VK_LOGW("vkCreateDevice with LSFG 4.0 feature chain failed; retrying without LSFG 4.0 features");
+            enable_lsfg4 = false;
+            r->ext_storage_fmt = false;
+            dci.pNext = base_feature_chain;
+            dci.enabledExtensionCount = base_enable_n;
+            dci.pEnabledFeatures = NULL;
+            if (vkCreateDevice(r->physical_device, &dci, NULL, &r->device) != VK_SUCCESS) {
+                VK_LOGE("vkCreateDevice failed");
+                return false;
+            }
+        } else {
+            VK_LOGE("vkCreateDevice failed");
+            return false;
+        }
+    }
+    vkd_set_device_features(r->ext_sync2, r->ext_shader_float16, r->ext_filter_cubic, r->ext_storage_fmt);
     vkGetDeviceQueue(r->device, r->graphics_queue_family, 0, &r->graphics_queue);
 
     if (r->ext_ahb) {
@@ -774,7 +902,8 @@ static bool create_render_passes(VkRenderer* r) {
         deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
         deps[0].dstSubpass = 0;
         deps[0].srcStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT
-                             | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+                             | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                             | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         deps[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
         deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -782,7 +911,8 @@ static bool create_render_passes(VkRenderer* r) {
         deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
         deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         deps[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT
-                             | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+                             | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                             | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         deps[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
 
@@ -1808,10 +1938,11 @@ static void destroy_offscreen(VkRenderer* r) {
 }
 
 static void destroy_one_composite(VkRenderer* r, VkCompositeTarget* c) {
-    if (c->framebuffer) vkDestroyFramebuffer(r->device, c->framebuffer, NULL);
-    if (c->view)        vkDestroyImageView(r->device, c->view, NULL);
-    if (c->image)       vkDestroyImage(r->device, c->image, NULL);
-    if (c->memory)      vkFreeMemory(r->device, c->memory, NULL);
+    if (c->framebuffer)    vkDestroyFramebuffer(r->device, c->framebuffer, NULL);
+    if (c->descriptor_set) vkr_free_descriptor_set(r, c->descriptor_set);
+    if (c->view)           vkDestroyImageView(r->device, c->view, NULL);
+    if (c->image)          vkDestroyImage(r->device, c->image, NULL);
+    if (c->memory)         vkFreeMemory(r->device, c->memory, NULL);
     memset(c, 0, sizeof(*c));
 }
 
@@ -1863,6 +1994,23 @@ static bool create_one_composite(VkRenderer* r, VkCompositeTarget* c, uint32_t w
     vi.subresourceRange.layerCount = 1;
     if (vkCreateImageView(r->device, &vi, NULL, &c->view) != VK_SUCCESS) return false;
 
+    if (r->shared_sampler != VK_NULL_HANDLE) {
+        c->descriptor_set = vkr_alloc_descriptor_set(r);
+        if (c->descriptor_set != VK_NULL_HANDLE) {
+            VkDescriptorImageInfo dii = {0};
+            dii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            dii.imageView = c->view;
+            dii.sampler = r->shared_sampler;
+            VkWriteDescriptorSet wri = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            wri.dstSet = c->descriptor_set;
+            wri.dstBinding = 0;
+            wri.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            wri.descriptorCount = 1;
+            wri.pImageInfo = &dii;
+            vkUpdateDescriptorSets(r->device, 1, &wri, 0, NULL);
+        }
+    }
+
     VkFramebufferCreateInfo fbci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fbci.renderPass = r->pipelines.composite_pass;
     fbci.attachmentCount = 1;
@@ -1898,6 +2046,7 @@ static void destroy_lsfg(VkRenderer* r) {
     if (!r->lsfg) return;
     vkr_lsfg_destroy(r->lsfg);
     r->lsfg = NULL;
+    r->lsfg_last_source_frames = 0;
     r->framegen_real_frames = 0;
     r->framegen_made_frames = 0;
     r->framegen_draw_ns = 0;
@@ -1908,12 +2057,15 @@ static void destroy_lsfg(VkRenderer* r) {
 
 static void create_lsfg(VkRenderer* r) {
     if (r->lsfg || !r->lsfg_cache_path || !r->device || !r->physical_device) return;
+    if (!vkd_bind(r->vulkan_handle, r->instance)) return;
+    vkd_set_device_features(r->ext_sync2, r->ext_shader_float16, r->ext_filter_cubic, r->ext_storage_fmt);
 
     r->lsfg = vkr_lsfg_create(r->device, r->physical_device, r->lsfg_cache_path);
     if (!r->lsfg) {
         VK_LOGW("LSFG shaders unavailable at %s; frame generation stays off", r->lsfg_cache_path);
         return;
     }
+    r->lsfg_last_source_frames = 0;
     vkr_lsfg_configure(r->lsfg, r->framegen_multiplier ? r->framegen_multiplier : 2u,
                        r->framegen_target_rate,
                        r->framegen_flow_scale > 0.0f ? r->framegen_flow_scale : 0.7f,
@@ -1948,7 +2100,9 @@ static void create_dis(VkRenderer* r) {
 static uint32_t framegen_extra_images(const VkRenderer* r) {
     if (!r->framegen_requested && !r->dis_requested) return 0;
     if (r->dis_requested) return VKR_DIS_MAX_GENERATIONS;
-    if (r->framegen_target_rate != 0) return VKR_LSFG_MAX_GENERATIONS;
+    // Adaptive targets usually need one generated image (2x). Keep a second slot so
+    // 20x3=60 still fits without allocating the unused 4x maximum.
+    if (r->framegen_target_rate != 0) return 2u;
 
     uint32_t generations = r->framegen_multiplier > 1 ? r->framegen_multiplier - 1 : 1;
     return generations > VKR_LSFG_MAX_GENERATIONS ? VKR_LSFG_MAX_GENERATIONS : generations;
@@ -1996,9 +2150,11 @@ static void blit_composite_to_swapchain(VkRenderer* r, VkCommandBuffer cmd,
     blit.dstOffsets[1].z = 1;
     const bool rescaling = src->width != r->swapchain_extent.width
                         || src->height != r->swapchain_extent.height;
+    const VkFilter blit_filter =
+        (rescaling && r->scale_filter != 1) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL,
                    dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                   rescaling ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+                   blit_filter);
 
     vkr_image_barrier(cmd, dst,
                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -2411,6 +2567,45 @@ static void run_effect(VkRenderer* r, VkCommandBuffer cmd, VkEffectSlot* eff,
     vkCmdDraw(cmd, 3, 1, 0, 0);
 }
 
+static void upscale_composite_sgsr1_to_swapchain(VkRenderer* r, VkCommandBuffer cmd,
+                                                 VkCompositeTarget* src, VkEffectSlot* sgsr1_eff,
+                                                 uint32_t swapchain_idx, bool from_compute) {
+    vkr_image_barrier(cmd, src->image,
+                      VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      from_compute ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                                   : (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                      | VK_PIPELINE_STAGE_TRANSFER_BIT
+                                      | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT),
+                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                      from_compute ? VK_ACCESS_SHADER_WRITE_BIT
+                                   : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_ACCESS_SHADER_READ_BIT);
+
+    VkClearValue clear = {0};
+    clear.color.float32[3] = 1.0f;
+
+    VkRenderPassBeginInfo rpbi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    rpbi.renderPass = r->pipelines.swapchain_pass;
+    rpbi.framebuffer = r->swapchain_framebuffers[swapchain_idx];
+    rpbi.renderArea.extent = r->swapchain_extent;
+    rpbi.clearValueCount = 1;
+    rpbi.pClearValues = &clear;
+    vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+    run_effect(r, cmd, sgsr1_eff, src->descriptor_set,
+               r->swapchain_extent.width, r->swapchain_extent.height, false);
+    vkCmdEndRenderPass(cmd);
+
+    vkr_image_barrier(cmd, src->image,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                          | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                          | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      0,
+                      VK_ACCESS_SHADER_WRITE_BIT
+                          | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
 static bool scene_starts_with_sgsr1(const VkScene* s) {
     return s->effect_count > 0 && s->effects[0].type == VK_EFFECT_SGSR1;
 }
@@ -2422,7 +2617,10 @@ static void wait_inflight_frames(VkRenderer* r) {
         if (r->frames[i].in_flight) fences[count++] = r->frames[i].in_flight;
     }
     if (count == 0) return;
-    vkWaitForFences(r->device, count, fences, VK_TRUE, UINT64_MAX);
+    VkResult wr = vkWaitForFences(r->device, count, fences, VK_TRUE, 2000000000ULL);
+    if (wr == VK_TIMEOUT) {
+        VK_LOGW("wait_inflight_frames timed out after 2s");
+    }
 }
 
 // SGSR1 upscales the actual X/DRI3 source; ratio changes take effect after restart.
@@ -2491,6 +2689,7 @@ static uint64_t vkr_monotonic_ns(void) {
 static bool record_and_submit_frame(VkRenderer* r) {
     if (!r->surface_ready || !r->swapchain) return false;
     if (!vkd_bind(r->vulkan_handle, r->instance)) return false;
+    vkd_set_device_features(r->ext_sync2, r->ext_shader_float16, r->ext_filter_cubic, r->ext_storage_fmt);
 
     const uint64_t draw_begin_ns = vkr_monotonic_ns();
 
@@ -2510,7 +2709,17 @@ static bool record_and_submit_frame(VkRenderer* r) {
         }
     }
 
-    vkWaitForFences(r->device, 1, &f->in_flight, VK_TRUE, UINT64_MAX);
+    VkResult fw = vkWaitForFences(r->device, 1, &f->in_flight, VK_TRUE, 1000000000ULL);
+    if (fw == VK_TIMEOUT) {
+        VK_LOGW("frame fence wait timed out after 1s; yielding render_mutex");
+        pthread_mutex_unlock(&r->render_mutex);
+        return false;
+    } else if (fw == VK_ERROR_DEVICE_LOST) {
+        VK_LOGE("frame fence wait returned VK_ERROR_DEVICE_LOST; pausing compositor submissions");
+        r->surface_ready = false;
+        pthread_mutex_unlock(&r->render_mutex);
+        return false;
+    }
 
     // Snapshot the scene under scene_mutex (cheap memcpy of a few KB), then release it so
     // scene producers (texture destroys, X server window updates) don't stall behind the
@@ -2532,85 +2741,6 @@ static bool record_and_submit_frame(VkRenderer* r) {
     destroy_graveyard_textures(r, dead, dead_count);
 
     bool wants_sgsr1 = scene_starts_with_sgsr1(&snap);
-    bool needs_fullres_offscreen = snap.effect_count > 0
-        && (!wants_sgsr1 || snap.effect_count > 1);
-    // offscreen[1] is reached only once the chain writes two distinct offscreen buffers: the
-    // effect loop's dst_idx starts at 1 for a non-SGSR chain but at 0 for an SGSR1-led one
-    // (scene goes to the separate SGSR source), so the threshold is >1 normally, >2 for SGSR.
-    bool needs_second_offscreen = needs_fullres_offscreen
-        && snap.effect_count > (wants_sgsr1 ? 2u : 1u);
-    VkExtent2D sgsr1_source_extent = wants_sgsr1
-        ? compute_sgsr1_source_extent(r, &snap)
-        : r->swapchain_extent;
-
-    if (wants_sgsr1) {
-        VkPreRotatedRect dbg_sw = transform_rect_for_pretransform(
-            snap.viewport_set ? snap.viewport_x : 0,
-            snap.viewport_set ? snap.viewport_y : 0,
-            snap.viewport_set ? snap.viewport_w : (int)r->surface_extent.width,
-            snap.viewport_set ? snap.viewport_h : (int)r->surface_extent.height,
-            r->swapchain_extent.width, r->swapchain_extent.height, r->swapchain_transform);
-        VkPreRotatedRect dbg_src = scale_rect_from_swapchain(
-            r, dbg_sw, sgsr1_source_extent.width, sgsr1_source_extent.height);
-        const double sx = r->swapchain_extent.width
-            ? (double)sgsr1_source_extent.width / (double)r->swapchain_extent.width : 1.0;
-        const double exact_x = (double)dbg_sw.x * sx;
-        const uint64_t sig = ((uint64_t)sgsr1_source_extent.width << 48)
-                           ^ ((uint64_t)sgsr1_source_extent.height << 32)
-                           ^ ((uint64_t)(uint32_t)dbg_sw.x << 16)
-                           ^ (uint64_t)(uint32_t)dbg_sw.w;
-        if (sig != r->sgsr1_dbg_sig) {
-            r->sgsr1_dbg_sig = sig;
-            VK_LOGI("SGSR1 geometry: swapchain %ux%u, screen %ux%u, dri3 %ux%u, source %ux%u | "
-                    "viewport swapchain %d,%d %dx%d -> source %d,%d %dx%d (exact x %.3f, "
-                    "err %.3f src px = %.3f target px)",
-                    r->swapchain_extent.width, r->swapchain_extent.height,
-                    snap.screen_width, snap.screen_height,
-                    snap.source_width, snap.source_height,
-                    sgsr1_source_extent.width, sgsr1_source_extent.height,
-                    dbg_sw.x, dbg_sw.y, dbg_sw.w, dbg_sw.h,
-                    dbg_src.x, dbg_src.y, dbg_src.w, dbg_src.h,
-                    exact_x, (double)dbg_src.x - exact_x,
-                    sx > 0.0 ? ((double)dbg_src.x - exact_x) / sx : 0.0);
-        }
-    }
-
-    // Full-res ping-pong targets exist only when the chain needs them (SGSR-only writes its
-    // low-res source straight to the swapchain). offscreen[1] is grown/freed lazily as the
-    // chain crosses the threshold above; effect counts change on user action, not per frame,
-    // so this doesn't thrash. Safe under render_mutex (no concurrent swapchain teardown).
-    bool offscreen_dims_stale = !r->offscreen_built
-        || r->offscreen[0].width != r->swapchain_extent.width
-        || r->offscreen[0].height != r->swapchain_extent.height;
-    bool second_present = r->offscreen[1].image != VK_NULL_HANDLE;
-    if (needs_fullres_offscreen) {
-        if (offscreen_dims_stale || (needs_second_offscreen && !second_present)) {
-            wait_inflight_frames(r);
-            create_offscreen(r, r->swapchain_extent.width, r->swapchain_extent.height,
-                             needs_second_offscreen);
-        } else if (!needs_second_offscreen && second_present) {
-            wait_inflight_frames(r);  // chain no longer reaches offscreen[1]; reclaim it
-            destroy_one_offscreen(r, &r->offscreen[1]);
-        }
-    } else if (r->offscreen_built) {
-        wait_inflight_frames(r);
-        destroy_offscreen(r);
-    }
-    // Only rebuild SGSR1 source on meaningful dim change. Tiny pixmap-size flicker (off-by-
-    // one DRI3 jitter, transient resizes) used to thrash this allocation every frame and
-    // stall the render thread on the full-device wait that preceded it.
-    int sgsr1_dw = (int)r->sgsr1.width  - (int)sgsr1_source_extent.width;
-    int sgsr1_dh = (int)r->sgsr1.height - (int)sgsr1_source_extent.height;
-    if (sgsr1_dw < 0) sgsr1_dw = -sgsr1_dw;
-    if (sgsr1_dh < 0) sgsr1_dh = -sgsr1_dh;
-    bool sgsr1_dim_changed = r->sgsr1.built && (sgsr1_dw > 4 || sgsr1_dh > 4);
-    if (wants_sgsr1 && (!r->sgsr1.built || sgsr1_dim_changed)) {
-        wait_inflight_frames(r);
-        create_sgsr1_resources(r, sgsr1_source_extent.width, sgsr1_source_extent.height);
-    } else if (!wants_sgsr1 && r->sgsr1.built) {
-        wait_inflight_frames(r);
-        destroy_sgsr1_resources(r);
-    }
 
     const bool framegen_on = r->framegen_requested || r->dis_requested;
     const bool use_dis = r->dis != NULL;
@@ -2622,6 +2752,9 @@ static bool record_and_submit_frame(VkRenderer* r) {
         if (r->lsfg) {
             VkExtent2D guest = compute_sgsr1_source_extent(r, &snap);
             vkr_lsfg_set_guest_extent(r->lsfg, guest.width, guest.height);
+            if (r->framegen_container_res && snap.screen_width > 0 && snap.screen_height > 0) {
+                composite_extent = compute_container_extent(r, &snap);
+            }
         } else if (use_dis) {
             if (snap.screen_width == 0 || snap.screen_height == 0) {
                 via_composite = false;
@@ -2634,17 +2767,23 @@ static bool record_and_submit_frame(VkRenderer* r) {
     }
 
     uint32_t framegen_capacity = 0;
+    const uint32_t gen_banks = (r->lsfg && !r->dis) ? (uint32_t)VK_FRAMES_IN_FLIGHT : 1u;
     if (via_composite && (r->lsfg || r->dis) && r->swapchain_image_count > 2) {
         framegen_capacity = r->swapchain_image_count - 2;
         const uint32_t engine_max = r->dis ? VKR_DIS_MAX_GENERATIONS : VKR_LSFG_MAX_GENERATIONS;
         if (framegen_capacity > engine_max) framegen_capacity = engine_max;
-        if (VK_FRAMES_IN_FLIGHT + framegen_capacity > VK_MAX_COMPOSITE_TARGETS) {
-            framegen_capacity = VK_MAX_COMPOSITE_TARGETS - VK_FRAMES_IN_FLIGHT;
+        const uint32_t max_targets = r->dis
+            ? (uint32_t)VK_MAX_COMPOSITE_TARGETS
+            : ((uint32_t)VK_MAX_COMPOSITE_TARGETS < (uint32_t)VKR_LSFG_MAX_TARGETS
+                   ? (uint32_t)VK_MAX_COMPOSITE_TARGETS
+                   : (uint32_t)VKR_LSFG_MAX_TARGETS);
+        if (VK_FRAMES_IN_FLIGHT + gen_banks * framegen_capacity > max_targets) {
+            framegen_capacity = (max_targets - VK_FRAMES_IN_FLIGHT) / gen_banks;
         }
     }
 
     if (via_composite) {
-        uint32_t composite_needed = VK_FRAMES_IN_FLIGHT + framegen_capacity;
+        uint32_t composite_needed = VK_FRAMES_IN_FLIGHT + gen_banks * framegen_capacity;
         bool composite_stale = !r->composite_built
             || r->composite_count != composite_needed
             || r->composite[0].width != composite_extent.width
@@ -2652,8 +2791,8 @@ static bool record_and_submit_frame(VkRenderer* r) {
         VkrDisContentRect dis_content = compute_dis_content_rect(
             r, &snap, composite_extent.width, composite_extent.height);
         bool chain_stale =
-            (r->lsfg && vkr_lsfg_needs_rebuild(r->lsfg, r->swapchain_extent.width,
-                                               r->swapchain_extent.height, r->swapchain_format))
+            (r->lsfg && vkr_lsfg_needs_rebuild(r->lsfg, composite_extent.width,
+                                               composite_extent.height, r->swapchain_format))
             || (r->dis && vkr_dis_needs_rebuild(r->dis, composite_extent.width,
                                                 composite_extent.height, r->swapchain_format,
                                                 dis_content));
@@ -2671,8 +2810,9 @@ static bool record_and_submit_frame(VkRenderer* r) {
                 framegen_capacity = 0;
             } else if (r->lsfg) {
                 vkr_lsfg_forget_targets(r->lsfg);
-                if (!vkr_lsfg_prepare(r->lsfg, r->swapchain_extent.width,
-                                      r->swapchain_extent.height, r->swapchain_format)) {
+                r->lsfg_last_source_frames = 0;
+                if (!vkr_lsfg_prepare(r->lsfg, composite_extent.width,
+                                      composite_extent.height, r->swapchain_format)) {
                     framegen_capacity = 0;
                 }
             } else if (r->dis) {
@@ -2689,30 +2829,131 @@ static bool record_and_submit_frame(VkRenderer* r) {
         destroy_composite_targets(r);
     }
 
+    const bool lsfg_rescaling = via_composite && r->lsfg && r->composite_built
+        && (composite_extent.width != r->swapchain_extent.width
+            || composite_extent.height != r->swapchain_extent.height);
+    const bool post_lsfg_sgsr1 = lsfg_rescaling && wants_sgsr1
+        && r->pipelines.effect_pipelines[VK_EFFECT_SGSR1] != VK_NULL_HANDLE
+        && r->composite[0].descriptor_set != VK_NULL_HANDLE;
+    const bool pre_sgsr1 = wants_sgsr1 && !post_lsfg_sgsr1;
+    const uint32_t pre_effect_start = post_lsfg_sgsr1 ? 1u : 0u;
+    const uint32_t pre_effect_count = snap.effect_count > pre_effect_start
+        ? (snap.effect_count - pre_effect_start) : 0u;
+
+    bool needs_fullres_offscreen = pre_effect_count > 0
+        && (!pre_sgsr1 || pre_effect_count > 1u);
+    // offscreen[1] is reached only once the chain writes two distinct offscreen buffers: the
+    // effect loop's dst_idx starts at 1 for a non-SGSR chain but at 0 for an SGSR1-led one
+    // (scene goes to the separate SGSR source), so the threshold is >1 normally, >2 for SGSR.
+    bool needs_second_offscreen = needs_fullres_offscreen
+        && pre_effect_count > (pre_sgsr1 ? 2u : 1u);
+    VkExtent2D offscreen_extent = (via_composite && (lsfg_rescaling || (use_dis && !wants_sgsr1)))
+        ? composite_extent
+        : r->swapchain_extent;
+    VkExtent2D sgsr1_source_extent = pre_sgsr1
+        ? compute_sgsr1_source_extent(r, &snap)
+        : r->swapchain_extent;
+
+    if (wants_sgsr1) {
+        VkExtent2D dbg_extent = post_lsfg_sgsr1 ? composite_extent : sgsr1_source_extent;
+        VkPreRotatedRect dbg_sw = transform_rect_for_pretransform(
+            snap.viewport_set ? snap.viewport_x : 0,
+            snap.viewport_set ? snap.viewport_y : 0,
+            snap.viewport_set ? snap.viewport_w : (int)r->surface_extent.width,
+            snap.viewport_set ? snap.viewport_h : (int)r->surface_extent.height,
+            r->swapchain_extent.width, r->swapchain_extent.height, r->swapchain_transform);
+        VkPreRotatedRect dbg_src = scale_rect_from_swapchain(
+            r, dbg_sw, dbg_extent.width, dbg_extent.height);
+        const double sx = r->swapchain_extent.width
+            ? (double)dbg_extent.width / (double)r->swapchain_extent.width : 1.0;
+        const double exact_x = (double)dbg_sw.x * sx;
+        const uint64_t sig = ((uint64_t)dbg_extent.width << 48)
+                           ^ ((uint64_t)dbg_extent.height << 32)
+                           ^ ((uint64_t)(uint32_t)dbg_sw.x << 16)
+                           ^ (uint64_t)(uint32_t)dbg_sw.w
+                           ^ (post_lsfg_sgsr1 ? 0x1ULL : 0ULL);
+        if (sig != r->sgsr1_dbg_sig) {
+            r->sgsr1_dbg_sig = sig;
+            VK_LOGI("SGSR1 geometry%s: swapchain %ux%u, screen %ux%u, dri3 %ux%u, source %ux%u | "
+                    "viewport swapchain %d,%d %dx%d -> source %d,%d %dx%d (exact x %.3f, "
+                    "err %.3f src px = %.3f target px)",
+                    post_lsfg_sgsr1 ? " (post-LSFG)" : "",
+                    r->swapchain_extent.width, r->swapchain_extent.height,
+                    snap.screen_width, snap.screen_height,
+                    snap.source_width, snap.source_height,
+                    dbg_extent.width, dbg_extent.height,
+                    dbg_sw.x, dbg_sw.y, dbg_sw.w, dbg_sw.h,
+                    dbg_src.x, dbg_src.y, dbg_src.w, dbg_src.h,
+                    exact_x, (double)dbg_src.x - exact_x,
+                    sx > 0.0 ? ((double)dbg_src.x - exact_x) / sx : 0.0);
+        }
+    }
+
+    // Ping-pong targets exist only when the pre-composite chain needs them (SGSR-only writes its
+    // low-res source straight to the swapchain, or post-LSFG SGSR1 draws straight to composite).
+    // Safe under render_mutex (no concurrent swapchain teardown).
+    bool offscreen_dims_stale = !r->offscreen_built
+        || r->offscreen[0].width != offscreen_extent.width
+        || r->offscreen[0].height != offscreen_extent.height;
+    bool second_present = r->offscreen[1].image != VK_NULL_HANDLE;
+    if (needs_fullres_offscreen) {
+        if (offscreen_dims_stale || (needs_second_offscreen && !second_present)) {
+            wait_inflight_frames(r);
+            create_offscreen(r, offscreen_extent.width, offscreen_extent.height,
+                             needs_second_offscreen);
+        } else if (!needs_second_offscreen && second_present) {
+            wait_inflight_frames(r);  // chain no longer reaches offscreen[1]; reclaim it
+            destroy_one_offscreen(r, &r->offscreen[1]);
+        }
+    } else if (r->offscreen_built) {
+        wait_inflight_frames(r);
+        destroy_offscreen(r);
+    }
+    // Only rebuild SGSR1 source on meaningful dim change. Tiny pixmap-size flicker (off-by-
+    // one DRI3 jitter, transient resizes) used to thrash this allocation every frame and
+    // stall the render thread on the full-device wait that preceded it.
+    int sgsr1_dw = (int)r->sgsr1.width  - (int)sgsr1_source_extent.width;
+    int sgsr1_dh = (int)r->sgsr1.height - (int)sgsr1_source_extent.height;
+    if (sgsr1_dw < 0) sgsr1_dw = -sgsr1_dw;
+    if (sgsr1_dh < 0) sgsr1_dh = -sgsr1_dh;
+    bool sgsr1_dim_changed = r->sgsr1.built && (sgsr1_dw > 4 || sgsr1_dh > 4);
+    if (pre_sgsr1 && (!r->sgsr1.built || sgsr1_dim_changed)) {
+        wait_inflight_frames(r);
+        create_sgsr1_resources(r, sgsr1_source_extent.width, sgsr1_source_extent.height);
+    } else if (!pre_sgsr1 && r->sgsr1.built) {
+        wait_inflight_frames(r);
+        destroy_sgsr1_resources(r);
+    }
+
+    // Deduplicate non-new frames (e.g. 60-120 Hz touch/cursor/UI redraws while the game has not
+    // produced a new frame): feeding the same image into LSFG overwrites its (prev, cur) history
+    // ring with zero motion and causes optical flow to oscillate 0 -> BIG -> 0 across 1-120 FPS.
+    const uint64_t src_frames = __atomic_load_n(&r->framegen_source_frames, __ATOMIC_RELAXED);
+    const bool lsfg_dup_frame = (r->lsfg && !use_dis && src_frames > 0
+                                 && src_frames == r->lsfg_last_source_frames);
     uint32_t framegen_planned = 0;
     if (via_composite) {
         const int32_t pending_mhz = __atomic_load_n(&r->framegen_refresh_mhz, __ATOMIC_RELAXED);
         r->framegen_refresh_rate = pending_mhz > 0 ? (float)pending_mhz / 1000.0f : 0.0f;
-        if (r->lsfg) {
+        if (r->lsfg && !lsfg_dup_frame) {
             vkr_lsfg_set_refresh_rate(r->lsfg, r->framegen_refresh_rate);
-            framegen_planned = vkr_lsfg_plan(r->lsfg, framegen_capacity,
-                                             __atomic_load_n(&r->framegen_source_frames,
-                                                             __ATOMIC_RELAXED));
+            framegen_planned = vkr_lsfg_plan(r->lsfg, framegen_capacity, src_frames);
         } else if (r->dis) {
             vkr_dis_configure(r->dis, r->dis_scale, r->dis_target_fps, r->framegen_refresh_rate);
-            framegen_planned = vkr_dis_plan(r->dis, framegen_capacity,
-                                            __atomic_load_n(&r->framegen_source_frames,
-                                                            __ATOMIC_RELAXED));
+            framegen_planned = vkr_dis_plan(r->dis, framegen_capacity, src_frames);
         }
     }
 
     VkCompositeTarget* composite = via_composite ? &r->composite[r->frame_index] : NULL;
 
     uint32_t image_index = 0;
-    VkResult acq = vkAcquireNextImageKHR(r->device, r->swapchain, UINT64_MAX,
+    VkResult acq = vkAcquireNextImageKHR(r->device, r->swapchain, 500000000ULL,
                                          f->image_available, VK_NULL_HANDLE, &image_index);
     bool recreate_after_present = false;
-    if (acq == VK_ERROR_OUT_OF_DATE_KHR) {
+    if (acq == VK_TIMEOUT || acq == VK_NOT_READY) {
+        pthread_mutex_unlock(&r->render_mutex);
+        return false;
+    } else if (acq == VK_ERROR_OUT_OF_DATE_KHR) {
         r->surface_ready = false;
         pthread_mutex_lock(&r->queue_mutex);
         vkQueueWaitIdle(r->graphics_queue);
@@ -2799,14 +3040,14 @@ static bool record_and_submit_frame(VkRenderer* r) {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(f->cmd, &bi);
 
-    bool has_effects = snap.effect_count > 0 && r->offscreen_built;
-    if (snap.effect_count > 0) {
+    bool has_effects = pre_effect_count > 0;
+    if (has_effects) {
         // Don't enter the effect path if a required target's lazy creation failed (else we'd
         // record into a null framebuffer).
         bool full_ok = !needs_fullres_offscreen
             || (r->offscreen_built
                 && (!needs_second_offscreen || r->offscreen[1].image != VK_NULL_HANDLE));
-        has_effects = full_ok && (!wants_sgsr1 || r->sgsr1.built);
+        has_effects = full_ok && (!pre_sgsr1 || r->sgsr1.built);
     }
 
     VkRenderPass final_pass = composite ? r->pipelines.composite_pass
@@ -2824,11 +3065,11 @@ static bool record_and_submit_frame(VkRenderer* r) {
     clear.color.float32[3] = 1.0f;
 
     if (has_effects) {
-        VkOffscreen* scene_target = (wants_sgsr1 && r->sgsr1.built)
+        VkOffscreen* scene_target = (pre_sgsr1 && r->sgsr1.built)
             ? &r->sgsr1.source
             : &r->offscreen[0];
 
-        // Pass 1: render scene to either full-res effect input or SGSR1's low-res source.
+        // Pass 1: render scene to either effect input or SGSR1's low-res source.
         VkRenderPassBeginInfo rpbi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rpbi.renderPass = r->pipelines.offscreen_pass;
         rpbi.framebuffer = scene_target->framebuffer;
@@ -2842,10 +3083,10 @@ static bool record_and_submit_frame(VkRenderer* r) {
         vkCmdEndRenderPass(f->cmd);
 
         // Effect chain: source descriptor moves through ping-pong buffers. When SGSR1 is
-        // first, the first source is low-res and SGSR1 writes full-res output.
+        // first (pre-LSFG), the first source is low-res and SGSR1 writes full-res output.
         VkOffscreen* src_offscreen = scene_target;
         uint32_t dst_idx = (scene_target == &r->offscreen[0]) ? 1u : 0u;
-        for (uint32_t i = 0; i < snap.effect_count; i++) {
+        for (uint32_t i = pre_effect_start; i < snap.effect_count; i++) {
             bool last = (i == snap.effect_count - 1);
             VkEffectSlot* eff = &snap.effects[i];
 
@@ -2883,18 +3124,19 @@ static bool record_and_submit_frame(VkRenderer* r) {
     }
 
     if (composite) {
-        if ((use_dis || r->lsfg) && framegen_capacity > 0) {
+        if ((use_dis || (r->lsfg && !lsfg_dup_frame)) && framegen_capacity > 0) {
             if (use_dis) {
                 vkr_dis_process(r->dis, f->cmd, composite->image,
                                 composite->width, composite->height, gen_count);
             } else {
+                r->lsfg_last_source_frames = src_frames;
                 vkr_lsfg_process(r->lsfg, f->cmd, composite->image,
-                                 r->swapchain_extent.width, r->swapchain_extent.height, gen_count);
+                                 composite->width, composite->height, gen_count);
             }
 
             for (uint32_t g = 0; g < gen_count; g++) {
                 const uint32_t idx = gen_image_index[g];
-                if (r->swapchain_storage) {
+                if (r->swapchain_storage && !lsfg_rescaling && !post_lsfg_sgsr1) {
                     if (use_dis) {
                         vkr_dis_generate_into(r->dis, f->cmd, g, idx,
                                               r->swapchain_images[idx], r->swapchain_views[idx],
@@ -2929,12 +3171,18 @@ static bool record_and_submit_frame(VkRenderer* r) {
                                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                                       VK_ACCESS_TRANSFER_WRITE_BIT, 0);
                 } else {
-                    VkCompositeTarget* gt = &r->composite[VK_FRAMES_IN_FLIGHT + g];
-                    vkr_lsfg_generate_into(r->lsfg, f->cmd, g, VK_FRAMES_IN_FLIGHT + g,
+                    const uint32_t gt_idx =
+                        VK_FRAMES_IN_FLIGHT + r->frame_index * framegen_capacity + g;
+                    VkCompositeTarget* gt = &r->composite[gt_idx];
+                    vkr_lsfg_generate_into(r->lsfg, f->cmd, g, gt_idx,
                                            gt->image, gt->view,
-                                           r->swapchain_extent.width,
-                                           r->swapchain_extent.height);
-                    blit_composite_to_swapchain(r, f->cmd, gt, r->swapchain_images[idx]);
+                                           composite->width, composite->height);
+                    if (post_lsfg_sgsr1 && gt->descriptor_set != VK_NULL_HANDLE) {
+                        upscale_composite_sgsr1_to_swapchain(r, f->cmd, gt, &snap.effects[0],
+                                                             idx, true);
+                    } else {
+                        blit_composite_to_swapchain(r, f->cmd, gt, r->swapchain_images[idx]);
+                    }
                 }
             }
             r->framegen_real_frames++;
@@ -2971,6 +3219,9 @@ static bool record_and_submit_frame(VkRenderer* r) {
                               VK_PIPELINE_STAGE_TRANSFER_BIT,
                               VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                               VK_ACCESS_TRANSFER_WRITE_BIT, 0);
+        } else if (post_lsfg_sgsr1 && composite->descriptor_set != VK_NULL_HANDLE) {
+            upscale_composite_sgsr1_to_swapchain(r, f->cmd, composite, &snap.effects[0],
+                                                 image_index, false);
         } else {
             blit_composite_to_swapchain(r, f->cmd, composite, r->swapchain_images[image_index]);
         }
@@ -3060,9 +3311,13 @@ static bool record_and_submit_frame(VkRenderer* r) {
 
     for (uint32_t g = 0; g < gen_count; g++) {
         wait_sems[wait_count] = f->image_available_gen[g];
-        wait_stages[wait_count] = r->swapchain_storage
-            ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
-            : VK_PIPELINE_STAGE_TRANSFER_BIT;
+        if (post_lsfg_sgsr1) {
+            wait_stages[wait_count] = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        } else if (r->swapchain_storage && !lsfg_rescaling) {
+            wait_stages[wait_count] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        } else {
+            wait_stages[wait_count] = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        }
         wait_count++;
         signal_sems[signal_count++] = r->swapchain_render_finished[gen_image_index[g]];
     }
@@ -3088,6 +3343,12 @@ static bool record_and_submit_frame(VkRenderer* r) {
     pthread_mutex_unlock(&r->queue_mutex);
     if (sr != VK_SUCCESS) {
         VK_LOGE("vkQueueSubmit -> %d", sr);
+        if (sr == VK_ERROR_DEVICE_LOST) {
+            VK_LOGE("vkQueueSubmit returned VK_ERROR_DEVICE_LOST; pausing compositor submissions");
+            r->surface_ready = false;
+            pthread_mutex_unlock(&r->render_mutex);
+            return false;
+        }
         // The frame fence was reset before submit. If submit fails, nothing will ever signal
         // it, so restore a signaled fence before returning or the next frame can block forever.
         vkDestroyFence(r->device, f->in_flight, NULL);
@@ -3188,7 +3449,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
     if (draw_end_ns > draw_begin_ns) r->framegen_draw_ns += draw_end_ns - draw_begin_ns;
     r->framegen_last_end_ns = draw_end_ns;
     r->framegen_timed_frames++;
-    if (r->lsfg) {
+    if (r->lsfg && !lsfg_dup_frame) {
         vkr_lsfg_note_frame(r->lsfg, draw_end_ns > draw_begin_ns ? draw_end_ns - draw_begin_ns : 0,
                             gen_count);
     }
@@ -3211,6 +3472,7 @@ JNIEXPORT jlong JNICALL JNI_FN(nativeCreate)(JNIEnv* env, jclass clazz,
     if (!r) return 0;
     r->target_present_mode = VK_PRESENT_MODE_FIFO_KHR;
     r->validation_enabled = (enableValidationLayers == JNI_TRUE);
+    r->framegen_container_res = true;
     pthread_mutex_init(&r->scene_mutex, NULL);
     pthread_mutex_init(&r->queue_mutex, NULL);
     pthread_mutex_init(&r->texture_mutex, NULL);
@@ -3924,6 +4186,22 @@ JNIEXPORT void JNICALL JNI_FN(nativeSetFrameGenerationMode)(JNIEnv* env, jclass 
     if (framegen_extra_images(r) != previous_images) {
         wait_inflight_frames(r);
         framegen_rebuild_swapchain(r);
+    }
+    pthread_mutex_unlock(&r->render_mutex);
+}
+
+JNIEXPORT void JNICALL JNI_FN(nativeSetFrameGenerationContainerRes)(JNIEnv* env, jclass clazz,
+                                                                    jlong handle,
+                                                                    jboolean enabled) {
+    (void)env; (void)clazz;
+    VkRenderer* r = (VkRenderer*)(intptr_t)handle;
+    if (!r) return;
+
+    const bool want = (enabled == JNI_TRUE);
+    pthread_mutex_lock(&r->render_mutex);
+    if (r->framegen_container_res != want) {
+        r->framegen_container_res = want;
+        VK_LOGI("LSFG container-resolution mode %s", want ? "enabled" : "disabled");
     }
     pthread_mutex_unlock(&r->render_mutex);
 }

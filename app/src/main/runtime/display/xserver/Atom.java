@@ -78,6 +78,7 @@ public abstract class Atom {
               "WM_TRANSIENT_FOR"));
 
   public static synchronized String getName(int id) {
+    if (id <= 0 || id >= atoms.size()) return null;
     return atoms.get(id);
   }
 

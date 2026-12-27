@@ -305,6 +305,26 @@ public class Window extends XResource {
     for (EventListener eventListener : eventListeners) eventListener.sendEvent(event);
   }
 
+  public void collectClients(java.util.IdentityHashMap<XClient, Boolean> out) {
+    if (originClient != null) out.put(originClient, Boolean.TRUE);
+    for (EventListener eventListener : eventListeners) {
+      if (eventListener.client != null) out.put(eventListener.client, Boolean.TRUE);
+    }
+  }
+
+  public XClient getPrimaryClient() {
+    if (originClient != null) return originClient;
+    for (EventListener eventListener : eventListeners) {
+      if (eventListener.client != null && eventListener.isInterestedIn(Event.KEY_PRESS)) {
+        return eventListener.client;
+      }
+    }
+    for (EventListener eventListener : eventListeners) {
+      if (eventListener.client != null) return eventListener.client;
+    }
+    return null;
+  }
+
   public boolean containsPoint(short rootX, short rootY) {
     short[] localPoint = rootPointToLocal(rootX, rootY);
     return localPoint[0] >= 0

@@ -15,7 +15,7 @@ object RetroFrameGen {
         LosslessScaling.isSupportedByGpu(context, SYSTEM_DRIVER)
 
     fun shadersReady(context: Context): Boolean =
-        LosslessScaling.resolveCacheFile(context, true) != null
+        LosslessScaling.isInstalled(context) || supported(context)
 
     fun enabled(context: Context, shortcut: Shortcut?, systemId: String?): Boolean {
         val stored = shortcut?.getExtra(FrameGenOptions.KEY_ENABLED).orEmpty()
@@ -49,15 +49,16 @@ object RetroFrameGen {
         if (!enabled(context, shortcut, systemId)) return FrameGenOptions()
         if (!supported(context)) return FrameGenOptions()
 
-        if (!shadersReady(context)) LosslessAutoImport.sync(context)
-        val cache = LosslessScaling.resolveCacheFile(context, true) ?: return FrameGenOptions()
+        if (!LosslessScaling.isInstalled(context)) LosslessAutoImport.sync(context)
+        val cachePath = LosslessScaling.resolveCachePath(context, LosslessScaling.MODEL_3_1, true)
+            ?.takeIf { it.isNotEmpty() } ?: return FrameGenOptions()
 
         return FrameGenOptions(
             enabled = true,
             multiplier = multiplier(context, shortcut, systemId),
             targetRate = targetRate(context, shortcut, systemId),
             flowScale = flowScale(context, shortcut, systemId),
-            cachePath = cache.absolutePath,
+            cachePath = cachePath,
             driverName = SYSTEM_DRIVER,
             sourceRate = CONSOLE_RATE,
         )
@@ -70,14 +71,15 @@ object RetroFrameGen {
         flowScale: Int,
     ): FrameGenOptions {
         if (!supported(context)) return FrameGenOptions()
-        if (!shadersReady(context)) LosslessAutoImport.sync(context)
-        val cache = LosslessScaling.resolveCacheFile(context, true) ?: return FrameGenOptions()
+        if (!LosslessScaling.isInstalled(context)) LosslessAutoImport.sync(context)
+        val cachePath = LosslessScaling.resolveCachePath(context, LosslessScaling.MODEL_3_1, true)
+            ?.takeIf { it.isNotEmpty() } ?: return FrameGenOptions()
         return FrameGenOptions(
             enabled = true,
             multiplier = FrameGenOptions.clampMultiplier(multiplier),
             targetRate = targetRate.coerceAtLeast(0),
             flowScale = FrameGenOptions.clampFlowScale(flowScale),
-            cachePath = cache.absolutePath,
+            cachePath = cachePath,
             driverName = SYSTEM_DRIVER,
             sourceRate = CONSOLE_RATE,
         )

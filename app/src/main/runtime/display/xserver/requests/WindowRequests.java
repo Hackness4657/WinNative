@@ -221,6 +221,19 @@ public abstract class WindowRequests {
     Property property = window.getProperty(atom);
 
     int bytesAfter = 0;
+    int offset = 0;
+    int length = 0;
+    byte[] data = null;
+    if (property != null && (property.type == type || type == 0)) {
+      data = property.data.array();
+      long byteOffset = Integer.toUnsignedLong(longOffset) * 4L;
+      long requestedBytes = Integer.toUnsignedLong(longLength) * 4L;
+      if (byteOffset > data.length) throw new BadValue(longOffset);
+      offset = (int) byteOffset;
+      length = (int) Math.min((long) data.length - byteOffset, requestedBytes);
+      bytesAfter = data.length - (offset + length);
+    }
+
     try (XStreamLock lock = outputStream.lock()) {
       if (property == null) {
         outputStream.writeByte(RESPONSE_CODE_SUCCESS);
@@ -241,12 +254,6 @@ public abstract class WindowRequests {
         outputStream.writeInt(0);
         outputStream.writePad(12);
       } else {
-        byte[] data = property.data.array();
-        int offset = longOffset * 4;
-        int length = Math.min(data.length - offset, longLength * 4);
-        if (length < 0) throw new BadValue(longOffset);
-        bytesAfter = data.length - (offset + length);
-
         outputStream.writeByte(RESPONSE_CODE_SUCCESS);
         outputStream.writeByte(property.format.value);
         outputStream.writeShort(sequenceNumber);

@@ -2756,6 +2756,59 @@
     <string name="frame_generation_preset_performance_note" formatted="false">以 50% 解析度估算移動。約為「畫質」GPU 負載的 46%，幾乎沒有可見損失。</string>
     <string name="frame_generation_preset_balanced_note" formatted="false">以 70% 解析度估算移動。約為「畫質」GPU 負載的 61%。建議用於掌機。</string>
     <string name="frame_generation_preset_quality_note" formatted="false">以完整解析度估算移動。負載最高；僅在遊戲有 GPU 餘裕時使用。</string>
+    <string name="session_drawer_frame_generation_flow_scale">光流解析度比例</string>
+    <string name="session_drawer_frame_generation_flow_scale_note">以 %1$d%% 解析度估算畫面動態。越低越省 GPU（高負載遊戲建議 25%%–40%%）。</string>
+    <string name="session_drawer_frame_generation_container_res">以遊戲解析度補幀</string>
+    <string name="session_drawer_frame_generation_container_res_note">先在容器／遊戲解析度下跑 LSFG（720p→1080p 可省下逾半補幀算力），再放大到顯示器；同時開啟 SGSR 1 時會改在 LSFG 之後升頻。</string>
+    <string name="session_drawer_rail_label_performance">效能</string>
+    <string name="session_drawer_performance_title">效能控制</string>
+    <string name="session_drawer_performance_subtitle">即時套用於此工作階段 · 退出後自動還原</string>
+    <string name="session_drawer_performance_panel_opacity">面板透明度</string>
+    <string name="session_drawer_performance_quick_no_root">快速控制 · 免 ROOT</string>
+    <string name="session_drawer_performance_sustained_title">持續效能模式</string>
+    <string name="session_drawer_performance_sustained_desc">維持穩定時脈以避免過熱降頻。</string>
+    <string name="session_drawer_performance_sustained_help">透過 Android 持續效能模式維持穩定時脈，減少 SoC 衝高後驟降頻。不需要 Root 權限。</string>
+    <string name="session_drawer_performance_sustained_unsupported">此裝置的系統不支援持續效能模式。</string>
+    <string name="session_drawer_performance_priority_title">執行緒優先權提升</string>
+    <string name="session_drawer_performance_priority_desc">提高模擬器執行緒優先順序，讓排程優先分配給遊戲。</string>
+    <string name="session_drawer_performance_priority_help">提升模擬器與遊戲行程的執行緒優先權，讓 CPU 排程器優先處理遊戲而非背景工作。不需要 Root 權限。</string>
+    <string name="session_drawer_performance_big_cores_title">優先使用大核</string>
+    <string name="session_drawer_performance_big_cores_desc">將模擬器高負載執行緒導向大核／超大核叢集。</string>
+    <string name="session_drawer_performance_big_cores_help">將模擬器與遊戲的執行緒綁定至大核／超大核 CPU 叢集，避免被排到小核（省電核）。不需要 Root 權限。</string>
+    <string name="session_drawer_performance_gpu_max_title">鎖定 GPU 最高頻率</string>
+    <string name="session_drawer_performance_gpu_max_desc_adreno">Adreno：透過 /dev/kgsl-3d0 鎖定 — 免 Root 即可生效。</string>
+    <string name="session_drawer_performance_gpu_max_desc_unavailable">免 Root 鎖頻需高通 Adreno GPU（/dev/kgsl-3d0）。</string>
+    <string name="session_drawer_performance_gpu_max_help">將 GPU 鎖定在最高效能檔位。在 Adreno 裝置上直接透過 App 自身的 /dev/kgsl-3d0 電源約束與 Turbo 屬性運作，完全不需 Root（系統溫控保護仍會生效）。</string>
+    <string name="session_drawer_performance_thermal_title">WinNative 溫控控制器</string>
+    <string name="session_drawer_performance_thermal_desc">關閉＝任何溫控狀態都維持 custom22 的時脈與幀率。</string>
+    <string name="session_drawer_performance_thermal_help">關閉時，WinNative 會保持 GPU 鎖頻與 NOP keepalive，且不下修 FPS 上限，行為與 custom22 相同。僅在你希望於 thermal critical 時由 WinNative 釋放鎖頻並降低 FPS 目標時再開啟。</string>
+    <string name="session_drawer_performance_gpu_cap_title">GPU 使用率上限鎖（XR 空間餘裕）</string>
+    <string name="session_drawer_performance_gpu_cap_desc" formatted="false">註記：使用 XR 眼鏡時，100% GPU 使用率會影響空間計算（3DoF／6DoF 定位與畫面穩像），導致虛擬螢幕跳動。設為 85%（或 80%）可保留空間計算餘裕（免 Root）。</string>
+    <string name="session_drawer_performance_gpu_cap_help" formatted="false">使用 XR／AR 眼鏡（如 XREAL Aura）時，若 GPU 使用率衝到 90%–100%，會搶走系統空間計算合成器（3DoF／6DoF 追蹤與 Timewarp 穩像）的運算時間，導致虛擬螢幕跳動。\n\n開啟 GPU 使用率上限鎖（建議 85% 或 80%）後，系統會即時監控 GPU 負載並平滑動態調節遊戲送幀速度，同時在啟動時將 WinNative 合成佇列降為低優先權禮讓 XR 合成器。全程免 Root，關閉容器後自動還原。</string>
+    <string name="session_drawer_performance_gpu_cap_off">關閉</string>
+    <string name="session_drawer_performance_gpu_cap_value">%1$d%%</string>
+    <string name="session_drawer_performance_gpu_cap_active_badge">護航控幀中 · %1$d fps</string>
+    <string name="session_drawer_performance_using_global">使用全域預設</string>
+    <string name="session_drawer_performance_override_reset">此遊戲覆蓋 · 點此恢復全域預設</string>
+    <string name="session_drawer_performance_save_as_global">將目前設定存為全域預設</string>
+    <string name="session_drawer_performance_saved_global_toast">已儲存為全域效能預設</string>
+    <string name="session_drawer_performance_got_it">知道了</string>
+    <string name="session_drawer_performance_telemetry">GPU %1$d MHz · 大核 %2$d/%3$d</string>
+    <string name="session_drawer_performance_telemetry_with_load">GPU %1$d%% · %2$d MHz · 大核 %3$d/%4$d</string>
+    <string name="session_drawer_performance_telemetry_with_cap">GPU %1$d%% · %2$d MHz · 護航 %3$d fps</string>
+    <string name="session_drawer_performance_telemetry_load_only">GPU %1$d%% · 大核 %2$d/%3$d</string>
+    <string name="session_drawer_performance_telemetry_cores_only">大核 %1$d/%2$d</string>
+    <string name="settings_other_performance_title">效能預設（免 Root）</string>
+    <string name="session_drawer_frame_generation_model">補幀模型版本</string>
+    <string name="session_drawer_frame_generation_model_3_1">LSFG 3.1</string>
+    <string name="session_drawer_frame_generation_model_4_0">LSFG 4.0</string>
+    <string name="session_drawer_frame_generation_model_zerofg">ZeroFG 1.3</string>
+    <string name="session_drawer_frame_generation_model_zerofg_note">內建 Vulkan 1.3 稠密光流＋HUD S.H.I.E.L.D. 護盾＋Motion R.A.N.G.E. 防光環（直寫 RGBA8 免 Blit，不需 Lossless.dll）。</string>
+    <string name="session_drawer_frame_generation_model_4_0_missing">請在遊戲設定中匯入 Steam 預設正式版的 Lossless.dll 以啟用 LSFG 4.0（會保留原本的 3.1）。</string>
+    <string name="session_drawer_frame_generation_precision">4.0 運算精度</string>
+    <string name="session_drawer_frame_generation_precision_fp32">FP32</string>
+    <string name="session_drawer_frame_generation_precision_fp16">混合 FP16</string>
+    <string name="session_drawer_frame_generation_precision_note">預設為 FP32；Adreno 8xx／750 開混合 FP16 通常更快（部分 Adreno 740 反而是 FP32 較快）。</string>
     <string name="settings_frame_generation_title">影格生成</string>
     <string name="settings_frame_generation_importing">正在尋找 Lossless Scaling…</string>
     <string name="settings_frame_generation_ready">Lossless Scaling 著色器已就緒。</string>
@@ -2966,5 +3019,56 @@
     <string name="settings_drivers_routed">已辨識驅動程式並安裝至 %1$s。</string>
     <string name="linux_child_processes_message">Android 會限制應用程式的背景程序數量，而 Linux 工作階段遠超此限制：Steam 或遊戲可能在遊玩時被終止。請在開發人員選項中開啟「停用子程序限制」。現在開啟嗎？</string>
     <string name="linux_child_processes_adb">Android 會限制應用程式的背景程序數量，而 Linux 工作階段遠超此限制：Steam 或遊戲可能在遊玩時被終止。此 Android 版本沒有該開關。請在電腦上執行：\n\nadb shell settings put global settings_enable_monitor_phantom_procs false</string>
+
+    <string name="controller_visibility_section">遊戲可見手把</string>
+    <string name="controller_visibility_title">只讓遊戲看到的手把</string>
+    <string name="controller_visibility_follow_global">跟隨全域設定</string>
+    <string name="controller_visibility_follow_parent">跟隨容器／全域設定</string>
+    <string name="controller_visibility_all">全部手把（預設）</string>
+    <string name="controller_visibility_virtual_only">僅虛擬手把（隱藏全部實體手把）</string>
+    <string name="controller_visibility_none">無（隱藏全部手把，含虛擬手把）</string>
+    <string name="controller_visibility_disconnected_fmt">%1$s（未連線）</string>
+    <string name="controller_visibility_rescan">重新掃描</string>
+    <string name="controller_visibility_hide_virtual_title">隱藏虛擬手把</string>
+    <string name="controller_visibility_hide_virtual_summary">對遊戲隱藏螢幕觸控虛擬手把。</string>
+    <string name="controller_visibility_global_override_title">全域設定覆蓋其他獨立設定</string>
+    <string name="controller_visibility_global_override_summary">開啟後將以全域設定覆蓋容器與遊戲的獨立設定（已勾選「獨立設定永遠不被覆蓋」的項目除外）。</string>
+    <string name="controller_visibility_never_override_title">獨立設定永遠不被覆蓋</string>
+    <string name="controller_visibility_never_override_summary">勾選後即使全域開啟覆蓋，仍永遠優先保留此獨立設定。</string>
+
+    <string name="session_drawer_zhuyin_input">繁體中文／注音輸入</string>
+    <string name="session_drawer_rail_label_zhuyin_input">注音</string>
+    <string name="zhuyin_bar_mode_builtin">內建注音</string>
+    <string name="zhuyin_bar_mode_system">系統輸入法</string>
+    <string name="zhuyin_bar_keypad_toggle">注音鍵盤</string>
+    <string name="zhuyin_bar_delivery_direct">直送模式</string>
+    <string name="zhuyin_bar_delivery_paste">貼上 (Ctrl+V)</string>
+    <string name="zhuyin_bar_send_enter">+Enter</string>
+    <string name="zhuyin_bar_hint_builtin">大千注音輸入（實體鍵盤或點擊下方鍵盤）…</string>
+    <string name="zhuyin_bar_hint_system">使用系統注音輸入法打繁體中文，按傳送送入遊戲…</string>
+    <string name="zhuyin_bar_send">傳送</string>
+    <string name="zhuyin_bar_first_tone_space">一聲 / 空白</string>
+    <string name="zhuyin_bar_backspace">退格</string>
+    <string name="zhuyin_bar_game_controls_label">遊戲欄：</string>
+    <string name="zhuyin_bar_game_backspace">刪字</string>
+    <string name="zhuyin_bar_game_backspace_desc">刪除遊戲文字欄中的字（長按連刪）</string>
+    <string name="zhuyin_bar_game_delete">後刪</string>
+    <string name="zhuyin_bar_game_enter">↵ Enter</string>
+    <string name="directaudio_unavailable">此 Wine 版本不支援 DirectAudio，改用 PulseAudio</string>
+    <string name="preloader_launch_failed">啟動失敗：%1$s</string>
+    <string name="containers_gamescope_section">GameScope</string>
+    <string name="linux_steam_library_preferred">WinNative</string>
+    <string name="display_server_x11">X11</string>
+    <string name="display_server_wayland">Wayland</string>
+    <string name="gamescope_proton_default">WN Proton Experimental</string>
+    <string name="fps_limiter_limit">上限</string>
+    <string name="sgsr_upscale_mode_label">算繪縮放倍率</string>
+    <string name="sgsr_upscale_mode_1">原生容器解析度 (1.0x → 螢幕)</string>
+    <string name="sgsr_upscale_mode_2">極致畫質 (1.25x)</string>
+    <string name="sgsr_upscale_mode_3">畫質優先 (1.33x)</string>
+    <string name="sgsr_upscale_mode_4">平衡 (1.5x)</string>
+    <string name="sgsr_upscale_mode_5">效能優先 (1.67x)</string>
+    <string name="sgsr_upscale_mode_6">極致效能 (2.0x)</string>
+    <string name="sgsr_upscale_mode_note">啟動時降低容器算繪解析度，並透過 Snapdragon™ 遊戲超解析度 1 升頻至螢幕解析度。</string>
 </resources>
 

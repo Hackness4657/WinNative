@@ -170,7 +170,7 @@ public class PresentExtension
   private int targetFps(XServer xs) {
     com.winlator.cmod.runtime.display.renderer.VulkanRenderer renderer =
         xs != null ? xs.getRenderer() : null;
-    return renderer != null ? renderer.getFpsLimit() : 0;
+    return renderer != null ? renderer.getEffectiveFpsLimit() : 0;
   }
 
   private void scheduleIdleNotify(

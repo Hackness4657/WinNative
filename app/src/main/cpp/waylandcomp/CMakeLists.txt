@@ -62,6 +62,8 @@ if (TARGET dxbc AND TARGET wfg)
             ${FRAMEGEN_DIR}/lsfg/lsfg_gamma.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_delta.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_chain.cpp
+            ${FRAMEGEN_DIR}/lsfg/lsfg4_model.cpp
+            ${FRAMEGEN_DIR}/lsfg/lsfg4_chain.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_pacer.cpp
             ${FRAMEGEN_DIR}/lsfg/vkr_lsfg.cpp
     )
@@ -69,7 +71,7 @@ if (TARGET dxbc AND TARGET wfg)
     target_compile_definitions(wnwayland PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
     target_compile_options(wnwayland PRIVATE -fvisibility=hidden)
     target_compile_features(wnwayland PRIVATE cxx_std_17)
-    target_link_libraries(wnwayland dxbc wfg)
+    target_link_libraries(wnwayland dxbc wfg zerofg)
     add_dependencies(wnwayland winlator_shaders)
 else()
     target_sources(wnwayland PRIVATE src/framegen_engine_stub.c)
