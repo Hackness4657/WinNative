@@ -34,18 +34,63 @@ class ZhuyinAndX11UnicodeTest {
         assertEquals(ZhuyinComposer.KeyResult.Committed("你"), composer.handleDaqianKey('1'))
         assertFalse(composer.isComposing)
 
-        // 好 = c(ㄏ) l(ㄠ) 3(ˇ)
+        // 好 = c(ㄏ) l(ㄠ) 3(ˇ). Dictionary order already ranks 好 ahead of 郝.
         composer.handleDaqianKey('c')
         composer.handleDaqianKey('l')
         composer.handleDaqianKey('3')
+        assertEquals("ㄏㄠˇ", composer.composingReading)
         assertEquals("好", composer.candidates.first())
+        assertEquals("郝", composer.candidates[1])
 
-        // Typing next syllable auto-commits candidate #0 ("好") and starts 的 = 2(ㄉ) k(ㄜ) 7(˙)
-        assertEquals(ZhuyinComposer.KeyResult.Committed("好"), composer.handleDaqianKey('2'))
+        // After a tone, digits 1-9 select candidates (overlay labels them "1.好", "2.郝").
+        // Key 2 therefore commits 郝, not 好. Commit the default with 1, then type 的.
+        assertEquals(ZhuyinComposer.KeyResult.Committed("好"), composer.handleDaqianKey('1'))
+        assertFalse(composer.isComposing)
+
+        // 的 = 2(ㄉ) k(ㄜ) 7(˙)
+        composer.handleDaqianKey('2')
         composer.handleDaqianKey('k')
         composer.handleDaqianKey('7')
         assertEquals("的", composer.candidates.first())
         assertEquals("的", composer.selectCandidate(0))
+    }
+
+    @Test
+    fun daqianDigitTwoSelectsSecondHaoCandidate() {
+        val composer = ZhuyinComposer(loadBundledDictionary())
+        composer.handleDaqianKey('c')
+        composer.handleDaqianKey('l')
+        composer.handleDaqianKey('3')
+        assertEquals("好", composer.candidates.first())
+        assertEquals(ZhuyinComposer.KeyResult.Committed("郝"), composer.handleDaqianKey('2'))
+    }
+
+    @Test
+    fun nextLetterSyllableAutoCommitsDefaultHao() {
+        val composer = ZhuyinComposer(loadBundledDictionary())
+        composer.handleDaqianKey('c')
+        composer.handleDaqianKey('l')
+        composer.handleDaqianKey('3')
+        // 's' is ㄋ, not a candidate digit, so candidate #0 (好) auto-commits.
+        assertEquals(ZhuyinComposer.KeyResult.Committed("好"), composer.handleDaqianKey('s'))
+        assertEquals("ㄋ", composer.composingReading)
+    }
+
+    @Test
+    fun commonSyllableDefaultCandidatesAreSane() {
+        val composer = ZhuyinComposer(loadBundledDictionary())
+        fun firstAfter(vararg keys: Char): String {
+            composer.clear()
+            keys.forEach { composer.handleDaqianKey(it) }
+            return composer.candidates.first()
+        }
+        assertEquals("你", firstAfter('s', 'u', '3'))
+        assertEquals("我", firstAfter('j', 'i', '3'))
+        assertEquals("是", firstAfter('g', '4'))
+        assertEquals("的", firstAfter('2', 'k', '7'))
+        assertEquals("好", firstAfter('c', 'l', '3'))
+        assertEquals("中", firstAfter('5', 'j', '/', ' '))
+        assertEquals("文", firstAfter('j', 'p', '6'))
     }
 
     @Test
