@@ -186,6 +186,10 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom26：溫控控制器改為使用者開關，預設關閉＝custom22 行為**：
+            1. custom25 在 `throttle: critical` 仍會釋放 GPU 鎖頻、停止 NOP keepalive，並把 FPS 上限往下修，同一 FF14 場景仍是 GPU ~315 MHz、DXVK 15→29。
+            2. 新增「WinNative thermal controller」設定，**預設關閉**。關閉時任何 thermal status（0–6）都不釋放鎖頻、不停 NOP、不下修 FPS 上限，與 custom22 相同。
+            3. Overlay 顯示 `throttle: … (OS)` 或 `(WinNative)`，以及 `clock lock: held/off`。XR GPU 使用率上限仍可由使用者設定。注音／Google 語音輸入路徑未改。
           - **custom25：修正 custom23/24 在 `throttle: severe` 時誤降 GPU 時脈與基礎幀率**：
             1. custom22 在 SEVERE 仍維持 GPU 鎖頻與原本 FPS 目標；custom23/24 在 status≥3 就釋放 GPU max-clock lock、停止 NOP keepalive，並讓 thermal headroom 把真實幀上限一路降到 15，造成同一場景從 30→60 變成 15→30、GPU 從 ~533–601 MHz 掉到 ~313 MHz。
             2. 現改為僅在 **CRITICAL（status≥4）** 才釋放鎖頻／下修 FPS 目標；SEVERE 維持 custom22 效能。GPU 使用率上限（XR 空間合成器保護）仍可由使用者設定。

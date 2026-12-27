@@ -30,8 +30,13 @@ class ThermalHeadroomController(
         recoverSinceMs = 0L
     }
 
-    fun tick(nowMs: Long, headroom: Float, thermalStatus: Int = ThermalPerfPolicy.STATUS_CRITICAL): Int {
-        if (!ThermalPerfPolicy.allowsHeadroomFpsStepDown(thermalStatus)) {
+    fun tick(
+        nowMs: Long,
+        headroom: Float,
+        thermalStatus: Int = ThermalPerfPolicy.STATUS_CRITICAL,
+        controllerEnabled: Boolean = true,
+    ): Int {
+        if (!ThermalPerfPolicy.allowsHeadroomFpsStepDown(controllerEnabled, thermalStatus)) {
             reset()
             return 0
         }
@@ -85,8 +90,13 @@ class ThermalStatusFallback(
         coolSinceMs = 0L
     }
 
-    fun onStatus(nowMs: Long, status: Int): Boolean {
-        if (ThermalPerfPolicy.releasesGpuClockLock(status)) {
+    fun onStatus(nowMs: Long, status: Int, controllerEnabled: Boolean = true): Boolean {
+        if (!controllerEnabled) {
+            engaged = false
+            coolSinceMs = 0L
+            return false
+        }
+        if (ThermalPerfPolicy.releasesGpuClockLock(true, status)) {
             engaged = true
             coolSinceMs = 0L
             return true

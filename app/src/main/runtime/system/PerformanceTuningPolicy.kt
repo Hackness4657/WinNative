@@ -11,6 +11,7 @@ object PerformanceTuningPolicy {
     const val PREF_THREAD_PRIORITY = "perf_global_thread_priority_boost"
     const val PREF_PREFER_BIG_CORES = "perf_global_prefer_big_cores"
     const val PREF_LOCK_GPU_MAX = "perf_global_lock_gpu_max_clock"
+    const val PREF_THERMAL_CONTROLLER = "perf_global_thermal_controller"
     const val PREF_GPU_LOAD_CAP = "perf_global_gpu_load_cap_percent"
     const val PREF_PANEL_OPACITY = "perf_panel_opacity_percent"
 
@@ -18,6 +19,7 @@ object PerformanceTuningPolicy {
     const val EXTRA_THREAD_PRIORITY = "perfThreadPriorityBoost"
     const val EXTRA_PREFER_BIG_CORES = "perfPreferBigCores"
     const val EXTRA_LOCK_GPU_MAX = "perfLockGpuMaxClock"
+    const val EXTRA_THERMAL_CONTROLLER = "perfThermalController"
     const val EXTRA_GPU_LOAD_CAP = "perfGpuLoadCapPercent"
 
     const val GPU_LOAD_CAP_OFF = 0
@@ -33,6 +35,7 @@ object PerformanceTuningPolicy {
         val threadPriorityBoost: Boolean = false,
         val preferBigCores: Boolean = false,
         val lockGpuMaxClock: Boolean = false,
+        val thermalController: Boolean = false,
         val gpuLoadCapPercent: Int = GPU_LOAD_CAP_OFF,
     )
 
@@ -51,6 +54,7 @@ object PerformanceTuningPolicy {
         val threadPriorityBoost: ToggleState,
         val preferBigCores: ToggleState,
         val lockGpuMaxClock: ToggleState,
+        val thermalController: ToggleState,
         val gpuLoadCap: IntState,
         val panelOpacityPercent: Int,
     )
@@ -104,6 +108,7 @@ object PerformanceTuningPolicy {
             threadPriorityBoost = prefs.getBoolean(PREF_THREAD_PRIORITY, false),
             preferBigCores = prefs.getBoolean(PREF_PREFER_BIG_CORES, false),
             lockGpuMaxClock = prefs.getBoolean(PREF_LOCK_GPU_MAX, false),
+            thermalController = prefs.getBoolean(PREF_THERMAL_CONTROLLER, false),
             gpuLoadCapPercent = defaultGpuLoadCapPercent(prefs, context),
         )
     }
@@ -115,6 +120,7 @@ object PerformanceTuningPolicy {
             ?.putBoolean(PREF_THREAD_PRIORITY, defaults.threadPriorityBoost)
             ?.putBoolean(PREF_PREFER_BIG_CORES, defaults.preferBigCores)
             ?.putBoolean(PREF_LOCK_GPU_MAX, defaults.lockGpuMaxClock)
+            ?.putBoolean(PREF_THERMAL_CONTROLLER, defaults.thermalController)
             ?.putInt(PREF_GPU_LOAD_CAP, normalizeGpuLoadCap(defaults.gpuLoadCapPercent))
             ?.apply()
     }
@@ -190,6 +196,7 @@ object PerformanceTuningPolicy {
             threadPriorityBoost = resolveOne(g.threadPriorityBoost, shortcut, container, EXTRA_THREAD_PRIORITY),
             preferBigCores = resolveOne(g.preferBigCores, shortcut, container, EXTRA_PREFER_BIG_CORES),
             lockGpuMaxClock = resolveOne(g.lockGpuMaxClock, shortcut, container, EXTRA_LOCK_GPU_MAX),
+            thermalController = resolveOne(g.thermalController, shortcut, container, EXTRA_THERMAL_CONTROLLER),
             gpuLoadCap = resolveInt(g.gpuLoadCapPercent, shortcut, container, EXTRA_GPU_LOAD_CAP),
             panelOpacityPercent = loadPanelOpacity(prefs),
         )
@@ -210,6 +217,7 @@ object PerformanceTuningPolicy {
                 EXTRA_THREAD_PRIORITY -> g.threadPriorityBoost
                 EXTRA_PREFER_BIG_CORES -> g.preferBigCores
                 EXTRA_LOCK_GPU_MAX -> g.lockGpuMaxClock
+                EXTRA_THERMAL_CONTROLLER -> g.thermalController
                 else -> false
             }
 
@@ -236,6 +244,7 @@ object PerformanceTuningPolicy {
                     EXTRA_THREAD_PRIORITY -> PREF_THREAD_PRIORITY
                     EXTRA_PREFER_BIG_CORES -> PREF_PREFER_BIG_CORES
                     EXTRA_LOCK_GPU_MAX -> PREF_LOCK_GPU_MAX
+                    EXTRA_THERMAL_CONTROLLER -> PREF_THERMAL_CONTROLLER
                     else -> return
                 }
             prefs.edit().putBoolean(prefKey, value).apply()
@@ -311,6 +320,7 @@ object PerformanceTuningPolicy {
                 threadPriorityBoost = state.threadPriorityBoost.enabled,
                 preferBigCores = state.preferBigCores.enabled,
                 lockGpuMaxClock = state.lockGpuMaxClock.enabled,
+                thermalController = state.thermalController.enabled,
                 gpuLoadCapPercent = state.gpuLoadCap.value,
             ),
         )
@@ -319,6 +329,7 @@ object PerformanceTuningPolicy {
             EXTRA_THREAD_PRIORITY,
             EXTRA_PREFER_BIG_CORES,
             EXTRA_LOCK_GPU_MAX,
+            EXTRA_THERMAL_CONTROLLER,
             EXTRA_GPU_LOAD_CAP,
         ).forEach { key ->
             shortcut?.putExtra(key, null)

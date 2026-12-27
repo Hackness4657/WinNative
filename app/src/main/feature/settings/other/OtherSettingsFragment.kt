@@ -220,6 +220,11 @@ class OtherSettingsFragment : Fragment() {
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(lockGpuMaxClock = checked))
                             refresh()
                         },
+                        onPerfThermalControllerChanged = { checked ->
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
+                            PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(thermalController = checked))
+                            refresh()
+                        },
                         onPerfGpuLoadCapChanged = { capPercent ->
                             val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(gpuLoadCapPercent = capPercent))
@@ -304,6 +309,7 @@ class OtherSettingsFragment : Fragment() {
                 perfThreadPriorityBoost = perfGlobals.threadPriorityBoost,
                 perfPreferBigCores = perfGlobals.preferBigCores,
                 perfLockGpuMaxClock = perfGlobals.lockGpuMaxClock,
+                perfThermalController = perfGlobals.thermalController,
                 perfGpuLoadCapPercent = perfGlobals.gpuLoadCapPercent,
                 imagefsInstallProgress = uiState.imagefsInstallProgress,
             )

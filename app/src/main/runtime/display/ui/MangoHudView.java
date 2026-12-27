@@ -19,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.preference.PreferenceManager;
+import com.winlator.cmod.runtime.display.SessionPerfOverlayState;
 import com.winlator.cmod.runtime.system.CPUStatus;
 import java.io.BufferedReader;
 import java.io.File;
@@ -1258,7 +1259,10 @@ public class MangoHudView extends View {
       w = Math.max(w, smallCharW * 16);
     }
     if (elements[EL_CLOCK]) smallRows++;
-    if (elements[EL_THROTTLE] && throttleStatus > 0) smallRows++;
+    if (elements[EL_THROTTLE] && throttleStatus > 0) {
+      smallRows += 2;
+      w = Math.max(w, smallCharW * 32);
+    }
     w = Math.max(w, charW * 13f);
     float h = rows * rowH + smallRows * smallRowH;
     if (elements[EL_GRAPH]) {
@@ -1382,9 +1386,13 @@ public class MangoHudView extends View {
         y += smallRowH;
       }
       if (elements[EL_THROTTLE] && throttleStatus > 0) {
-        String text = THROTTLE_TEXT[throttleStatus];
+        boolean winNative = SessionPerfOverlayState.winNativeThrottling;
+        String text = THROTTLE_TEXT[throttleStatus] + (winNative ? " (WinNative)" : " (OS)");
         int color = throttleStatus >= 3 ? C_THROTTLE_HOT : C_THROTTLE_WARN;
         drawOutlinedSmall(canvas, text, 0, text.length(), pad, y + smallBaseline, color);
+        y += smallRowH;
+        String lockText = SessionPerfOverlayState.gpuClockLockHeld ? "clock lock: held" : "clock lock: off";
+        drawOutlinedSmall(canvas, lockText, 0, lockText.length(), pad, y + smallBaseline, C_TEXT);
         y += smallRowH;
       }
       if (elements[EL_GRAPH]) {

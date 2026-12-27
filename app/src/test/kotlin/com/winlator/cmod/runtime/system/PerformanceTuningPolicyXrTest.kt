@@ -8,4 +8,10 @@ class PerformanceTuningPolicyXrTest {
     fun unsetPrefDefaultsOffWithoutContext() {
         assertEquals(0, PerformanceTuningPolicy.defaultGpuLoadCapPercent(null, null))
     }
+
+    @Test
+    fun thermalControllerDefaultsOff() {
+        assertEquals(false, PerformanceTuningPolicy.GlobalDefaults().thermalController)
+        assertEquals(false, PerformanceTuningPolicy.loadGlobal(null).thermalController)
+    }
 }

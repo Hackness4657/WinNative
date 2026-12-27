@@ -1344,7 +1344,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 perfTuningState.getThreadPriorityBoost().getEnabled(),
                 perfTuningState.getPreferBigCores().getEnabled(),
                 perfTuningState.getLockGpuMaxClock().getEnabled(),
-                gpuCap);
+                gpuCap,
+                perfTuningState.getThermalController().getEnabled());
     }
 
     private void saveFrameGenerationSettings() {
@@ -5761,6 +5762,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 perfTuningState.getPreferBigCores().getUsingGlobalDefault(),
                 perfTuningState.getLockGpuMaxClock().getEnabled(),
                 perfTuningState.getLockGpuMaxClock().getUsingGlobalDefault(),
+                perfTuningState.getThermalController().getEnabled(),
+                perfTuningState.getThermalController().getUsingGlobalDefault(),
                 perfCtrl.getAdrenoGpuAvailable(),
                 perfCtrl.getBigCoreCount(),
                 perfCtrl.getTotalCoreCount(),
@@ -6826,6 +6829,15 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         PerformanceTuningPolicy.setOverride(
                                 preferences, shortcut, container,
                                 PerformanceTuningPolicy.EXTRA_LOCK_GPU_MAX, enabled);
+                        applyPerformanceTuningLive();
+                        renderDrawerMenu();
+                    }
+
+                    @Override
+                    public void onPerformanceThermalControllerChanged(boolean enabled) {
+                        PerformanceTuningPolicy.setOverride(
+                                preferences, shortcut, container,
+                                PerformanceTuningPolicy.EXTRA_THERMAL_CONTROLLER, enabled);
                         applyPerformanceTuningLive();
                         renderDrawerMenu();
                     }

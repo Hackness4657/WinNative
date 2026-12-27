@@ -147,6 +147,7 @@ data class OtherSettingsState(
     val perfThreadPriorityBoost: Boolean = false,
     val perfPreferBigCores: Boolean = false,
     val perfLockGpuMaxClock: Boolean = false,
+    val perfThermalController: Boolean = false,
     val perfGpuLoadCapPercent: Int = 0,
     val imagefsInstallProgress: Int? = null,
 )
@@ -200,6 +201,7 @@ fun OtherSettingsScreen(
     onPerfThreadPriorityChanged: (Boolean) -> Unit = {},
     onPerfPreferBigCoresChanged: (Boolean) -> Unit = {},
     onPerfLockGpuMaxChanged: (Boolean) -> Unit = {},
+    onPerfThermalControllerChanged: (Boolean) -> Unit = {},
     onPerfGpuLoadCapChanged: (Int) -> Unit = {},
     onRunSetupWizard: () -> Unit,
     onReinstallImagefs: () -> Unit,
@@ -433,6 +435,14 @@ fun OtherSettingsScreen(
                 icon = Icons.Outlined.Bolt,
                 checked = state.perfLockGpuMaxClock,
                 onCheckedChange = onPerfLockGpuMaxChanged,
+            )
+
+            SettingsToggleCard(
+                title = stringResource(R.string.session_drawer_performance_thermal_title),
+                subtitle = stringResource(R.string.session_drawer_performance_thermal_desc),
+                icon = Icons.Outlined.Bolt,
+                checked = state.perfThermalController,
+                onCheckedChange = onPerfThermalControllerChanged,
             )
 
             PerfGpuCapDefaultCard(

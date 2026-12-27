@@ -730,6 +730,8 @@ data class XServerDrawerState(
     val perfPreferBigCoresUsingGlobal: Boolean = true,
     val perfLockGpuMaxClock: Boolean = false,
     val perfLockGpuMaxUsingGlobal: Boolean = true,
+    val perfThermalController: Boolean = false,
+    val perfThermalControllerUsingGlobal: Boolean = true,
     val perfGpuLoadCapPercent: Int = 0,
     val perfGpuLoadCapUsingGlobal: Boolean = true,
     val perfLiveGpuGuardFps: Int = 0,
@@ -1227,6 +1229,8 @@ interface XServerDrawerActionListener {
 
     fun onPerformanceLockGpuMaxChanged(enabled: Boolean)
 
+    fun onPerformanceThermalControllerChanged(enabled: Boolean)
+
     fun onPerformanceGpuLoadCapChanged(capPercent: Int)
 
     fun onPerformanceResetOverride(extraKey: String)
@@ -1723,6 +1727,8 @@ fun withPerformanceState(
     preferBigCoresUsingGlobal: Boolean,
     lockGpuMaxClock: Boolean,
     lockGpuMaxUsingGlobal: Boolean,
+    thermalController: Boolean,
+    thermalControllerUsingGlobal: Boolean,
     adrenoAvailable: Boolean,
     bigCoreCount: Int = 0,
     totalCoreCount: Int = 0,
@@ -1755,6 +1761,8 @@ fun withPerformanceState(
         perfPreferBigCoresUsingGlobal = preferBigCoresUsingGlobal,
         perfLockGpuMaxClock = lockGpuMaxClock,
         perfLockGpuMaxUsingGlobal = lockGpuMaxUsingGlobal,
+        perfThermalController = thermalController,
+        perfThermalControllerUsingGlobal = thermalControllerUsingGlobal,
         perfGpuLoadCapPercent = gpuLoadCapPercent,
         perfGpuLoadCapUsingGlobal = gpuLoadCapUsingGlobal,
         perfLiveGpuGuardFps = liveGpuGuardFps,

@@ -301,6 +301,22 @@ internal fun PerformancePaneContent(
                         onHelpClick = { activeHelp = PerfHelpContent(gpuTitle, gpuHelp) },
                     )
 
+                    val thermalTitle = stringResource(R.string.session_drawer_performance_thermal_title)
+                    val thermalHelp = stringResource(R.string.session_drawer_performance_thermal_help)
+                    PerfToggleCard(
+                        title = thermalTitle,
+                        description = stringResource(R.string.session_drawer_performance_thermal_desc),
+                        checked = state.perfThermalController,
+                        enabled = true,
+                        usingGlobalDefault = state.perfThermalControllerUsingGlobal,
+                        paneScale = paneScale,
+                        onCheckedChange = listener::onPerformanceThermalControllerChanged,
+                        onResetToGlobal = {
+                            listener.onPerformanceResetOverride(PerformanceTuningPolicy.EXTRA_THERMAL_CONTROLLER)
+                        },
+                        onHelpClick = { activeHelp = PerfHelpContent(thermalTitle, thermalHelp) },
+                    )
+
                     // 5. GPU usage cap (XR spatial computing headroom guard, no-root)
                     val gpuCapTitle = stringResource(R.string.session_drawer_performance_gpu_cap_title)
                     val gpuCapHelp = stringResource(R.string.session_drawer_performance_gpu_cap_help)

@@ -2779,6 +2779,9 @@
     <string name="session_drawer_performance_gpu_max_desc_adreno">Adreno：透過 /dev/kgsl-3d0 鎖定 — 免 Root 即可生效。</string>
     <string name="session_drawer_performance_gpu_max_desc_unavailable">免 Root 鎖頻需高通 Adreno GPU（/dev/kgsl-3d0）。</string>
     <string name="session_drawer_performance_gpu_max_help">將 GPU 鎖定在最高效能檔位。在 Adreno 裝置上直接透過 App 自身的 /dev/kgsl-3d0 電源約束與 Turbo 屬性運作，完全不需 Root（系統溫控保護仍會生效）。</string>
+    <string name="session_drawer_performance_thermal_title">WinNative 溫控控制器</string>
+    <string name="session_drawer_performance_thermal_desc">關閉＝任何溫控狀態都維持 custom22 的時脈與幀率。</string>
+    <string name="session_drawer_performance_thermal_help">關閉時，WinNative 會保持 GPU 鎖頻與 NOP keepalive，且不下修 FPS 上限，行為與 custom22 相同。僅在你希望於 thermal critical 時由 WinNative 釋放鎖頻並降低 FPS 目標時再開啟。</string>
     <string name="session_drawer_performance_gpu_cap_title">GPU 使用率上限鎖（XR 空間餘裕）</string>
     <string name="session_drawer_performance_gpu_cap_desc" formatted="false">註記：使用 XR 眼鏡時，100% GPU 使用率會影響空間計算（3DoF／6DoF 定位與畫面穩像），導致虛擬螢幕跳動。設為 85%（或 80%）可保留空間計算餘裕（免 Root）。</string>
     <string name="session_drawer_performance_gpu_cap_help" formatted="false">使用 XR／AR 眼鏡（如 XREAL Aura）時，若 GPU 使用率衝到 90%–100%，會搶走系統空間計算合成器（3DoF／6DoF 追蹤與 Timewarp 穩像）的運算時間，導致虛擬螢幕跳動。\n\n開啟 GPU 使用率上限鎖（建議 85% 或 80%）後，系統會即時監控 GPU 負載並平滑動態調節遊戲送幀速度，同時在啟動時將 WinNative 合成佇列降為低優先權禮讓 XR 合成器。全程免 Root，關閉容器後自動還原。</string>

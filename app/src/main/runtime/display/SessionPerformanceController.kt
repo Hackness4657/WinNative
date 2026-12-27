@@ -188,6 +188,7 @@ class SessionPerformanceController(private val activity: Activity) {
     @Volatile private var preferBigCoresActive = false
     @Volatile private var gpuMaxClockActive = false
     @Volatile private var gpuMaxClockWanted = false
+    @Volatile private var thermalControllerEnabled = false
     @Volatile private var gpuLoadCapTargetPercent = 0
     @Volatile private var gpuCapHost: GpuCapHost? = null
     @Volatile private var paused = false
@@ -238,6 +239,7 @@ class SessionPerformanceController(private val activity: Activity) {
         preferBigCores: Boolean,
         lockGpuMaxClock: Boolean,
         gpuLoadCapPercent: Int = 0,
+        thermalController: Boolean = false,
     ) {
         if (stopped.get()) return
 
@@ -254,8 +256,18 @@ class SessionPerformanceController(private val activity: Activity) {
 
         priorityBoostActive = threadPriorityBoost
         preferBigCoresActive = preferBigCores
+        thermalControllerEnabled = thermalController
+        SessionPerfOverlayState.thermalControllerEnabled = thermalController
+        if (!thermalControllerEnabled) {
+            thermalFallbackActive = false
+            thermalFallback.reset()
+            thermalHeadroom.reset()
+            lastThermalCeiling = 0
+            SessionPerfOverlayState.winNativeThrottling = false
+        }
         gpuMaxClockWanted = lockGpuMaxClock && adrenoGpuAvailable
         gpuMaxClockActive = gpuMaxClockWanted && !paused && !thermalFallbackActive
+        SessionPerfOverlayState.gpuClockLockHeld = gpuMaxClockActive
         gpuLoadCapTargetPercent = if (gpuLoadCapPercent <= 0) 0 else gpuLoadCapPercent.coerceIn(60, 95)
 
         ensureThermalMonitoring()
@@ -299,6 +311,11 @@ class SessionPerformanceController(private val activity: Activity) {
 
                 if (gpuLoadCapTargetPercent != prevGpuCap) {
                     resetGpuCapGovernorLocked()
+                }
+
+                if (!thermalControllerEnabled) {
+                    applyEffectiveRealFrameCapLocked()
+                    publishPacerInputsLocked(System.nanoTime())
                 }
 
                 updateGovernorTimersLocked()
@@ -348,7 +365,11 @@ class SessionPerformanceController(private val activity: Activity) {
         preferBigCoresActive = false
         gpuMaxClockActive = false
         gpuMaxClockWanted = false
+        thermalControllerEnabled = false
         gpuLoadCapTargetPercent = 0
+        SessionPerfOverlayState.thermalControllerEnabled = false
+        SessionPerfOverlayState.winNativeThrottling = false
+        SessionPerfOverlayState.gpuClockLockHeld = false
         activeGuardFpsCap = 0
         try {
             android.system.Os.setenv("WINNATIVE_XR_LOW_GPU_PRIORITY", "0", true)
@@ -496,6 +517,7 @@ class SessionPerformanceController(private val activity: Activity) {
     }
 
     private fun tickThermalHeadroomLocked() {
+        if (!thermalControllerEnabled) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val headroom =
             try {
@@ -517,22 +539,41 @@ class SessionPerformanceController(private val activity: Activity) {
             } else {
                 0
             }
-        val ceiling = ThermalPerfPolicy.fpsCeilingForStatus(status, thermalHeadroom.tick(nowMs, headroom, status))
+        val ceiling =
+            ThermalPerfPolicy.fpsCeilingForStatus(
+                thermalControllerEnabled,
+                status,
+                thermalHeadroom.tick(nowMs, headroom, status, thermalControllerEnabled),
+            )
         if (ceiling != lastThermalCeiling) {
             lastThermalCeiling = ceiling
             lastThermalTimestampNs = nowNs
             applyEffectiveRealFrameCapLocked()
             publishPacerInputsLocked(nowNs)
+            SessionPerfOverlayState.winNativeThrottling = thermalControllerEnabled && ceiling > 0
             Log.d(TAG, "Thermal status=$status headroom=$headroom ceiling=${ceiling}fps level=${thermalHeadroom.level}")
+        } else {
+            SessionPerfOverlayState.winNativeThrottling =
+                thermalControllerEnabled && (thermalFallbackActive || lastThermalCeiling > 0)
         }
     }
 
     private fun onThermalStatusLocked(status: Int) {
         if (stopped.get()) return
+        if (!thermalControllerEnabled) {
+            if (thermalFallbackActive) {
+                thermalFallbackActive = false
+                SessionPerfOverlayState.winNativeThrottling = false
+                if (!paused) restoreGpuLockIfWanted("thermal-controller-off")
+            }
+            return
+        }
         val nowMs = System.nanoTime() / 1_000_000L
-        val engaged = thermalFallback.onStatus(nowMs, status)
+        val engaged = thermalFallback.onStatus(nowMs, status, thermalControllerEnabled)
         if (engaged && !thermalFallbackActive) {
             thermalFallbackActive = true
+            SessionPerfOverlayState.winNativeThrottling = true
+            SessionPerfOverlayState.gpuClockLockHeld = false
             Log.w(TAG, "Thermal status $status: releasing GPU lock, keepalive, and CPU sweep")
             releaseGpuLockForPauseOrThermal("thermal")
             try {
@@ -549,6 +590,7 @@ class SessionPerformanceController(private val activity: Activity) {
             }
         } else if (!engaged && thermalFallbackActive) {
             thermalFallbackActive = false
+            SessionPerfOverlayState.winNativeThrottling = lastThermalCeiling > 0
             Log.i(TAG, "Thermal status recovered; restoring session performance controls")
             if (!paused) restoreGpuLockIfWanted("thermal-recover")
             try {
@@ -589,16 +631,18 @@ class SessionPerformanceController(private val activity: Activity) {
     }
 
     private fun publishPacerInputsLocked(nowNs: Long) {
+        val thermalCeiling = if (thermalControllerEnabled) lastThermalCeiling else 0
         PacerInputs.publish(
             activeGuardFpsCap,
             gpuGovernor.lastGuardTimestampNs,
-            lastThermalCeiling,
+            thermalCeiling,
             lastThermalTimestampNs,
         )
     }
 
     private fun releaseGpuLockForPauseOrThermal(reason: String) {
         gpuMaxClockActive = false
+        SessionPerfOverlayState.gpuClockLockHeld = false
         try {
             nopExecutor.execute {
                 gpuRefreshTask?.cancel(false)
@@ -616,6 +660,7 @@ class SessionPerformanceController(private val activity: Activity) {
     private fun restoreGpuLockIfWanted(reason: String) {
         if (!gpuMaxClockWanted || paused || thermalFallbackActive) return
         gpuMaxClockActive = true
+        SessionPerfOverlayState.gpuClockLockHeld = true
         try {
             nopExecutor.execute {
                 try {
@@ -702,7 +747,13 @@ class SessionPerformanceController(private val activity: Activity) {
             resetGpuCapGovernorLocked()
         }
 
-        if (thermalTask == null) {
+        if (!thermalControllerEnabled && thermalTask != null) {
+            thermalTask?.cancel(false)
+            thermalTask = null
+            lastThermalCeiling = 0
+            applyEffectiveRealFrameCapLocked()
+            publishPacerInputsLocked(System.nanoTime())
+        } else if (thermalControllerEnabled && thermalTask == null) {
             thermalTask =
                 govExecutor.scheduleAtFixedRate(
                     {

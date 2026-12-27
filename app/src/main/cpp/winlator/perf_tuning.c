@@ -233,7 +233,7 @@ static bool submit_nop_keepalive_locked(void) {
         memset(&wait_req, 0, sizeof(wait_req));
         wait_req.context_id = g_kgsl_ctxt_id;
         wait_req.timestamp = g_kgsl_last_ts;
-        wait_req.timeout = 0;
+        wait_req.timeout = 8;
         if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wait_req) != 0) {
             if (errno == ETIMEDOUT) {
                 return true;
