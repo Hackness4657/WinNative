@@ -4,13 +4,30 @@
 #include "lsfg_pacer.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <ctime>
 
 namespace lsfg {
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+std::atomic<int> g_gpu_guard_fps{0};
+std::atomic<int64_t> g_gpu_guard_timestamp_ns{0};
+std::atomic<int> g_thermal_ceiling_fps{0};
+std::atomic<int64_t> g_thermal_timestamp_ns{0};
+
+constexpr float GUARD_GRACE_SECONDS = 1.5f;
+constexpr float DIVISIBLE_SOURCE_FPS = 30.0f;
+
+int64_t MonotonicNs() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + static_cast<int64_t>(ts.tv_nsec);
+}
 
 constexpr float INTERVAL_SMOOTHING = 0.25f;
 constexpr float SOURCE_STALE_SECONDS = 0.5f;
@@ -46,6 +63,54 @@ float SnapWhole(float value, float epsilon) {
     return std::fabs(value - whole) <= epsilon ? whole : value;
 }
 
+}
+
+LsfgDivisibleCombo SelectDivisibleCombo(float source_fps, float target_fps, float refresh_fps) {
+    static constexpr LsfgDivisibleCombo kCombos[] = {
+        {30.0f, 2, 60.0f},
+        {20.0f, 3, 60.0f},
+        {20.0f, 2, 40.0f},
+        {15.0f, 3, 45.0f},
+    };
+
+    const float output_cap =
+        refresh_fps > 1.0f && target_fps > 1.0f ? std::min(target_fps, refresh_fps)
+        : target_fps > 1.0f                     ? target_fps
+        : refresh_fps > 1.0f                    ? refresh_fps
+                                                : 60.0f;
+
+    LsfgDivisibleCombo best{};
+    bool found_sustainable = false;
+    for (const LsfgDivisibleCombo& combo : kCombos) {
+        if (combo.output_fps > output_cap + 0.5f) continue;
+        const bool sustainable = source_fps <= 0.0f || combo.native_fps <= source_fps + 0.75f;
+        if (sustainable) {
+            if (!found_sustainable || combo.output_fps > best.output_fps + 0.1f ||
+                (std::fabs(combo.output_fps - best.output_fps) <= 0.1f &&
+                 combo.native_fps > best.native_fps)) {
+                best = combo;
+                found_sustainable = true;
+            }
+        } else if (!found_sustainable) {
+            if (best.multiplier == 0 || combo.native_fps < best.native_fps) {
+                best = combo;
+            }
+        }
+    }
+    if (best.multiplier == 0) {
+        best = LsfgDivisibleCombo{15.0f, 3, 45.0f};
+        if (best.output_fps > output_cap + 0.5f) best = LsfgDivisibleCombo{20.0f, 2, 40.0f};
+    }
+    return best;
+}
+
+extern "C" void lsfg_pacer_set_inputs(int gpu_guard_fps, int64_t gpu_guard_timestamp_ns,
+                                      int thermal_ceiling_fps, int64_t thermal_timestamp_ns) {
+    g_gpu_guard_fps.store(gpu_guard_fps < 0 ? 0 : gpu_guard_fps, std::memory_order_relaxed);
+    g_gpu_guard_timestamp_ns.store(gpu_guard_timestamp_ns, std::memory_order_relaxed);
+    g_thermal_ceiling_fps.store(thermal_ceiling_fps < 0 ? 0 : thermal_ceiling_fps,
+                                std::memory_order_relaxed);
+    g_thermal_timestamp_ns.store(thermal_timestamp_ns, std::memory_order_relaxed);
 }
 
 size_t LsfgPacer::MaxGenerations() const {
@@ -219,10 +284,76 @@ size_t LsfgPacer::SlotLimit() const {
     return slots < 2.0f ? 0 : static_cast<size_t>(slots) - 1;
 }
 
+void LsfgPacer::ApplyExternalInputs(Clock::time_point now, size_t ceiling) {
+    gpu_guard_fps = g_gpu_guard_fps.load(std::memory_order_relaxed);
+    thermal_ceiling_fps = g_thermal_ceiling_fps.load(std::memory_order_relaxed);
+    const int64_t guard_ts = g_gpu_guard_timestamp_ns.load(std::memory_order_relaxed);
+    if (guard_ts > 0 && guard_ts != seen_guard_timestamp_ns) {
+        seen_guard_timestamp_ns = guard_ts;
+        const float interval = SourceInterval();
+        if (interval > 0.0f) rate_at_raise = 1.0f / interval;
+        drop_since.reset();
+        probing = false;
+        last_cost_change = now;
+    }
+    if (!cost_limit_armed) {
+        cost_limit = ceiling;
+        cost_limit_armed = true;
+        last_cost_change = now;
+        const float interval = SourceInterval();
+        if (interval > 0.0f) rate_at_raise = 1.0f / interval;
+    } else if (cost_limit > ceiling) {
+        cost_limit = ceiling;
+    }
+
+    snapped_target_rate = 0.0f;
+    snapped_multiplier = 0;
+    const float source = SourceInterval() > 0.0f ? 1.0f / SourceInterval() : 0.0f;
+    float target = static_cast<float>(config.target_rate);
+    if (thermal_ceiling_fps > 0) {
+        target = target > 0.0f ? std::min(target, static_cast<float>(thermal_ceiling_fps))
+                               : static_cast<float>(thermal_ceiling_fps);
+    }
+    if (gpu_guard_fps > 0) {
+        // Guard is a real-frame ceiling; keep the adaptive output target, but do not
+        // invent a higher native rate than the guard allows.
+        if (source > static_cast<float>(gpu_guard_fps) + 0.5f && target > 0.0f) {
+            target = std::min(target, static_cast<float>(gpu_guard_fps) *
+                                          static_cast<float>(std::max<uint32_t>(config.multiplier, 2)));
+        }
+    }
+    if (source > 0.0f && source < DIVISIBLE_SOURCE_FPS && target > 0.0f) {
+        const LsfgDivisibleCombo combo =
+            SelectDivisibleCombo(source, target, config.refresh_rate);
+        snapped_target_rate = combo.output_fps;
+        snapped_multiplier = combo.multiplier;
+    } else if (target > 0.0f) {
+        snapped_target_rate = target;
+    }
+}
+
+float LsfgPacer::EffectiveTargetRate() const {
+    if (snapped_target_rate > 0.0f) return snapped_target_rate;
+    return static_cast<float>(config.target_rate);
+}
+
+size_t LsfgPacer::EffectiveGenerationCeiling(size_t ceiling) const {
+    size_t allowed = ceiling;
+    if (snapped_multiplier >= 2) {
+        allowed = std::min(allowed, static_cast<size_t>(snapped_multiplier - 1));
+    }
+    return allowed;
+}
+
 void LsfgPacer::TrackCost(Clock::time_point now, size_t ceiling) {
     const float interval = SourceInterval();
     if (interval <= 0.0f || !RatesSettled()) return;
     const float rate = 1.0f / interval;
+
+    if (!cost_limit_armed) {
+        cost_limit = ceiling;
+        cost_limit_armed = true;
+    }
 
     if (!last_cost_change) {
         last_cost_change = now;
@@ -231,6 +362,16 @@ void LsfgPacer::TrackCost(Clock::time_point now, size_t ceiling) {
     }
 
     const float since = Seconds(*last_cost_change, now);
+    const int64_t guard_ts = seen_guard_timestamp_ns;
+    const bool in_guard_grace =
+        guard_ts > 0 && (MonotonicNs() - guard_ts) < static_cast<int64_t>(GUARD_GRACE_SECONDS * 1.0e9f);
+
+    if (in_guard_grace) {
+        rate_at_raise = rate;
+        drop_since.reset();
+        probing = false;
+        return;
+    }
 
     if (probing) {
         if (since < COST_PROBE_SECONDS) return;
@@ -270,7 +411,7 @@ void LsfgPacer::TrackCost(Clock::time_point now, size_t ceiling) {
     rate_at_raise += (rate - rate_at_raise) * BASELINE_SMOOTHING;
     if (since < raise_delay || cost_limit >= ceiling || limit < cost_limit) return;
 
-    float target = static_cast<float>(config.target_rate);
+    float target = EffectiveTargetRate();
     if (target > 0.0f && config.refresh_rate > 0.0f) {
         target = std::min(target, config.refresh_rate);
     }
@@ -285,7 +426,7 @@ void LsfgPacer::TrackCost(Clock::time_point now, size_t ceiling) {
 }
 
 LsfgPlan LsfgPacer::Plan(size_t capacity, uint64_t source_frames) {
-    const size_t ceiling = std::min(capacity, MaxGenerations());
+    size_t ceiling = std::min(capacity, MaxGenerations());
     if (ceiling == 0) {
         Reset();
         return {};
@@ -294,6 +435,15 @@ LsfgPlan LsfgPacer::Plan(size_t capacity, uint64_t source_frames) {
     const Clock::time_point now = Clock::now();
     last_now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
     TrackSourceRate(now, source_frames);
+    ApplyExternalInputs(now, ceiling);
+    ceiling = EffectiveGenerationCeiling(ceiling);
+    if (ceiling == 0) {
+        return {};
+    }
+    if (!cost_limit_armed) {
+        cost_limit = ceiling;
+        cost_limit_armed = true;
+    }
     if (!last_frame) {
         last_frame = now;
         return {};
@@ -309,7 +459,7 @@ LsfgPlan LsfgPacer::Plan(size_t capacity, uint64_t source_frames) {
 
     TrackLoopRate(interval_seconds);
 
-    float target_rate = static_cast<float>(config.target_rate);
+    float target_rate = EffectiveTargetRate();
     if (target_rate > 0.0f && config.refresh_rate > 0.0f) {
         target_rate = std::min(target_rate, config.refresh_rate);
     }
@@ -393,6 +543,12 @@ void LsfgPacer::Reset() {
     drop_since.reset();
     last_now_ns = 0;
     last_instant = 0.0f;
+    cost_limit_armed = false;
+    seen_guard_timestamp_ns = 0;
+    gpu_guard_fps = 0;
+    thermal_ceiling_fps = 0;
+    snapped_target_rate = 0.0f;
+    snapped_multiplier = 0;
 }
 
 }

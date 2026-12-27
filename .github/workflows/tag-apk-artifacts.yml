@@ -186,6 +186,15 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom23：GPU 使用率上限閉迴路、LSFG/ZeroFG pacer 防震盪、雙層熱控與執行緒隔離（輸入法路徑不變）**：
+            1. **X11 GPU 上限計數修正**：`onFramePresented` 在 FPS overlay 關閉時仍累計 `gpuGuardSourceFrames`，GPU cap 不再依賴 HUD。
+            2. **GPU cap governor**：每 200 ms 取樣、5 點 1 秒移動平均；僅在超過 target+3 時收緊（每步最多 -10%），每次調整後持有 1.5 s；連續 1.5 s 低於 target-5 才放寬（每步 +5%）。負載 = busy% × cur_freq / kgsl `max_clock_mhz`。
+            3. **pacer 接收 guard**：guard 變更後以 guard timestamp 做 1.5 s grace 並重設 `rate_at_raise`，避免把來源幀下降誤判為 FG 成本（修正 60↔39 震盪）。
+            4. **雙層熱控**：每秒讀取 `getThermalHeadroom(10)` 作為 pacer 真實幀上限（>0.85 降一級、<0.75 持續 5 s 升一級、每級至少持有 3 s）；`THERMAL_STATUS_SEVERE` 時釋放 GPU 鎖、停止 NOP keepalive 與 affinity/nice sweep 並還原原始 nice（排除 IME/輸入執行緒），status≤1 持續 10 s 後才恢復。
+            5. **低於 30 native fps** 時 adaptive target 只使用整數可整除組合：30×2=60、20×3=60、20×2=40、15×3=45。
+            6. **拆分 SessionPerfTuning**：NOP keepalive 獨立執行緒；governor + sweep 另一執行緒；WAITTIMESTAMP timeout 0；新執行緒 nice 0 且不列入 hot-thread。
+            7. **affinity 改為與現況交集**、大核改依相對最高頻分類、revert 還原原始 nice、排除 `XServerUnicodeInput` / `WaylandTextPaste`。
+            8. FG presenter 執行緒命名 `FrameGenPresent`；FG 啟動時 `cost_limit` 從 ceiling 開始；swapchain 只加實際需要的影像；XR 預設開啟 GPU cap、手機預設關閉；外接 Presentation 顯示器讀取其 refresh rate；`onPause` 釋放 GPU clock lock。
           - **全鏈路極致打磨版：ZeroFG 1.3 UBWC 零管線停頓優化 + LSFG 4.0 `18×18` 無接縫光暈護盾 + Wayland 13 道畫面特效即時串接與防閃爍去重 + 容器／捷徑設定全面補齊（custom22）**：
             1. **ZeroFG 1.3 Adreno UBWC 佈局修正與零管線停頓優化（`df_context.cc`）**：
                - 修正 `RecordPicturePart` 直寫 Swapchain／合成目標時誤以 `oldLayout = GENERAL` 轉換（實際取得之影像可能為 `UNDEFINED` / `PRESENT_SRC_KHR` / `TRANSFER_SRC_OPTIMAL` / `SHADER_READ_ONLY_OPTIMAL`）可能導致的 Adreno UBWC 壓縮標頭錯亂風險；改為 `VK_IMAGE_LAYOUT_UNDEFINED -> VK_IMAGE_LAYOUT_GENERAL`，同時讓 Adreno UBWC 控制器直接捨棄舊圖塊中繼資料、免除無謂的 LPDDR5X 解壓讀取頻寬。

@@ -222,6 +222,14 @@ public final class ExternalDisplayController {
         return swapActive;
     }
 
+    public Display getPresentationDisplay() {
+        if (!swapActive) return null;
+        if (presentation != null && presentation.getDisplay() != null) {
+            return presentation.getDisplay();
+        }
+        return externalDisplay;
+    }
+
     public Display findExternalDisplay() {
         if (displayManager == null) return null;
         Display[] presentationDisplays =

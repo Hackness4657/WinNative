@@ -2100,7 +2100,9 @@ static void create_dis(VkRenderer* r) {
 static uint32_t framegen_extra_images(const VkRenderer* r) {
     if (!r->framegen_requested && !r->dis_requested) return 0;
     if (r->dis_requested) return VKR_DIS_MAX_GENERATIONS;
-    if (r->framegen_target_rate != 0) return VKR_LSFG_MAX_GENERATIONS;
+    // Adaptive targets usually need one generated image (2x). Keep a second slot so
+    // 20x3=60 still fits without allocating the unused 4x maximum.
+    if (r->framegen_target_rate != 0) return 2u;
 
     uint32_t generations = r->framegen_multiplier > 1 ? r->framegen_multiplier - 1 : 1;
     return generations > VKR_LSFG_MAX_GENERATIONS ? VKR_LSFG_MAX_GENERATIONS : generations;

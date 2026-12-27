@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "fg_present.h"
 
 #include <android/hardware_buffer.h>
@@ -452,7 +453,7 @@ static void fg_destroy_swapchain(FgPresenter* fg) {
 }
 
 static uint32_t fg_wanted_images(const FgPresenter* fg) {
-    uint32_t generations = fg->target_rate != 0 ? FG_MAX_GENERATIONS
+    uint32_t generations = fg->target_rate != 0 ? 2u
                                                 : (fg->multiplier > 1 ? fg->multiplier - 1 : 1);
     if (generations > FG_MAX_GENERATIONS) generations = FG_MAX_GENERATIONS;
     return (generations + 1) * 2;
@@ -1162,6 +1163,7 @@ static void fg_track_arrivals(FgPresenter* fg) {
 
 static void* fg_thread(void* arg) {
     FgPresenter* fg = (FgPresenter*)arg;
+    pthread_setname_np(pthread_self(), "FrameGenPresent");
 
     while (true) {
         pthread_mutex_lock(&fg->lock);

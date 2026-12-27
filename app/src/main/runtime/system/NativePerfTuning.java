@@ -25,6 +25,14 @@ public final class NativePerfTuning {
       boolean applyAffinity,
       long cpuAffinityMask);
 
+  public static native int nativeRevertSessionCpuTuning();
+
+  public static native void nativeSetPacerInputs(
+      int gpuGuardFps,
+      long gpuGuardTimestampNs,
+      int thermalCeilingFps,
+      long thermalTimestampNs);
+
   public static native long nativeOpenGpuClockSampler(int[] errorOut);
 
   public static native int nativeSampleGpuClockMhz(long handle);

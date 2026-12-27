@@ -293,7 +293,7 @@ int vkp_framegen_active(void) {
  * target rate lets its pacer pick the count. Either way, up to the engine's most. */
 static uint32_t generation_slots(void) {
     if (atomic_load(&g_kind) == VKP_FG_ENGINE_DIS) return VKP_FG_MAX_GENERATIONS;
-    if (atomic_load(&g_target_fps) > 0) return VKP_FG_LSFG_MAX_GENERATIONS;
+    if (atomic_load(&g_target_fps) > 0) return 2u;
     uint32_t m = (uint32_t)atomic_load(&g_mult);
     return m - 1 > VKP_FG_LSFG_MAX_GENERATIONS ? VKP_FG_LSFG_MAX_GENERATIONS : m - 1;
 }

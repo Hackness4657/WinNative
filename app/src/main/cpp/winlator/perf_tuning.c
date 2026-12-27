@@ -233,7 +233,7 @@ static bool submit_nop_keepalive_locked(void) {
         memset(&wait_req, 0, sizeof(wait_req));
         wait_req.context_id = g_kgsl_ctxt_id;
         wait_req.timestamp = g_kgsl_last_ts;
-        wait_req.timeout = 8;
+        wait_req.timeout = 0;
         if (safe_ioctl(g_kgsl_fd, WN_IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wait_req) != 0) {
             if (errno == ETIMEDOUT) {
                 return true;
@@ -343,8 +343,24 @@ static bool read_first_line(const char *path, char *buf, size_t cap) {
     return n > 0;
 }
 
+static bool is_input_ime_thread(const char *comm) {
+    if (!comm || !comm[0]) return false;
+    if (strcmp(comm, "XServerUnicodeInput") == 0) return true;
+    if (strcmp(comm, "WaylandTextPaste") == 0) return true;
+    return false;
+}
+
+static bool is_session_perf_thread(const char *comm) {
+    if (!comm || !comm[0]) return false;
+    if (strcmp(comm, "GpuNopKeepalive") == 0) return true;
+    if (strcmp(comm, "SessionPerfGov") == 0) return true;
+    if (strcmp(comm, "SessionPerfTuning") == 0) return true;
+    return false;
+}
+
 static bool is_hot_own_thread(const char *comm) {
     if (!comm || !comm[0]) return false;
+    if (is_input_ime_thread(comm) || is_session_perf_thread(comm)) return false;
     if (strncmp(comm, "VkRenderer", 10) == 0) return true;
     if (strncmp(comm, "XServer", 7) == 0) return true;
     if (strncmp(comm, "XConnector", 10) == 0) return true;
@@ -353,6 +369,41 @@ static bool is_hot_own_thread(const char *comm) {
     if (strstr(comm, "wayland") != NULL || strstr(comm, "Wayland") != NULL) return true;
     if (strstr(comm, "FrameGen") != NULL || strstr(comm, "lsfg") != NULL) return true;
     return false;
+}
+
+#define WN_SAVED_THREAD_CAP 4096
+struct wn_saved_thread {
+    pid_t tid;
+    int nice;
+    cpu_set_t affinity;
+    int used;
+};
+static struct wn_saved_thread g_saved_threads[WN_SAVED_THREAD_CAP];
+static pthread_mutex_t g_saved_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static struct wn_saved_thread *find_saved_locked(pid_t tid) {
+    for (int i = 0; i < WN_SAVED_THREAD_CAP; i++) {
+        if (g_saved_threads[i].used && g_saved_threads[i].tid == tid) return &g_saved_threads[i];
+    }
+    return NULL;
+}
+
+static void remember_thread_locked(pid_t tid) {
+    if (find_saved_locked(tid) != NULL) return;
+    for (int i = 0; i < WN_SAVED_THREAD_CAP; i++) {
+        if (g_saved_threads[i].used) continue;
+        g_saved_threads[i].tid = tid;
+        errno = 0;
+        int nice = getpriority(PRIO_PROCESS, (id_t)tid);
+        if (nice == -1 && errno != 0) nice = 0;
+        g_saved_threads[i].nice = nice;
+        CPU_ZERO(&g_saved_threads[i].affinity);
+        if (sched_getaffinity(tid, sizeof(cpu_set_t), &g_saved_threads[i].affinity) != 0) {
+            CPU_ZERO(&g_saved_threads[i].affinity);
+        }
+        g_saved_threads[i].used = 1;
+        return;
+    }
 }
 
 static bool should_skip_guest_process(pid_t pid) {
@@ -392,11 +443,24 @@ static bool apply_nice_to_tid(pid_t tid, int target_nice) {
 
 static void apply_to_tid(pid_t tid, bool apply_priority, int target_nice,
                          bool apply_affinity, const cpu_set_t *mask) {
+    pthread_mutex_lock(&g_saved_mutex);
+    remember_thread_locked(tid);
+    pthread_mutex_unlock(&g_saved_mutex);
     if (apply_priority) {
         apply_nice_to_tid(tid, target_nice);
     }
     if (apply_affinity && mask != NULL) {
-        sched_setaffinity(tid, sizeof(cpu_set_t), mask);
+        cpu_set_t current;
+        CPU_ZERO(&current);
+        if (sched_getaffinity(tid, sizeof(cpu_set_t), &current) == 0) {
+            cpu_set_t intersect;
+            CPU_AND(&intersect, &current, mask);
+            if (CPU_COUNT(&intersect) > 0) {
+                sched_setaffinity(tid, sizeof(cpu_set_t), &intersect);
+            }
+        } else {
+            sched_setaffinity(tid, sizeof(cpu_set_t), mask);
+        }
     }
 }
 
@@ -546,14 +610,20 @@ JNIEXPORT jlong JNICALL PERF_JNI(nativeDetectBigCoreMask)(JNIEnv *env, jclass cl
                 selected++;
             }
         }
-        // On all-big SoCs (e.g. 2 Prime + 6 Perf like Snapdragon 8 Elite), only 2 cores exceed
-        // min_freq; pinning an entire game to 2 cores would bottleneck multithreaded workloads,
-        // so fall back to keeping the top half of cores (or all cores when min_freq >= 2.8 GHz).
-        if (ncpu >= 6 && selected < 3) {
+        // Classify by each core's cpuinfo_max_freq relative to the SoC max, not a fixed
+        // 2.8 GHz threshold. On all-big parts (Snapdragon 8 Elite: 6 perf + 2 prime) every
+        // core sits well above 75% of the peak, so the whole cluster stays eligible.
+        if (ncpu >= 6 && selected < 3 && top_freq > 0) {
             mask = 0;
-            if (min_freq >= 2800000L) {
-                for (long i = 0; i < ncpu; i++) mask |= (1ULL << i);
-            } else {
+            selected = 0;
+            for (long i = 0; i < ncpu; i++) {
+                if (max_freqs[i] > 0 && max_freqs[i] * 4 >= top_freq * 3) {
+                    mask |= (1ULL << i);
+                    selected++;
+                }
+            }
+            if (selected < 3) {
+                mask = 0;
                 long start = ncpu / 2;
                 for (long i = start; i < ncpu; i++) mask |= (1ULL << i);
             }
@@ -624,12 +694,14 @@ JNIEXPORT jint JNICALL PERF_JNI(nativeApplySessionCpuTuning)(JNIEnv *env, jclass
             pid_t tid = (pid_t)atoi(tent->d_name);
             if (tid <= 1) continue;
 
-            if (is_self) {
-                char comm_path[96];
-                char comm[64];
-                snprintf(comm_path, sizeof(comm_path), "/proc/%d/task/%d/comm", (int)pid, (int)tid);
-                if (!read_first_line(comm_path, comm, sizeof(comm))) continue;
-                if (!is_hot_own_thread(comm)) continue;
+            char comm_path[96];
+            char comm[64];
+            snprintf(comm_path, sizeof(comm_path), "/proc/%d/task/%d/comm", (int)pid, (int)tid);
+            if (read_first_line(comm_path, comm, sizeof(comm))) {
+                if (is_input_ime_thread(comm) || is_session_perf_thread(comm)) continue;
+                if (is_self && !is_hot_own_thread(comm)) continue;
+            } else if (is_self) {
+                continue;
             }
 
             apply_to_tid(tid, do_prio, (int)targetNice, do_aff, &mask);
@@ -640,4 +712,44 @@ JNIEXPORT jint JNICALL PERF_JNI(nativeApplySessionCpuTuning)(JNIEnv *env, jclass
 
     closedir(proc_dir);
     return touched;
+}
+
+JNIEXPORT jint JNICALL PERF_JNI(nativeRevertSessionCpuTuning)(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    int restored = 0;
+    pthread_mutex_lock(&g_saved_mutex);
+    for (int i = 0; i < WN_SAVED_THREAD_CAP; i++) {
+        if (!g_saved_threads[i].used) continue;
+        pid_t tid = g_saved_threads[i].tid;
+        char comm_path[96];
+        char comm[64];
+        snprintf(comm_path, sizeof(comm_path), "/proc/%d/comm", (int)tid);
+        if (read_first_line(comm_path, comm, sizeof(comm)) &&
+            (is_input_ime_thread(comm) || is_session_perf_thread(comm))) {
+            g_saved_threads[i].used = 0;
+            continue;
+        }
+        setpriority(PRIO_PROCESS, (id_t)tid, g_saved_threads[i].nice);
+        if (CPU_COUNT(&g_saved_threads[i].affinity) > 0) {
+            sched_setaffinity(tid, sizeof(cpu_set_t), &g_saved_threads[i].affinity);
+        }
+        g_saved_threads[i].used = 0;
+        restored++;
+    }
+    pthread_mutex_unlock(&g_saved_mutex);
+    return restored;
+}
+
+JNIEXPORT void JNICALL PERF_JNI(nativeSetPacerInputs)(JNIEnv *env, jclass clazz,
+                                                     jint gpuGuardFps,
+                                                     jlong gpuGuardTimestampNs,
+                                                     jint thermalCeilingFps,
+                                                     jlong thermalTimestampNs) {
+    (void)env;
+    (void)clazz;
+    extern void lsfg_pacer_set_inputs(int gpu_guard_fps, long long gpu_guard_timestamp_ns,
+                                     int thermal_ceiling_fps, long long thermal_timestamp_ns);
+    lsfg_pacer_set_inputs((int)gpuGuardFps, (long long)gpuGuardTimestampNs,
+                          (int)thermalCeilingFps, (long long)thermalTimestampNs);
 }

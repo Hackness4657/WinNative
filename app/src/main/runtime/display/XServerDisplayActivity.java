@@ -1281,6 +1281,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private android.view.Display getDisplayCompat() {
+        if (externalDisplayController != null && externalDisplayController.isSwapActive()) {
+            android.view.Display presentation = externalDisplayController.getPresentationDisplay();
+            if (presentation != null) return presentation;
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             android.view.Display d = getDisplay();
             if (d != null) return d;
@@ -1329,7 +1333,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
     private void applyPerformanceTuningLive() {
         SessionPerformanceController ctrl = ensurePerformanceController();
-        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, this);
         int gpuCap = perfTuningState.getGpuLoadCap().getValue();
         try {
             android.system.Os.setenv("WINNATIVE_XR_LOW_GPU_PRIORITY", gpuCap > 0 ? "1" : "0", true);
@@ -1837,6 +1841,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private float requestedPanelRefreshRate() {
         android.view.Display display = getDisplayCompat();
         if (display == null) return 0f;
+        if (externalDisplayController != null && externalDisplayController.isSwapActive()) {
+            return display.getRefreshRate();
+        }
         android.view.Window window = getWindow();
         if (window != null) {
             android.view.WindowManager.LayoutParams params = window.getAttributes();
@@ -2740,8 +2747,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             @Override
             public void onFramePresented(Window window, WindowManager.FrameSource source, int serial) {
                 if (window != null && window.id == rendererWindowId) rendererWindowPresented = true;
-                if (shouldRecordFpsFrame(window, source)) {
+                if (window != null && source != WindowManager.FrameSource.UNKNOWN) {
                     gpuGuardSourceFrames.incrementAndGet();
+                }
+                if (shouldRecordFpsFrame(window, source)) {
                     frameRating.recordGameFrame(source == WindowManager.FrameSource.PRESENT, serial);
                     if (mangoHud != null) mangoHud.recordGameFrame(source == WindowManager.FrameSource.PRESENT);
                 }
@@ -3581,6 +3590,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         startWaylandRendererPolling();
 
         SessionKeepAliveService.onResumeSession(this);
+        if (sessionPerformanceController != null) {
+            sessionPerformanceController.onHostResume();
+            applyPerformanceTuningLive();
+        }
         LogManager.log(TAG, "Session resumed", getApplicationContext());
         if (!isInPictureInPictureMode()) {
             // Cancel any pending stop task and re-schedule it
@@ -3600,6 +3613,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         LogManager.log(TAG, "Session paused; entering background", getApplicationContext());
         SessionKeepAliveService.onPauseSession(this);
+        if (sessionPerformanceController != null) {
+            sessionPerformanceController.onHostPause();
+        }
 
         steamInputForeground = false;
         refreshSteamControllerInput();
@@ -5730,7 +5746,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
         SessionPerformanceController perfCtrl = ensurePerformanceController();
         if (perfTuningState == null) {
-            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, this);
         }
         state = XServerDrawerMenuKt.withPerformanceState(
                 state,
@@ -6774,7 +6790,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     @Override
                     public void onPerformancePanelOpacityChanged(int percent) {
                         PerformanceTuningPolicy.savePanelOpacity(preferences, percent);
-                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, XServerDisplayActivity.this);
                         renderDrawerMenu();
                     }
 
@@ -6833,11 +6849,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     @Override
                     public void onPerformanceSaveAsGlobal() {
                         if (perfTuningState == null) {
-                            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+                            perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, XServerDisplayActivity.this);
                         }
                         PerformanceTuningPolicy.saveCurrentAsGlobal(
                                 preferences, shortcut, container, perfTuningState);
-                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container);
+                        perfTuningState = PerformanceTuningPolicy.resolve(preferences, shortcut, container, XServerDisplayActivity.this);
                         WinToast.show(
                                 XServerDisplayActivity.this,
                                 R.string.session_drawer_performance_saved_global_toast);

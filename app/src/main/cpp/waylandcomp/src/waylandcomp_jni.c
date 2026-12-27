@@ -633,6 +633,17 @@ Java_com_winlator_cmod_runtime_display_wayland_WaylandCompositor_nativeSetFpsLim
     __android_log_print(ANDROID_LOG_INFO, TAG, "fps limit %d", fps);
 }
 
+JNIEXPORT void JNICALL
+Java_com_winlator_cmod_runtime_display_wayland_WaylandCompositor_nativeSetPacerInputs(
+        JNIEnv *env, jclass clazz, jint gpuGuardFps, jlong gpuGuardTimestampNs,
+        jint thermalCeilingFps, jlong thermalTimestampNs) {
+    (void)env; (void)clazz;
+    extern void lsfg_pacer_set_inputs(int gpu_guard_fps, long long gpu_guard_timestamp_ns,
+                                     int thermal_ceiling_fps, long long thermal_timestamp_ns);
+    lsfg_pacer_set_inputs((int)gpuGuardFps, (long long)gpuGuardTimestampNs,
+                          (int)thermalCeilingFps, (long long)thermalTimestampNs);
+}
+
 /* Swap/clear the output window (e.g. SurfaceView recreated/destroyed). */
 JNIEXPORT void JNICALL
 Java_com_winlator_cmod_runtime_display_wayland_WaylandCompositor_nativeSetSurface(

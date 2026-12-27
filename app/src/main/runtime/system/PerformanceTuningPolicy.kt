@@ -1,6 +1,8 @@
 package com.winlator.cmod.runtime.system
 
+import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import com.winlator.cmod.runtime.container.Container
 import com.winlator.cmod.runtime.container.Shortcut
 
@@ -19,6 +21,7 @@ object PerformanceTuningPolicy {
     const val EXTRA_GPU_LOAD_CAP = "perfGpuLoadCapPercent"
 
     const val GPU_LOAD_CAP_OFF = 0
+    const val GPU_LOAD_CAP_XR_DEFAULT = 80
     @JvmField val GPU_LOAD_CAP_OPTIONS = intArrayOf(0, 75, 80, 85, 90)
 
     const val PANEL_OPACITY_MIN = 35
@@ -59,14 +62,49 @@ object PerformanceTuningPolicy {
     }
 
     @JvmStatic
-    fun loadGlobal(prefs: SharedPreferences?): GlobalDefaults {
-        if (prefs == null) return GlobalDefaults()
+    fun isAndroidXrDevice(context: Context?): Boolean {
+        if (context == null) return false
+        return try {
+            val pm = context.packageManager
+            val features =
+                arrayOf(
+                    "android.software.xr.api.spatial",
+                    "android.software.xr.api.openxr",
+                    "android.hardware.xr.input",
+                )
+            if (features.any { pm.hasSystemFeature(it) }) return true
+            if (Build.VERSION.SDK_INT >= 34 && pm.hasSystemFeature("android.software.xr.api.spatial")) {
+                return true
+            }
+            val blob = (Build.MODEL + " " + Build.DEVICE + " " + Build.PRODUCT + " " + Build.MANUFACTURER)
+                .lowercase()
+            blob.contains("xreal") && (blob.contains("aura") || blob.contains("xr"))
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun defaultGpuLoadCapPercent(prefs: SharedPreferences?, context: Context? = null): Int {
+        if (prefs != null && prefs.contains(PREF_GPU_LOAD_CAP)) {
+            return normalizeGpuLoadCap(prefs.getInt(PREF_GPU_LOAD_CAP, GPU_LOAD_CAP_OFF))
+        }
+        return if (isAndroidXrDevice(context)) GPU_LOAD_CAP_XR_DEFAULT else GPU_LOAD_CAP_OFF
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun loadGlobal(prefs: SharedPreferences?, context: Context? = null): GlobalDefaults {
+        if (prefs == null) {
+            return GlobalDefaults(gpuLoadCapPercent = defaultGpuLoadCapPercent(null, context))
+        }
         return GlobalDefaults(
             sustainedMode = prefs.getBoolean(PREF_SUSTAINED, false),
             threadPriorityBoost = prefs.getBoolean(PREF_THREAD_PRIORITY, false),
             preferBigCores = prefs.getBoolean(PREF_PREFER_BIG_CORES, false),
             lockGpuMaxClock = prefs.getBoolean(PREF_LOCK_GPU_MAX, false),
-            gpuLoadCapPercent = normalizeGpuLoadCap(prefs.getInt(PREF_GPU_LOAD_CAP, GPU_LOAD_CAP_OFF)),
+            gpuLoadCapPercent = defaultGpuLoadCapPercent(prefs, context),
         )
     }
 
@@ -139,12 +177,14 @@ object PerformanceTuningPolicy {
     }
 
     @JvmStatic
+    @JvmOverloads
     fun resolve(
         prefs: SharedPreferences?,
         shortcut: Shortcut?,
         container: Container?,
+        context: Context? = null,
     ): ResolvedState {
-        val g = loadGlobal(prefs)
+        val g = loadGlobal(prefs, context)
         return ResolvedState(
             sustainedMode = resolveOne(g.sustainedMode, shortcut, container, EXTRA_SUSTAINED),
             threadPriorityBoost = resolveOne(g.threadPriorityBoost, shortcut, container, EXTRA_THREAD_PRIORITY),

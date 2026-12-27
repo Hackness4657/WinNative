@@ -201,27 +201,27 @@ class OtherSettingsFragment : Fragment() {
                             refresh()
                         },
                         onPerfSustainedChanged = { checked ->
-                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(sustainedMode = checked))
                             refresh()
                         },
                         onPerfThreadPriorityChanged = { checked ->
-                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(threadPriorityBoost = checked))
                             refresh()
                         },
                         onPerfPreferBigCoresChanged = { checked ->
-                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(preferBigCores = checked))
                             refresh()
                         },
                         onPerfLockGpuMaxChanged = { checked ->
-                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(lockGpuMaxClock = checked))
                             refresh()
                         },
                         onPerfGpuLoadCapChanged = { capPercent ->
-                            val cur = PerformanceTuningPolicy.loadGlobal(preferences)
+                            val cur = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
                             PerformanceTuningPolicy.saveGlobal(preferences, cur.copy(gpuLoadCapPercent = capPercent))
                             refresh()
                         },
@@ -269,7 +269,7 @@ class OtherSettingsFragment : Fragment() {
                 SettingsConfig.DEFAULT_SHORTCUT_EXPORT_PATH,
                 ctx,
             )
-        val perfGlobals = PerformanceTuningPolicy.loadGlobal(preferences)
+        val perfGlobals = PerformanceTuningPolicy.loadGlobal(preferences, ctx)
 
         uiState =
             OtherSettingsState(

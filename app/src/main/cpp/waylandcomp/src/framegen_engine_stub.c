@@ -38,3 +38,11 @@ void fge_telemetry(float *accepted, float *source_rate, float *thermal) {
 }
 const char *fge_engine_name(int kind) { return kind == 1 ? "WFG Native" : "LSFG Native"; }
 const char *fge_build_info(void) { return "stub"; }
+
+void lsfg_pacer_set_inputs(int gpu_guard_fps, long long gpu_guard_timestamp_ns,
+                           int thermal_ceiling_fps, long long thermal_timestamp_ns) {
+    (void)gpu_guard_fps;
+    (void)gpu_guard_timestamp_ns;
+    (void)thermal_ceiling_fps;
+    (void)thermal_timestamp_ns;
+}

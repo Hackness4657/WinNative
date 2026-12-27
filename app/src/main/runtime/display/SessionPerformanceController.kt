@@ -14,8 +14,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 class SessionPerformanceController(private val activity: Activity) {
@@ -31,8 +29,7 @@ class SessionPerformanceController(private val activity: Activity) {
         private const val GPU_REFRESH_INTERVAL_MS = 40L
         private const val CPU_SWEEP_INTERVAL_MS = 2000L
         private const val GPU_CAP_TICK_MS = 200L
-        private const val MIN_GUARD_FPS = 18
-        private const val IDLE_RELEASE_MS = 1500L
+        private const val THERMAL_TICK_MS = 1000L
 
         private val NON_DESTRUCTIVE_GPU_LOAD_PATHS =
             arrayOf(
@@ -42,6 +39,12 @@ class SessionPerformanceController(private val activity: Activity) {
                 "/sys/class/misc/mali0/device/utilisation",
             )
         private const val KGSL_GPUBUSY_PATH = "/sys/class/kgsl/kgsl-3d0/gpubusy"
+        private val GPU_MAX_CLOCK_PATHS =
+            arrayOf(
+                "/sys/class/kgsl/kgsl-3d0/max_clock_mhz",
+                "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",
+                "/sys/class/kgsl/kgsl-3d0/max_gpuclk",
+            )
 
         @Volatile private var cachedLoadPath: String? = null
         @Volatile private var cachedLoadPathChecked = false
@@ -71,6 +74,35 @@ class SessionPerformanceController(private val activity: Activity) {
                 cachedLoadPathChecked = true
             }
             return -1
+        }
+
+        @JvmStatic
+        fun readGpuMaxClockMhz(): Int {
+            for (path in GPU_MAX_CLOCK_PATHS) {
+                val v = readClockMhzFromPath(path)
+                if (v > 0) return v
+            }
+            return 0
+        }
+
+        private fun readClockMhzFromPath(path: String): Int {
+            val f = File(path)
+            if (!f.exists() || !f.canRead()) return 0
+            return try {
+                BufferedReader(FileReader(f)).use { reader ->
+                    val line = reader.readLine()?.trim() ?: return 0
+                    val digits = line.replace(Regex("[^0-9]"), "")
+                    if (digits.isEmpty()) return 0
+                    val raw = digits.toLongOrNull() ?: return 0
+                    when {
+                        raw > 100_000L -> (raw / 1_000_000L).toInt()
+                        raw > 10_000L -> (raw / 1_000L).toInt()
+                        else -> raw.toInt()
+                    }
+                }
+            } catch (_: Throwable) {
+                0
+            }
         }
 
         private fun readGpuLoadFromPath(path: String): Int {
@@ -136,17 +168,30 @@ class SessionPerformanceController(private val activity: Activity) {
     val totalCoreCount: Int = java.lang.Long.bitCount(allCoreMask)
 
     private val stopped = AtomicBoolean(false)
-    private val executor: ScheduledExecutorService =
+    private val nopExecutor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "SessionPerfTuning").apply { isDaemon = true }
+            Thread(r, "GpuNopKeepalive").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY
+            }
+        }
+    private val govExecutor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "SessionPerfGov").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY
+            }
         }
 
     @Volatile private var sustainedActive = false
     @Volatile private var priorityBoostActive = false
     @Volatile private var preferBigCoresActive = false
     @Volatile private var gpuMaxClockActive = false
+    @Volatile private var gpuMaxClockWanted = false
     @Volatile private var gpuLoadCapTargetPercent = 0
     @Volatile private var gpuCapHost: GpuCapHost? = null
+    @Volatile private var paused = false
+    @Volatile private var thermalFallbackActive = false
 
     @Volatile var liveGpuLoadPercent: Int = -1
         private set
@@ -157,15 +202,30 @@ class SessionPerformanceController(private val activity: Activity) {
     private var gpuRefreshTask: ScheduledFuture<*>? = null
     private var cpuSweepTask: ScheduledFuture<*>? = null
     private var gpuCapTask: ScheduledFuture<*>? = null
+    private var thermalTask: ScheduledFuture<*>? = null
 
-    // Closed-loop GPU cap governor state (accessed only on executor thread)
-    private var emaGpuLoad = -1f
+    private val gpuGovernor = GpuLoadCapGovernor()
+    private val thermalHeadroom = ThermalHeadroomController()
+    private val thermalFallback = ThermalStatusFallback()
     private var lastFrameCount = -1L
     private var lastFrameSampleNs = 0L
     private var lastFrameActiveNs = 0L
     private var measuredSourceFps = 0f
-    private var belowTargetStreak = 0
-    private var raiseDivider = 0
+    private var lastThermalCeiling = 0
+    private var lastThermalTimestampNs = 0L
+    private var thermalListenerRegistered = false
+
+    private val thermalListener =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            PowerManager.OnThermalStatusChangedListener { status ->
+                try {
+                    govExecutor.execute { onThermalStatusLocked(status) }
+                } catch (_: Throwable) {
+                }
+            }
+        } else {
+            null
+        }
 
     fun setGpuCapHost(host: GpuCapHost?) {
         gpuCapHost = host
@@ -194,14 +254,15 @@ class SessionPerformanceController(private val activity: Activity) {
 
         priorityBoostActive = threadPriorityBoost
         preferBigCoresActive = preferBigCores
-        gpuMaxClockActive = lockGpuMaxClock && adrenoGpuAvailable
+        gpuMaxClockWanted = lockGpuMaxClock && adrenoGpuAvailable
+        gpuMaxClockActive = gpuMaxClockWanted && !paused && !thermalFallbackActive
         gpuLoadCapTargetPercent = if (gpuLoadCapPercent <= 0) 0 else gpuLoadCapPercent.coerceIn(60, 95)
 
-        try {
-            executor.execute {
-                if (stopped.get()) return@execute
+        ensureThermalMonitoring()
 
-                // GPU max clock (Adreno KGSL PWR_MAX + adrenotools turbo, no root)
+        try {
+            nopExecutor.execute {
+                if (stopped.get()) return@execute
                 if (gpuMaxClockActive != prevGpuLock) {
                     try {
                         NativePerfTuning.nativeSetGpuMaxClock(gpuMaxClockActive)
@@ -209,11 +270,19 @@ class SessionPerformanceController(private val activity: Activity) {
                         Log.w(TAG, "nativeSetGpuMaxClock($gpuMaxClockActive) failed", t)
                     }
                 }
+                updateNopTimerLocked()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to schedule GPU keepalive apply", t)
+        }
 
-                // CPU priority boost & Big-core affinity (no root, own-UID processes/threads)
+        try {
+            govExecutor.execute {
+                if (stopped.get()) return@execute
+
                 val needPriorityChange = priorityBoostActive || prevPriority
                 val needAffinityChange = preferBigCoresActive || prevBigCores
-                if (needPriorityChange || needAffinityChange) {
+                if ((needPriorityChange || needAffinityChange) && !thermalFallbackActive) {
                     try {
                         val targetNice = if (priorityBoostActive) TARGET_BOOST_NICE else 0
                         val targetMask = if (preferBigCoresActive) bigCoreMask else allCoreMask
@@ -232,11 +301,24 @@ class SessionPerformanceController(private val activity: Activity) {
                     resetGpuCapGovernorLocked()
                 }
 
-                updateMaintenanceTimersLocked()
+                updateGovernorTimersLocked()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to schedule live performance apply", t)
         }
+    }
+
+    fun onHostPause() {
+        if (stopped.get()) return
+        paused = true
+        releaseGpuLockForPauseOrThermal("pause")
+    }
+
+    fun onHostResume() {
+        if (stopped.get()) return
+        paused = false
+        if (thermalFallbackActive) return
+        restoreGpuLockIfWanted("resume")
     }
 
     fun readLiveGpuClockMhz(): Int =
@@ -249,6 +331,8 @@ class SessionPerformanceController(private val activity: Activity) {
     fun stopAndRevert() {
         if (!stopped.compareAndSet(false, true)) return
 
+        unregisterThermalMonitoring()
+
         try {
             com.winlator.cmod.runtime.system.KgslGpuClockReader.release()
         } catch (_: Throwable) {
@@ -257,12 +341,13 @@ class SessionPerformanceController(private val activity: Activity) {
         val wasSustained = sustainedActive
         val wasPriority = priorityBoostActive
         val wasBigCores = preferBigCoresActive
-        val wasGpuLock = gpuMaxClockActive
+        val wasGpuLock = gpuMaxClockActive || gpuMaxClockWanted
 
         sustainedActive = false
         priorityBoostActive = false
         preferBigCoresActive = false
         gpuMaxClockActive = false
+        gpuMaxClockWanted = false
         gpuLoadCapTargetPercent = 0
         activeGuardFpsCap = 0
         try {
@@ -273,6 +358,7 @@ class SessionPerformanceController(private val activity: Activity) {
             gpuCapHost?.applyGuardFpsCap(0)
         } catch (_: Throwable) {
         }
+        PacerInputs.publish(0, System.nanoTime(), 0, System.nanoTime())
 
         if (wasSustained) {
             applySustainedOnUi(false)
@@ -285,11 +371,13 @@ class SessionPerformanceController(private val activity: Activity) {
             cpuSweepTask = null
             gpuCapTask?.cancel(false)
             gpuCapTask = null
+            thermalTask?.cancel(false)
+            thermalTask = null
         } catch (_: Throwable) {
         }
 
         try {
-            executor.execute {
+            nopExecutor.execute {
                 if (wasGpuLock) {
                     try {
                         NativePerfTuning.nativeSetGpuMaxClock(false)
@@ -297,23 +385,23 @@ class SessionPerformanceController(private val activity: Activity) {
                         Log.w(TAG, "Failed to release GPU max clock on exit", t)
                     }
                 }
+            }
+            govExecutor.execute {
                 if (wasPriority || wasBigCores) {
                     try {
-                        NativePerfTuning.nativeApplySessionCpuTuning(
-                            wasPriority,
-                            0,
-                            wasBigCores,
-                            allCoreMask,
-                        )
+                        NativePerfTuning.nativeRevertSessionCpuTuning()
                     } catch (t: Throwable) {
                         Log.w(TAG, "Failed to revert CPU tuning on exit", t)
                     }
                 }
             }
-            executor.shutdown()
-            executor.awaitTermination(400L, TimeUnit.MILLISECONDS)
+            nopExecutor.shutdown()
+            govExecutor.shutdown()
+            nopExecutor.awaitTermination(400L, TimeUnit.MILLISECONDS)
+            govExecutor.awaitTermination(400L, TimeUnit.MILLISECONDS)
         } catch (_: Throwable) {
-            executor.shutdownNow()
+            nopExecutor.shutdownNow()
+            govExecutor.shutdownNow()
         }
     }
 
@@ -331,13 +419,11 @@ class SessionPerformanceController(private val activity: Activity) {
     }
 
     private fun resetGpuCapGovernorLocked() {
-        emaGpuLoad = -1f
+        gpuGovernor.reset()
         lastFrameCount = -1L
         lastFrameSampleNs = 0L
         lastFrameActiveNs = 0L
         measuredSourceFps = 0f
-        belowTargetStreak = 0
-        raiseDivider = 0
         if (activeGuardFpsCap != 0) {
             activeGuardFpsCap = 0
             try {
@@ -345,6 +431,7 @@ class SessionPerformanceController(private val activity: Activity) {
             } catch (_: Throwable) {
             }
         }
+        publishPacerInputsLocked(System.nanoTime())
     }
 
     private fun tickGpuLoadCapLocked() {
@@ -356,6 +443,7 @@ class SessionPerformanceController(private val activity: Activity) {
         }
 
         val nowNs = System.nanoTime()
+        val nowMs = nowNs / 1_000_000L
         val frames = host.readSourceFrameCount()
         if (lastFrameCount >= 0 && lastFrameSampleNs > 0L) {
             val dtNs = nowNs - lastFrameSampleNs
@@ -372,135 +460,168 @@ class SessionPerformanceController(private val activity: Activity) {
         lastFrameCount = frames
         lastFrameSampleNs = nowNs
 
-        val rawLoad = readLiveGpuLoadPercent()
-        if (rawLoad < 0) return
-        liveGpuLoadPercent = rawLoad
+        val rawBusy = readLiveGpuLoadPercent()
+        if (rawBusy < 0) return
+        val curMhz = readLiveGpuClockMhz()
+        val maxMhz = readGpuMaxClockMhz()
+        val load = GpuLoadCapGovernor.normalizedLoad(rawBusy, curMhz, maxMhz)
+        liveGpuLoadPercent = load.roundToInt()
 
-        // If no game frames were presented recently (paused / idle desktop), release guard.
-        if (lastFrameActiveNs == 0L || (nowNs - lastFrameActiveNs) > IDLE_RELEASE_MS * 1_000_000L) {
-            if (activeGuardFpsCap != 0) {
-                activeGuardFpsCap = 0
-                host.applyGuardFpsCap(0)
+        val lastActiveMs = if (lastFrameActiveNs == 0L) 0L else lastFrameActiveNs / 1_000_000L
+        val framesActive = lastFrameActiveNs != 0L
+        val decision =
+            gpuGovernor.tick(
+                nowMs = nowMs,
+                nowNs = nowNs,
+                loadPercent = load,
+                targetCap = targetCap,
+                sourceFps = measuredSourceFps,
+                userFpsLimit = host.readUserFpsLimit().coerceAtLeast(0),
+                framesActive = framesActive,
+                lastFrameActiveMs = lastActiveMs,
+            )
+        if (decision.changed || decision.capFps != activeGuardFpsCap) {
+            activeGuardFpsCap = decision.capFps
+            try {
+                host.applyGuardFpsCap(decision.capFps)
+            } catch (_: Throwable) {
             }
-            emaGpuLoad = rawLoad.toFloat()
-            belowTargetStreak = 0
-            return
+            Log.d(
+                TAG,
+                "GPU guard: load=${load.roundToInt()}% avg=${decision.averageLoad.roundToInt()}% " +
+                    "target=$targetCap% -> cap=${decision.capFps}fps (src=${measuredSourceFps.roundToInt()})",
+            )
         }
+        publishPacerInputsLocked(nowNs)
+    }
 
-        // Fast-attack / adaptive-release EMA: catch spikes immediately, track steep load drops
-        // (e.g. exiting loading screens) quickly while staying smooth near the target ceiling.
-        emaGpuLoad =
-            if (emaGpuLoad < 0f) {
-                rawLoad.toFloat()
-            } else {
-                val alpha =
-                    when {
-                        rawLoad > targetCap -> 0.55f
-                        rawLoad <= targetCap - 12 -> 0.40f
-                        else -> 0.30f
-                    }
-                emaGpuLoad * (1f - alpha) + rawLoad * alpha
+    private fun tickThermalHeadroomLocked() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val headroom =
+            try {
+                val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.getThermalHeadroom(10) ?: Float.NaN
+            } catch (_: Throwable) {
+                Float.NaN
             }
-
-        val userLimit = host.readUserFpsLimit().coerceAtLeast(0)
-        val ceiling = if (userLimit > 0) userLimit else 240
-        val curCap = activeGuardFpsCap
-
-        if (rawLoad > targetCap || emaGpuLoad > targetCap + 0.5f) {
-            belowTargetStreak = 0
-            raiseDivider = 0
-            val newCap =
-                if (curCap == 0) {
-                    val baseFps =
-                        when {
-                            measuredSourceFps >= 15f -> measuredSourceFps
-                            userLimit > 0 -> userLimit.toFloat()
-                            else -> 60f
-                        }
-                    val denom = max(rawLoad.toFloat(), targetCap + 1f)
-                    val proportional = (baseFps * (targetCap - 2f) / denom).roundToInt()
-                    min(proportional, baseFps.roundToInt() - 1).coerceIn(MIN_GUARD_FPS, ceiling)
-                } else {
-                    val excess = max(rawLoad - targetCap, (emaGpuLoad - targetCap).roundToInt())
-                    val step =
-                        when {
-                            excess >= 10 -> 3
-                            excess >= 5 -> 2
-                            else -> 1
-                        }
-                    max(MIN_GUARD_FPS, curCap - step)
-                }
-            if (newCap != curCap) {
-                activeGuardFpsCap = newCap
-                host.applyGuardFpsCap(newCap)
-                Log.d(
-                    TAG,
-                    "GPU guard tighten: load=$rawLoad% ema=${emaGpuLoad.roundToInt()}% target=$targetCap% -> cap=${newCap}fps (src=${measuredSourceFps.roundToInt()})",
-                )
-            }
-        } else if (curCap > 0 && emaGpuLoad < targetCap - 6f && rawLoad <= targetCap - 3) {
-            belowTargetStreak++
-            if (belowTargetStreak >= 2) {
-                val headroom = targetCap - max(rawLoad.toFloat(), emaGpuLoad)
-                val stepUp: Int
-                val shouldTickRaise: Boolean
-                when {
-                    headroom >= 20f -> {
-                        raiseDivider = 0
-                        stepUp =
-                            max(4, (curCap * headroom / (targetCap * 1.5f)).roundToInt())
-                                .coerceIn(4, 10)
-                        shouldTickRaise = true
-                    }
-                    headroom >= 12f -> {
-                        raiseDivider = 0
-                        stepUp = 3
-                        shouldTickRaise = true
-                    }
-                    else -> {
-                        raiseDivider++
-                        shouldTickRaise = raiseDivider >= 2
-                        if (shouldTickRaise) raiseDivider = 0
-                        stepUp = 1
-                    }
-                }
-                if (shouldTickRaise) {
-                    val nextCap = curCap + stepUp
-                    val shouldRelease =
-                        (userLimit > 0 && nextCap >= userLimit) ||
-                            (userLimit == 0 &&
-                                ((belowTargetStreak >= 5 &&
-                                    headroom >= 12f &&
-                                    nextCap >= max(measuredSourceFps.roundToInt() + 6, 45)) ||
-                                    (belowTargetStreak >= 10 &&
-                                        nextCap >= max(measuredSourceFps.roundToInt() + 6, 75))))
-                    if (shouldRelease) {
-                        activeGuardFpsCap = 0
-                        host.applyGuardFpsCap(0)
-                        Log.d(
-                            TAG,
-                            "GPU guard release: load=$rawLoad% ema=${emaGpuLoad.roundToInt()}% target=$targetCap%",
-                        )
-                    } else {
-                        val clamped = min(nextCap, ceiling)
-                        if (clamped != curCap) {
-                            activeGuardFpsCap = clamped
-                            host.applyGuardFpsCap(clamped)
-                        }
-                    }
-                }
-            }
-        } else {
-            // Inside stable deadband [targetCap - 6, targetCap]: hold steady.
-            belowTargetStreak = 0
-            raiseDivider = 0
+        val nowNs = System.nanoTime()
+        val nowMs = nowNs / 1_000_000L
+        val ceiling = thermalHeadroom.tick(nowMs, headroom)
+        if (ceiling != lastThermalCeiling) {
+            lastThermalCeiling = ceiling
+            lastThermalTimestampNs = nowNs
+            applyEffectiveRealFrameCapLocked()
+            publishPacerInputsLocked(nowNs)
+            Log.d(TAG, "Thermal headroom=$headroom ceiling=${ceiling}fps level=${thermalHeadroom.level}")
         }
     }
 
-    private fun updateMaintenanceTimersLocked() {
+    private fun onThermalStatusLocked(status: Int) {
+        if (stopped.get()) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        val engaged = thermalFallback.onStatus(nowMs, status)
+        if (engaged && !thermalFallbackActive) {
+            thermalFallbackActive = true
+            Log.w(TAG, "Thermal status $status: releasing GPU lock, keepalive, and CPU sweep")
+            releaseGpuLockForPauseOrThermal("thermal")
+            try {
+                govExecutor.execute {
+                    cpuSweepTask?.cancel(false)
+                    cpuSweepTask = null
+                    try {
+                        NativePerfTuning.nativeRevertSessionCpuTuning()
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed to restore nice values on thermal fallback", t)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        } else if (!engaged && thermalFallbackActive) {
+            thermalFallbackActive = false
+            Log.i(TAG, "Thermal status recovered; restoring session performance controls")
+            if (!paused) restoreGpuLockIfWanted("thermal-recover")
+            try {
+                govExecutor.execute {
+                    if (priorityBoostActive || preferBigCoresActive) {
+                        try {
+                            NativePerfTuning.nativeApplySessionCpuTuning(
+                                priorityBoostActive,
+                                if (priorityBoostActive) TARGET_BOOST_NICE else 0,
+                                preferBigCoresActive,
+                                if (preferBigCoresActive) bigCoreMask else allCoreMask,
+                            )
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    updateGovernorTimersLocked()
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun applyEffectiveRealFrameCapLocked() {
+        val host = gpuCapHost ?: return
+        val gpuCap = activeGuardFpsCap
+        val thermalCap = lastThermalCeiling
+        val effective =
+            when {
+                gpuCap > 0 && thermalCap > 0 -> minOf(gpuCap, thermalCap)
+                gpuCap > 0 -> gpuCap
+                thermalCap > 0 -> thermalCap
+                else -> 0
+            }
+        try {
+            host.applyGuardFpsCap(effective)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun publishPacerInputsLocked(nowNs: Long) {
+        PacerInputs.publish(
+            activeGuardFpsCap,
+            gpuGovernor.lastGuardTimestampNs,
+            lastThermalCeiling,
+            lastThermalTimestampNs,
+        )
+    }
+
+    private fun releaseGpuLockForPauseOrThermal(reason: String) {
+        gpuMaxClockActive = false
+        try {
+            nopExecutor.execute {
+                gpuRefreshTask?.cancel(false)
+                gpuRefreshTask = null
+                try {
+                    NativePerfTuning.nativeSetGpuMaxClock(false)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to release GPU max clock on $reason", t)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun restoreGpuLockIfWanted(reason: String) {
+        if (!gpuMaxClockWanted || paused || thermalFallbackActive) return
+        gpuMaxClockActive = true
+        try {
+            nopExecutor.execute {
+                try {
+                    NativePerfTuning.nativeSetGpuMaxClock(true)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to restore GPU max clock on $reason", t)
+                }
+                updateNopTimerLocked()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun updateNopTimerLocked() {
         if (gpuMaxClockActive && gpuRefreshTask == null) {
             gpuRefreshTask =
-                executor.scheduleAtFixedRate(
+                nopExecutor.scheduleAtFixedRate(
                     {
                         if (!stopped.get() && gpuMaxClockActive) {
                             try {
@@ -517,13 +638,17 @@ class SessionPerformanceController(private val activity: Activity) {
             gpuRefreshTask?.cancel(false)
             gpuRefreshTask = null
         }
+    }
 
-        val wantCpuSweep = priorityBoostActive || preferBigCoresActive
+    private fun updateGovernorTimersLocked() {
+        val wantCpuSweep = (priorityBoostActive || preferBigCoresActive) && !thermalFallbackActive
         if (wantCpuSweep && cpuSweepTask == null) {
             cpuSweepTask =
-                executor.scheduleAtFixedRate(
+                govExecutor.scheduleAtFixedRate(
                     {
-                        if (!stopped.get() && (priorityBoostActive || preferBigCoresActive)) {
+                        if (!stopped.get() && !thermalFallbackActive &&
+                            (priorityBoostActive || preferBigCoresActive)
+                        ) {
                             try {
                                 NativePerfTuning.nativeApplySessionCpuTuning(
                                     priorityBoostActive,
@@ -547,7 +672,7 @@ class SessionPerformanceController(private val activity: Activity) {
         val wantGpuCap = gpuLoadCapTargetPercent > 0
         if (wantGpuCap && gpuCapTask == null) {
             gpuCapTask =
-                executor.scheduleAtFixedRate(
+                govExecutor.scheduleAtFixedRate(
                     {
                         if (!stopped.get() && gpuLoadCapTargetPercent > 0) {
                             try {
@@ -565,5 +690,55 @@ class SessionPerformanceController(private val activity: Activity) {
             gpuCapTask = null
             resetGpuCapGovernorLocked()
         }
+
+        if (thermalTask == null) {
+            thermalTask =
+                govExecutor.scheduleAtFixedRate(
+                    {
+                        if (!stopped.get()) {
+                            try {
+                                tickThermalHeadroomLocked()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                                    if (pm != null) onThermalStatusLocked(pm.currentThermalStatus)
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    },
+                    THERMAL_TICK_MS,
+                    THERMAL_TICK_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+        }
+    }
+
+    private fun ensureThermalMonitoring() {
+        if (thermalListenerRegistered) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener != null) {
+            try {
+                val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.addThermalStatusListener(thermalListener)
+                thermalListenerRegistered = true
+            } catch (t: Throwable) {
+                Log.w(TAG, "addThermalStatusListener failed", t)
+            }
+        }
+        try {
+            govExecutor.execute { updateGovernorTimersLocked() }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterThermalMonitoring() {
+        if (!thermalListenerRegistered) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && thermalListener != null) {
+            try {
+                val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.removeThermalStatusListener(thermalListener)
+            } catch (_: Throwable) {
+            }
+        }
+        thermalListenerRegistered = false
     }
 }
