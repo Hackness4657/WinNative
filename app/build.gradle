@@ -89,10 +89,17 @@ abstract class FetchLibretroDroidTask extends DefaultTask {
         if (target.isFile() && digestOf(target) == expected) return
 
         target.parentFile.mkdirs()
-        def source = "https://github.com/WinNative-Emu/LibretroDroid/releases/download/${tag}/libretrodroid.aar"
         def staging = new File(target.parentFile, target.name + ".part")
-        new URL(source).withInputStream { input ->
-            staging.withOutputStream { output -> output << input }
+        def vendored = new File(rootProject.projectDir, "tools/libretrodroid.aar")
+        if (vendored.isFile() && digestOf(vendored) == expected) {
+            vendored.withInputStream { input ->
+                staging.withOutputStream { output -> output << input }
+            }
+        } else {
+            def source = "https://github.com/WinNative-Emu/LibretroDroid/releases/download/${tag}/libretrodroid.aar"
+            new URL(source).withInputStream { input ->
+                staging.withOutputStream { output -> output << input }
+            }
         }
 
         def actual = digestOf(staging)
