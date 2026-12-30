@@ -204,6 +204,9 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.2：修好「使用 NPU」開關點了不會亮，且只在 LSFG 3.1 顯示**：
+            1. 影格生成頁沒有把 NPU 開關的狀態和點擊傳下去，所以晶片一直是未勾選，點擊也不會存檔。
+            2. LSFG 4.0 與 ZeroFG 不顯示這個開關。若先前已打開，切到這兩個模型時 NPU 路徑停止，偏好仍保留，回到 3.1 會再出現。
           - **custom27.1：NPU HUD 讀數補上原因，未量到的時間不再顯示 0.0 ms**：
             1. NPU 負載讀不到時，該欄顯示 `n/a (off)` 或 `n/a (no sample)`。
             2. NPU 未在跑時，診斷列顯示 `npu n/a (inactive)`。GPU 影格生成時間有量到才顯示毫秒，否則 `n/a (unmeasured)` 或 `n/a (off)`。

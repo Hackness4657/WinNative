@@ -37,6 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -225,6 +228,9 @@ internal fun FrameGenEngineSection(
                 onContainerResChanged = onContainerResChanged,
                 onModelSelected = onModelSelected,
                 onFp16Changed = onFp16Changed,
+                npuEnabled = npuEnabled,
+                npuStatus = npuStatus,
+                onNpuChanged = onNpuChanged,
             )
         }
 
@@ -515,29 +521,36 @@ private fun LosslessFrameGenOptions(
             }
         }
 
-        FrameGenFieldLabel(
-            stringResource(R.string.session_drawer_frame_generation_npu),
-            paneScale,
-        )
-        ChipFlow {
-            HUDToggleChip(
-                label = stringResource(R.string.session_drawer_frame_generation_npu),
-                checked = npuEnabled,
-                onClick = { onNpuChanged(!npuEnabled) },
-                modifier = Modifier.paneNavItem(
-                    cornerRadius = (16f * paneScale).dp,
-                    onActivate = { onNpuChanged(!npuEnabled) },
-                ),
+        if (lsfgModel == "3.1") {
+            FrameGenFieldLabel(
+                stringResource(R.string.session_drawer_frame_generation_npu),
+                paneScale,
+            )
+            ChipFlow {
+                HUDToggleChip(
+                    label = stringResource(R.string.session_drawer_frame_generation_npu),
+                    checked = npuEnabled,
+                    onClick = { onNpuChanged(!npuEnabled) },
+                    modifier = Modifier
+                        .paneNavItem(
+                            cornerRadius = (16f * paneScale).dp,
+                            onActivate = { onNpuChanged(!npuEnabled) },
+                        )
+                        .semantics {
+                            testTag = "frame-gen-npu"
+                            stateDescription = if (npuEnabled) "checked" else "unchecked"
+                        },
+                )
+            }
+            FrameGenNote(
+                if (npuStatus.isEmpty()) {
+                    stringResource(R.string.session_drawer_frame_generation_npu_note)
+                } else {
+                    npuStatus
+                },
+                paneScale,
             )
         }
-        FrameGenNote(
-            if (npuStatus.isEmpty()) {
-                stringResource(R.string.session_drawer_frame_generation_npu_note)
-            } else {
-                npuStatus
-            },
-            paneScale,
-        )
 
         FrameGenFieldLabel(
             stringResource(R.string.session_drawer_frame_generation_target),

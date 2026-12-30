@@ -917,11 +917,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(savedModel);
         frameGenFp16 = "1".equals(getFrameGenSetting("frameGenFp16", containerFp16));
         frameGenNpu = "1".equals(getFrameGenSetting("frameGenNpu", "0"));
-        try {
-            NpuFgBridge.prepare(this, frameGenNpu);
-        } catch (Throwable t) {
-            Log.w("XServerDisplayActivity", "NPU frame generation prepare failed", t);
-        }
+        syncNpuFrameGeneration();
 
         if (frameGenEnabled && !com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
             int result = com.winlator.cmod.feature.library.LosslessAutoImport.INSTANCE.sync(this).getResult();
@@ -1309,6 +1305,15 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
     }
 
+    private void syncNpuFrameGeneration() {
+        boolean run = FrameGenNpuPolicy.pathEnabled(frameGenNpu, frameGenModel);
+        try {
+            NpuFgBridge.prepare(this, run);
+        } catch (Throwable t) {
+            Log.w("XServerDisplayActivity", "NPU frame generation prepare failed", t);
+        }
+    }
+
     private void applyFrameGenerationLive() {
         VulkanRenderer renderer = xServerView != null ? xServerView.getRenderer() : null;
         applyFrameGeneration(renderer);
@@ -1379,6 +1384,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     frameGenModel, com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1);
             overridden |= saveFrameGenOverride("frameGenFp16",
                     frameGenFp16 ? "1" : "0", "0");
+            overridden |= saveFrameGenOverride("frameGenNpu",
+                    frameGenNpu ? "1" : "0", "0");
             if (overridden) shortcut.putExtra("use_container_defaults", "0");
             shortcut.saveData();
         } else if (container != null) {
@@ -1389,6 +1396,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             container.putExtra("frameGenContainerRes", frameGenContainerRes ? "1" : "0");
             container.putExtra("frameGenModel", frameGenModel);
             container.putExtra("frameGenFp16", frameGenFp16 ? "1" : "0");
+            container.putExtra("frameGenNpu", frameGenNpu ? "1" : "0");
             container.saveData();
         }
     }
@@ -6211,6 +6219,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         if (normalized.equals(frameGenModel)) return;
                         frameGenModel = normalized;
                         refreshFrameGenCachePath();
+                        syncNpuFrameGeneration();
                         applyFrameGenerationLive();
                     }
 
@@ -6219,15 +6228,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         frameGenNpu = enabled;
                         if (shortcut != null) {
                             saveFrameGenOverride("frameGenNpu", enabled ? "1" : "0", "0");
+                            shortcut.saveData();
                         } else if (container != null) {
                             container.putExtra("frameGenNpu", enabled ? "1" : "0");
                             container.saveData();
                         }
-                        try {
-                            NpuFgBridge.prepare(XServerDisplayActivity.this, enabled);
-                        } catch (Throwable t) {
-                            Log.w("XServerDisplayActivity", "NPU frame generation toggle failed", t);
-                        }
+                        syncNpuFrameGeneration();
                         renderDrawerMenu();
                     }
 
