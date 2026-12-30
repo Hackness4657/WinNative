@@ -75,6 +75,9 @@ abstract class FetchLibretroDroidTask extends DefaultTask {
     @OutputFile
     abstract RegularFileProperty getOutputFile()
 
+    @InputFile
+    abstract RegularFileProperty getVendoredAar()
+
     static String digestOf(File file) {
         def digest = java.security.MessageDigest.getInstance("SHA-256")
         file.withInputStream { input ->
@@ -85,12 +88,12 @@ abstract class FetchLibretroDroidTask extends DefaultTask {
         digest.digest().collect { String.format("%02x", it) }.join()
     }
 
-    static void download(File target, String tag, String expected) {
+    void download(File target, String tag, String expected) {
         if (target.isFile() && digestOf(target) == expected) return
 
         target.parentFile.mkdirs()
         def staging = new File(target.parentFile, target.name + ".part")
-        def vendored = new File(rootProject.projectDir, "tools/libretrodroid.aar")
+        def vendored = vendoredAar.get().asFile
         if (vendored.isFile() && digestOf(vendored) == expected) {
             vendored.withInputStream { input ->
                 staging.withOutputStream { output -> output << input }
@@ -114,6 +117,7 @@ abstract class FetchLibretroDroidTask extends DefaultTask {
     @TaskAction
     void fetch() {
         download(outputFile.get().asFile, tag.get(), sha256.get())
+        // vendoredAar is read inside download()
     }
 }
 
@@ -126,12 +130,21 @@ def fetchLibretroDroid = tasks.register("fetchLibretroDroid", FetchLibretroDroid
     tag.set(libretroDroidPin[0])
     sha256.set(libretroDroidPin[1])
     outputFile.set(libretroDroidAar)
+    vendoredAar.set(rootProject.file("tools/libretrodroid.aar"))
 }
 
 def libretroDroidAarFile = libretroDroidAar.get().asFile
 if (!libretroDroidAarFile.isFile()) {
     try {
-        FetchLibretroDroidTask.download(libretroDroidAarFile, libretroDroidPin[0], libretroDroidPin[1])
+        def vendored = rootProject.file("tools/libretrodroid.aar")
+        if (vendored.isFile() && FetchLibretroDroidTask.digestOf(vendored) == libretroDroidPin[1]) {
+            libretroDroidAarFile.parentFile.mkdirs()
+            vendored.withInputStream { input ->
+                libretroDroidAarFile.withOutputStream { output -> output << input }
+            }
+        } else {
+            throw new GradleException("vendored libretrodroid.aar is missing or does not match the pinned checksum")
+        }
     } catch (Exception failure) {
         logger.lifecycle("libretrodroid.aar is not available yet (${failure.message}). IDE symbols stay unresolved until the next build, which fetches it.")
     }
