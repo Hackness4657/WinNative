@@ -51,3 +51,17 @@ Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeLastGpuMs(JNIEnv* env, 
     (void)clazz;
     return npu_fg_last_gpu_ms();
 }
+
+JNIEXPORT jboolean JNICALL
+Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeGpuMsMeasured(JNIEnv* env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return npu_fg_gpu_ms_measured() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeEnabled(JNIEnv* env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return npu_fg_enabled() ? JNI_TRUE : JNI_FALSE;
+}

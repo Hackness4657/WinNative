@@ -17,6 +17,9 @@ static bool g_output_ready;
 static char g_status[192] = "off";
 static float g_npu_ms;
 static float g_gpu_ms;
+static bool g_gpu_measured;
+static struct timespec g_gpu_span_start;
+static bool g_gpu_span_open;
 static lsfg_npu_local_config g_cfg;
 static lsfg_npu_pipe* g_pipe;
 static char g_skel[512];
@@ -42,7 +45,33 @@ void npu_fg_set_output_ready(bool ready) { g_output_ready = ready; }
 const char* npu_fg_status(void) { return g_status; }
 float npu_fg_last_npu_ms(void) { return g_npu_ms; }
 float npu_fg_last_gpu_ms(void) { return g_gpu_ms; }
-void npu_fg_note_gpu_ms(float ms) { g_gpu_ms = ms; }
+bool npu_fg_gpu_ms_measured(void) { return g_gpu_measured; }
+void npu_fg_gpu_span_begin(void) {
+    if (!g_enabled) return;
+    clock_gettime(CLOCK_MONOTONIC, &g_gpu_span_start);
+    g_gpu_span_open = true;
+}
+
+void npu_fg_gpu_span_end(void) {
+    if (!g_gpu_span_open) return;
+    g_gpu_span_open = false;
+    struct timespec end;
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    float ms = (float)((end.tv_sec - g_gpu_span_start.tv_sec) * 1000.0 +
+                       (end.tv_nsec - g_gpu_span_start.tv_nsec) / 1.0e6);
+    if (g_npu_ms > 0.f && ms > g_npu_ms) ms -= g_npu_ms;
+    npu_fg_note_gpu_ms(ms);
+}
+
+void npu_fg_note_gpu_ms(float ms) {
+    if (ms <= 0.f) {
+        g_gpu_measured = false;
+        g_gpu_ms = 0.f;
+        return;
+    }
+    g_gpu_ms = ms;
+    g_gpu_measured = true;
+}
 
 bool npu_fg_configure(const char* skel_dir, const char* params_dir, const char* dll_path) {
     snprintf(g_skel, sizeof(g_skel), "%s", skel_dir ? skel_dir : "");
@@ -180,4 +209,6 @@ void npu_fg_shutdown(void) {
     g_active = false;
     g_output_ready = false;
     g_npu_ms = 0.f;
+    g_gpu_ms = 0.f;
+    g_gpu_measured = false;
 }

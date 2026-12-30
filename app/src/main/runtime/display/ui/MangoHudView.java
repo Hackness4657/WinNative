@@ -719,7 +719,7 @@ public class MangoHudView extends View {
     }
     Integer usage = NpuHudTelemetry.appUsagePercent();
     sbNpuLoad.setLength(0);
-    sbNpuLoad.append(NpuHudTelemetry.formatLoad(usage));
+    sbNpuLoad.append(NpuHudTelemetry.formatLoadCell(NpuFgBridge.nativeEnabledSafe(), usage));
     NpuHudTelemetry.ClockReading clock = NpuHudTelemetry.probeClock();
     sbNpuClk.setLength(0);
     sbNpuClk.append(NpuHudTelemetry.formatClock(clock));
@@ -730,9 +730,20 @@ public class MangoHudView extends View {
     } catch (Throwable t) {
       status = "n/a";
     }
-    npuDiag = "npu fg: " + status
-        + "  npu " + String.format(Locale.US, "%.1f", NpuFgBridge.nativeLastNpuMs()) + " ms"
-        + "  gpu " + String.format(Locale.US, "%.1f", NpuFgBridge.nativeLastGpuMs()) + " ms";
+    boolean npuActive = false;
+    boolean npuEnabled = false;
+    boolean gpuMeasured = false;
+    float npuMs = 0f;
+    float gpuMs = 0f;
+    try {
+      npuActive = NpuFgBridge.nativeActive();
+      npuEnabled = NpuFgBridge.nativeEnabled();
+      gpuMeasured = NpuFgBridge.nativeGpuMsMeasured();
+      npuMs = NpuFgBridge.nativeLastNpuMs();
+      gpuMs = NpuFgBridge.nativeLastGpuMs();
+    } catch (Throwable ignored) {
+    }
+    npuDiag = NpuHudTelemetry.formatDiag(status, npuActive, npuMs, npuEnabled, gpuMeasured, gpuMs);
     android.util.Log.i("NpuHud", NpuHudTelemetry.lastProbeReport());
   }
 
@@ -1248,7 +1259,7 @@ public class MangoHudView extends View {
     }
     if (elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK]) {
       rows++;
-      w = Math.max(w, labelColW + statCellW(8, 6) + statCellW(6, 6));
+      w = Math.max(w, labelColW + statCellW(16, 6) + statCellW(6, 6));
     }
     if (elements[EL_CPU_LOAD] || elements[EL_CPU_TEMP] || elements[EL_CPU_MHZ]) {
       rows++;
@@ -1342,7 +1353,7 @@ public class MangoHudView extends View {
       }
       if (elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK]) {
         float x = drawLabel(canvas, "NPU", C_VRAM, y);
-        if (elements[EL_NPU_LOAD]) x = drawStatCell(canvas, sbNpuLoad, "", x, y, 8);
+        if (elements[EL_NPU_LOAD]) x = drawStatCell(canvas, sbNpuLoad, "", x, y, 16);
         if (elements[EL_NPU_CLOCK]) drawStatCell(canvas, sbNpuClk, npuClockUnit, x, y, 6);
         y += rowH;
       }

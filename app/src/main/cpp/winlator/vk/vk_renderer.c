@@ -3132,6 +3132,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
                                 composite->width, composite->height, gen_count);
             } else {
                 r->lsfg_last_source_frames = src_frames;
+                if (npu_fg_enabled()) npu_fg_gpu_span_begin();
                 vkr_lsfg_process(r->lsfg, f->cmd, composite->image,
                                  composite->width, composite->height, gen_count);
                 if (npu_fg_enabled() && vkr_lsfg_npu_candidate(r->lsfg)) {
@@ -3211,6 +3212,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
                     }
                 }
             }
+            if (npu_fg_enabled()) npu_fg_gpu_span_end();
             r->framegen_real_frames++;
             r->framegen_made_frames += gen_count;
             if ((r->framegen_real_frames % 120) == 0) {

@@ -97,8 +97,42 @@ object NpuHudTelemetry {
     }
 
     @JvmStatic
-    fun formatLoad(usage: Int?): String =
-        if (usage == null) "n/a" else "$usage% app"
+    fun formatLoad(usage: Int?): String = formatLoadCell(pathActive, usage)
+
+    @JvmStatic
+    fun formatLoadCell(pathActive: Boolean, usage: Int?): String =
+        when {
+            !pathActive -> "n/a (off)"
+            usage == null -> "n/a (no sample)"
+            else -> "$usage% app"
+        }
+
+    @JvmStatic
+    fun formatNpuMs(active: Boolean, ms: Float): String =
+        when {
+            !active -> "n/a (inactive)"
+            ms <= 0f -> "n/a (no sample)"
+            else -> String.format(java.util.Locale.US, "%.1f ms", ms)
+        }
+
+    @JvmStatic
+    fun formatGpuMs(enabled: Boolean, measured: Boolean, ms: Float): String =
+        when {
+            !enabled -> "n/a (off)"
+            !measured || ms <= 0f -> "n/a (unmeasured)"
+            else -> String.format(java.util.Locale.US, "%.1f ms", ms)
+        }
+
+    @JvmStatic
+    fun formatDiag(
+        status: String,
+        npuActive: Boolean,
+        npuMs: Float,
+        npuEnabled: Boolean,
+        gpuMeasured: Boolean,
+        gpuMs: Float,
+    ): String =
+        "npu fg: $status  npu ${formatNpuMs(npuActive, npuMs)}  gpu ${formatGpuMs(npuEnabled, gpuMeasured, gpuMs)}"
 
     @JvmStatic
     fun formatClock(reading: ClockReading): String {

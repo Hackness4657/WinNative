@@ -15,6 +15,16 @@ object NpuFgBridge {
     @JvmStatic external fun nativeStatus(): String
     @JvmStatic external fun nativeLastNpuMs(): Float
     @JvmStatic external fun nativeLastGpuMs(): Float
+    @JvmStatic external fun nativeGpuMsMeasured(): Boolean
+    @JvmStatic external fun nativeEnabled(): Boolean
+
+    @JvmStatic
+    fun nativeEnabledSafe(): Boolean =
+        try {
+            nativeEnabled()
+        } catch (_: Throwable) {
+            false
+        }
 
     @JvmStatic
     fun prepare(context: Context, enabled: Boolean) {

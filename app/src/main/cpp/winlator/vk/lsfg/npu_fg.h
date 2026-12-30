@@ -29,7 +29,10 @@ void npu_fg_set_output_ready(bool ready);
 const char* npu_fg_status(void);
 float npu_fg_last_npu_ms(void);
 float npu_fg_last_gpu_ms(void);
+bool npu_fg_gpu_ms_measured(void);
 void npu_fg_note_gpu_ms(float ms);
+void npu_fg_gpu_span_begin(void);
+void npu_fg_gpu_span_end(void);
 
 /* paths: skel directory, private params directory, user's Lossless.dll. */
 bool npu_fg_configure(const char* skel_dir, const char* params_dir, const char* dll_path);

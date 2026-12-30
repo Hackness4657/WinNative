@@ -204,6 +204,9 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.1：NPU HUD 讀數補上原因，未量到的時間不再顯示 0.0 ms**：
+            1. NPU 負載讀不到時，該欄顯示 `n/a (off)` 或 `n/a (no sample)`。
+            2. NPU 未在跑時，診斷列顯示 `npu n/a (inactive)`。GPU 影格生成時間有量到才顯示毫秒，否則 `n/a (unmeasured)` 或 `n/a (off)`。
           - **custom27：可選的 NPU 補幀，預設關閉；HUD 顯示 NPU 負載與頻率**：
             1. 從 lsfg-hexagon（GPL-3.0）移植 LSFG 3.1 的 Hexagon 動態估計。選項關閉時仍走 custom26 的 GPU 路徑。NPU 探測、工作階段或一致性檢查失敗時自動退回 GPU。
             2. Lossless.dll 仍只來自使用者自己的 Steam 副本，安裝時另存一份供 NPU 引擎讀取權重。未移植 DroidDeck 本體。

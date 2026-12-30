@@ -25,7 +25,8 @@ class NpuHudTelemetryTest {
         assertNull(reading.mhz)
         assertEquals("n/a", NpuHudTelemetry.formatClock(reading))
         assertEquals("absent", reading.reason)
-        assertEquals("n/a", NpuHudTelemetry.formatLoad(null))
+        NpuHudTelemetry.setPathActive(false)
+        assertEquals("n/a (off)", NpuHudTelemetry.formatLoad(null))
     }
 
     @Test
@@ -86,6 +87,20 @@ class NpuHudTelemetryTest {
         assertEquals("NPU", reading.label)
         assertEquals(980, reading.mhz)
         assertEquals("/sys/class/npu/npu0/freq", reading.sourcePath)
+    }
+
+    @Test
+    fun diagnosticLineNeverPrintsZeroForUnmeasuredOrInactiveSources() {
+        val off = NpuHudTelemetry.formatDiag("off", false, 0f, false, false, 0f)
+        assertEquals("npu fg: off  npu n/a (inactive)  gpu n/a (off)", off)
+        assertFalse(off.contains("0.0"))
+        assertEquals("n/a (off)", NpuHudTelemetry.formatLoadCell(false, null))
+        assertEquals("n/a (no sample)", NpuHudTelemetry.formatLoadCell(true, null))
+        assertEquals("n/a (inactive)", NpuHudTelemetry.formatNpuMs(false, 0f))
+        assertEquals("n/a (no sample)", NpuHudTelemetry.formatNpuMs(true, 0f))
+        assertEquals("n/a (unmeasured)", NpuHudTelemetry.formatGpuMs(true, false, 0f))
+        assertEquals("4.2 ms", NpuHudTelemetry.formatGpuMs(true, true, 4.2f))
+        assertEquals("3.1 ms", NpuHudTelemetry.formatNpuMs(true, 3.1f))
     }
 
     @Test
