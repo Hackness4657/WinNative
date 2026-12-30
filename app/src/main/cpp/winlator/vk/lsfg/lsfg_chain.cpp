@@ -106,6 +106,11 @@ void LsfgChain::DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count) {
     beta.Dispatch(cmdbuf, frame_count);
 }
 
+void LsfgChain::DispatchMipmapsOnly(VkCommandBuffer cmdbuf, uint64_t frame_count) {
+    resources.PrepareDummies(cmdbuf);
+    mipmaps.Dispatch(cmdbuf, frame_count);
+}
+
 void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
                                    size_t generation_count, size_t generation, uint32_t target,
                                    VkImage image, VkExtent2D extent) {

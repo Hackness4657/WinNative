@@ -233,6 +233,16 @@ public final class LosslessScaling {
 
         File store = getStoreDir(context);
         if (!store.isDirectory() && !store.mkdirs()) return STATUS_CACHE_UNUSABLE;
+        File kept = new File(store, DLL_NAME);
+        if (!dll.getAbsolutePath().equals(kept.getAbsolutePath())) {
+            try (java.io.InputStream in = new java.io.FileInputStream(dll);
+                    java.io.OutputStream out = new java.io.FileOutputStream(kept)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (java.io.IOException ignored) {
+            }
+        }
 
         final String source = dll.getAbsolutePath();
         final int v4Check = nativeValidateV4Dll(source);

@@ -59,7 +59,18 @@ jobs:
         restore-keys: lfs-
 
     - name: Pull LFS files
-      run: git lfs pull
+      run: |
+        set -euo pipefail
+        if git lfs pull; then
+          exit 0
+        fi
+        echo "git lfs pull failed; restoring imagefs and Proton from the custom26 APK"
+        curl -fL --retry 3 -o /tmp/custom26.apk \
+          "https://github.com/Hackness4657/WinNative/releases/download/v0.8.0-custom26/WinNative-v0.8.0-custom26-Standard.apk"
+        unzip -p /tmp/custom26.apk assets/imagefs.tzst > app/src/main/assets/imagefs.tzst
+        unzip -p /tmp/custom26.apk assets/proton-9.0-arm64ec.txz > app/src/main/assets/proton-9.0-arm64ec.txz
+        echo "0902e324b60a5c234aa29fcf457f6475a38ef8f61ac2be2118daaef4f236499a  app/src/main/assets/imagefs.tzst" | sha256sum -c
+        echo "e9df3e74c4a4a17660902092e30b7ceaa5a91cb465f05f28035704808512e180  app/src/main/assets/proton-9.0-arm64ec.txz" | sha256sum -c
 
     - name: Cache NDK build outputs
       uses: actions/cache@v5
@@ -90,6 +101,13 @@ jobs:
 
     - name: Install Rust Android target
       run: rustup target add aarch64-linux-android
+
+    - name: Build Hexagon NPU skel
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang-18 lld-18
+        mkdir -p app/src/main/assets/npu
+        CLANG=clang++-18 LLD=ld.lld-18 app/src/main/cpp/thirdparty/lsfg-hexagon/build_dsp.sh app/src/main/assets/npu
 
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@v6

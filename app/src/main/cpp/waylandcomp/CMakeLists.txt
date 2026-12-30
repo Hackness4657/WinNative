@@ -66,8 +66,20 @@ if (TARGET dxbc AND TARGET wfg)
             ${FRAMEGEN_DIR}/lsfg/lsfg4_chain.cpp
             ${FRAMEGEN_DIR}/lsfg/lsfg_pacer.cpp
             ${FRAMEGEN_DIR}/lsfg/vkr_lsfg.cpp
+            ${FRAMEGEN_DIR}/lsfg/npu_fg.c
+            ${FRAMEGEN_DIR}/lsfg/npu_fg_vk.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_client.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_engine.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_local.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_params_fit.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_params_model.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_params_pack.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_params_spv.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_pipe.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host/lsfg_npu_rpc.c
     )
-    target_include_directories(wnwayland PRIVATE ${FRAMEGEN_DIR} ${WINLATOR_GENERATED_DIR})
+    target_include_directories(wnwayland PRIVATE ${FRAMEGEN_DIR} ${WINLATOR_GENERATED_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/../thirdparty/lsfg-hexagon/host)
     target_compile_definitions(wnwayland PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
     target_compile_options(wnwayland PRIVATE -fvisibility=hidden)
     target_compile_features(wnwayland PRIVATE cxx_std_17)

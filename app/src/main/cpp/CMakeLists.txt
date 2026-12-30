@@ -181,6 +181,18 @@ add_library(winlator SHARED
         winlator/vk/lsfg/vkr_lsfg.cpp
         winlator/vk/lsfg/lsfg_probe.c
         winlator/vk/lsfg/lsfg_jni.c
+        winlator/vk/lsfg/npu_fg.c
+        winlator/vk/lsfg/npu_fg_jni.c
+        winlator/vk/lsfg/npu_fg_vk.cpp
+        thirdparty/lsfg-hexagon/host/lsfg_npu_client.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_engine.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_local.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_params_fit.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_params_model.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_params_pack.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_params_spv.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_pipe.c
+        thirdparty/lsfg-hexagon/host/lsfg_npu_rpc.c
         winlator/vk/framegen/fg_present.c
         winlator/vk/framegen/fg_jni.c
 )
@@ -194,10 +206,15 @@ target_compile_definitions(winlator PRIVATE
 target_include_directories(winlator PRIVATE
         ${xz_SOURCE_DIR}/src/liblzma/api
         winlator/vk
+        thirdparty/lsfg-hexagon/host
         ${CMAKE_CURRENT_BINARY_DIR}
 )
 
 target_compile_features(winlator PRIVATE cxx_std_17)
+
+set_source_files_properties(
+        thirdparty/lsfg-hexagon/host/lsfg_npu_params_spv.c
+        PROPERTIES COMPILE_FLAGS "-ffp-contract=off")
 
 target_link_libraries(winlator
         wfg

@@ -37,6 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +101,9 @@ internal fun FrameGenPaneContent(
                     onContainerResChanged = listener::onFrameGenContainerResChanged,
                     onModelSelected = listener::onFrameGenModelSelected,
                     onFp16Changed = listener::onFrameGenFp16Changed,
+                    npuEnabled = state.frameGenNpu,
+                    npuStatus = state.frameGenNpuStatus,
+                    onNpuChanged = listener::onFrameGenNpuChanged,
                     onDisScaleChanged = listener::onDisFrameGenScaleChanged,
                     onDisTargetFpsSelected = listener::onDisFrameGenTargetFpsSelected,
                     onDisDebugFlowChanged = listener::onDisDebugFlowChanged,
@@ -166,6 +172,9 @@ internal fun FrameGenEngineSection(
     onContainerResChanged: (Boolean) -> Unit = {},
     onModelSelected: (String) -> Unit = {},
     onFp16Changed: (Boolean) -> Unit = {},
+    npuEnabled: Boolean = false,
+    npuStatus: String = "",
+    onNpuChanged: (Boolean) -> Unit = {},
     onDisScaleChanged: (Int) -> Unit,
     onDisTargetFpsSelected: (Int) -> Unit,
     onDisDebugFlowChanged: (Boolean) -> Unit,
@@ -219,6 +228,9 @@ internal fun FrameGenEngineSection(
                 onContainerResChanged = onContainerResChanged,
                 onModelSelected = onModelSelected,
                 onFp16Changed = onFp16Changed,
+                npuEnabled = npuEnabled,
+                npuStatus = npuStatus,
+                onNpuChanged = onNpuChanged,
             )
         }
 
@@ -424,6 +436,9 @@ private fun LosslessFrameGenOptions(
     onContainerResChanged: (Boolean) -> Unit = {},
     onModelSelected: (String) -> Unit = {},
     onFp16Changed: (Boolean) -> Unit = {},
+    npuEnabled: Boolean = false,
+    npuStatus: String = "",
+    onNpuChanged: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy((8f * paneScale).dp)) {
         if (showModelSelector) {
@@ -504,6 +519,37 @@ private fun LosslessFrameGenOptions(
                     paneScale,
                 )
             }
+        }
+
+        if (lsfgModel == "3.1") {
+            FrameGenFieldLabel(
+                stringResource(R.string.session_drawer_frame_generation_npu),
+                paneScale,
+            )
+            ChipFlow {
+                HUDToggleChip(
+                    label = stringResource(R.string.session_drawer_frame_generation_npu),
+                    checked = npuEnabled,
+                    onClick = { onNpuChanged(!npuEnabled) },
+                    modifier = Modifier
+                        .paneNavItem(
+                            cornerRadius = (16f * paneScale).dp,
+                            onActivate = { onNpuChanged(!npuEnabled) },
+                        )
+                        .semantics {
+                            testTag = "frame-gen-npu"
+                            stateDescription = if (npuEnabled) "checked" else "unchecked"
+                        },
+                )
+            }
+            FrameGenNote(
+                if (npuStatus.isEmpty()) {
+                    stringResource(R.string.session_drawer_frame_generation_npu_note)
+                } else {
+                    npuStatus
+                },
+                paneScale,
+            )
         }
 
         FrameGenFieldLabel(

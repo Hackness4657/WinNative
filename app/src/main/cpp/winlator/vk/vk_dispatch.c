@@ -171,6 +171,7 @@ bool vkd_load_instance(VkInstance instance) {
     LOAD(CmdDraw);
     LOAD(CmdPipelineBarrier);
     LOAD(CmdCopyBufferToImage);
+    LOAD(CmdCopyImageToBuffer);
     LOAD(CmdBlitImage);
     LOAD(CmdCopyImage);
     LOAD(CmdClearColorImage);

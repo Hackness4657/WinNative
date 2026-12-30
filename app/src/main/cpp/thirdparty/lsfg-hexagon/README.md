@@ -1,0 +1,80 @@
+# lsfg-hexagon
+
+Runs LSFG's motion estimation on a phone's NPU (Qualcomm's Hexagon compute DSP) instead of the GPU. LSFG is the frame
+generation of Lossless Scaling. This is for apps that already run LSFG on Vulkan. It has two tiers:
+
+- **Tier 1:** the NPU estimates the motion. The app's GPU code still prepares the input images and draws the generated frames.
+- **Tier 2:** the NPU also prepares the input images and draws the generated frames, in buffers the app shares with it.
+
+A game frame at 2x, with motion estimated at 1920x1080, takes about 11 ms on a Snapdragon 8 Gen 2.
+
+This project isn't affiliated with Lossless Scaling. It was written by analysing that program's motion estimation shaders. It
+contains none of their code or data, and reads the weights from the user's own `Lossless.dll` on the device.
+
+## Where it runs
+
+| Device | Result |
+|---|---|
+| AYN Thor (Snapdragon 8 Gen 2), NPU enabled with a modified boot image, SELinux permissive | Works, in an ordinary app without root |
+| The same device, SELinux enforcing | The system stops apps from starting an NPU session |
+| A stock AYN Thor | The NPU is switched off |
+| Newer NPUs (8 Gen 3, 8 Elite, 8 Elite Gen 5) | Same output in Qualcomm's simulator, no device tried |
+| Snapdragon 8 Elite handhelds | Apps can't load Qualcomm's NPU library on two of them, according to another project |
+| Poco F6 (Snapdragon 8s Gen 3, SM8635) | [Contributor tested the 4 MB path with a modified DroidDeck build](https://github.com/daniel-h-0/lsfg-hexagon/pull/1) |
+| Others | Not tested |
+
+The engine requests 8 MB of fast memory (VTCM) when available. With 4 MB it keeps frame history in system memory
+and loads it into VTCM as needed. Each request requires a single page because the DSP's vector gathers cannot cross
+page boundaries. The probe checks total capacity. Opening a session can still fail if the memory is fragmented
+or the selected flow size and worker count do not fit.
+
+## What's in it
+
+| Folder | Contents |
+|---|---|
+| `host/` | The app's side, in C. It loads Qualcomm's NPU library at run time and links nothing of it. |
+| `dsp/` | The program that runs on the NPU. |
+| `tests/` | Tests for the app's side. They need no NPU: `bash tests/run.sh` |
+
+## Using it in an app
+
+1. Add this to the manifest, inside `<application>`:
+   `<uses-native-library android:name="libcdsprpc.so" android:required="false"/>`
+2. Ship `libthorflow_skel.so` as a plain file in the app's own folder. The [releases](https://github.com/daniel-h-0/lsfg-hexagon/releases)
+   have it, or build it as below. Use the library built from the same commit as the `host/` files: release v0.1.0 has
+   no Tier 2.
+3. Fill in an `lsfg_npu_local_config`: the library's folder, a private folder for parameters, and the path of `Lossless.dll`.
+4. Call `lsfg_npu_local_probe` off the main thread to find out if the NPU can be used, then `lsfg_npu_local_check_dll` for the DLL. If not, each gives
+   a reason to show the user.
+5. Give `lsfg_npu_pipe` the connector `lsfg_npu_local_open`, then hand it each frame's seven input images. It returns the motion.
+
+For Tier 2, use the `lsfg_npu_pipe_t2_*` calls in `host/lsfg_npu_pipe.h`. `lsfg_npu_pipe_t2_ok` says if the NPU offers it.
+The app maps its linear RGBA8 buffers (DMA-BUF) with `lsfg_npu_pipe_t2_map` and lends output buffers through the callbacks
+of `lsfg_npu_pipe_t2_set_cb`. It posts each frame with `lsfg_npu_pipe_t2_post` and collects the generated frames with
+`lsfg_npu_pipe_t2_join`. `lsfg_npu_pipe_t2_set_rot` asks for output turned 90 or 270 degrees, for a portrait panel.
+
+Both tiers also support optional neural HUD hold via the BacterIA model (`LSFG_NPU_PLAN_BACTERIA`, MIT — see
+`LICENSES/BacterIA-MIT.txt`). In Tier 2, `lsfg_npu_pipe_set_bacteria` enables fused HUD-hold blending inside the NPU's
+generate pass. In Tier 1, apps supply packed inputs (`x->bac_in`/`x->bac_out`) to receive an 8-bit HUD hold mask
+(`w4`) at one quarter of the width and height. To match Tier 2, bilinearly interpolate the mask first. Where the
+two source RGB triplets are identical, add one sixteenth of the rounded mask byte (integer division), saturating
+at 255. Leave the existing difference gate and generated alpha intact. The mask and recurrent state do not change.
+
+The first use with a new `Lossless.dll` takes 2 to 3 seconds. If the NPU has no answer for a frame, the app decides what to show.
+
+## Building the NPU library
+
+```
+CLANG=clang++-18 ./build_dsp.sh
+```
+
+This needs Clang 18 and LLD 18 (Ubuntu 24.04's packages) and no vendor SDK. The same sources give the same file. The system
+functions it uses are declared in `dsp/sys`, and each header names the public source it was written from.
+
+## Licence
+
+GPL-3.0-or-later.
+
+**Additional permission under GNU GPL version 3 section 7.** If you modify this library, or any covered work, by linking or combining it with Qualcomm's QNN runtime libraries of the Qualcomm AI Runtime SDK (QAIRT), or a modified version of those libraries, containing parts covered by the terms of Qualcomm's AI Stack License, the licensors of those parts grant you additional permission to convey the resulting work.
+
+The DSP side's system-interface declarations and the optional BacterIA HUD-hold weights/architecture follow public sources under BSD and MIT licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

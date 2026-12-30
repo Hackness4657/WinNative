@@ -139,6 +139,7 @@ typedef struct VkDispatch {
     PFN_vkCmdDraw CmdDraw;
     PFN_vkCmdPipelineBarrier CmdPipelineBarrier;
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+    PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
     PFN_vkCmdBlitImage CmdBlitImage;
     PFN_vkCmdCopyImage CmdCopyImage;
     PFN_vkCmdClearColorImage CmdClearColorImage;
@@ -293,6 +294,7 @@ bool vkd_ext_storage_fmt_enabled(void);
 #define vkCmdDraw vkd.CmdDraw
 #define vkCmdPipelineBarrier vkd.CmdPipelineBarrier
 #define vkCmdCopyBufferToImage vkd.CmdCopyBufferToImage
+#define vkCmdCopyImageToBuffer vkd.CmdCopyImageToBuffer
 #define vkCmdBlitImage vkd.CmdBlitImage
 #define vkCmdCopyImage vkd.CmdCopyImage
 #define vkCmdClearColorImage vkd.CmdClearColorImage

@@ -62,3 +62,6 @@ dist/
 
 /armsx2/emucore-src/
 /armsx2/emucore-out/
+
+# Built from thirdparty/lsfg-hexagon; do not commit the binary.
+app/src/main/assets/npu/libthorflow_skel.so
