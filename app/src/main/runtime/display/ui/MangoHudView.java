@@ -19,6 +19,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.preference.PreferenceManager;
+import com.winlator.cmod.runtime.display.NpuFgBridge;
+import com.winlator.cmod.runtime.display.NpuHudTelemetry;
 import com.winlator.cmod.runtime.display.SessionPerfOverlayState;
 import com.winlator.cmod.runtime.system.CPUStatus;
 import java.io.BufferedReader;
@@ -70,9 +72,12 @@ public class MangoHudView extends View {
   public static final int EL_DURATION = 17;
   public static final int EL_CLOCK = 18;
   public static final int EL_THROTTLE = 19;
-  public static final int ELEMENT_COUNT = 20;
+  public static final int EL_NPU_LOAD = 20;
+  public static final int EL_NPU_CLOCK = 21;
+  public static final int ELEMENT_COUNT = 22;
   // Original ten elements plus both clock cells on; the rest opt-in.
-  private static final int DEFAULT_ELEMENTS_MASK = 0xFFF;
+  // NPU load and clock default on so they sit beside the GPU and CPU rows.
+  private static final int DEFAULT_ELEMENTS_MASK = 0xFFF | (1 << EL_NPU_LOAD) | (1 << EL_NPU_CLOCK);
 
   // Overlay palette; accents pass through vivid() for punchier labels.
   private static final int C_BG = 0x00020202;
@@ -170,6 +175,10 @@ public class MangoHudView extends View {
   private final StringBuilder sbMinMax = new StringBuilder(24);
   private final StringBuilder sbCpuMhz = new StringBuilder(8);
   private final StringBuilder sbGpuClk = new StringBuilder(8);
+  private final StringBuilder sbNpuLoad = new StringBuilder(16);
+  private final StringBuilder sbNpuClk = new StringBuilder(16);
+  private String npuClockUnit = "MHz";
+  private String npuDiag = "";
   private final StringBuilder sbNetRx = new StringBuilder(8);
   private final StringBuilder sbNetTx = new StringBuilder(8);
   private final StringBuilder sbSwap = new StringBuilder(8);
@@ -255,6 +264,10 @@ public class MangoHudView extends View {
     }
 
     int mask = preferences.getInt(PREF_ELEMENTS, DEFAULT_ELEMENTS_MASK);
+    if (!preferences.getBoolean("mango_hud_npu_defaults", false)) {
+      mask |= (1 << EL_NPU_LOAD) | (1 << EL_NPU_CLOCK);
+      preferences.edit().putInt(PREF_ELEMENTS, mask).putBoolean("mango_hud_npu_defaults", true).apply();
+    }
     for (int i = 0; i < ELEMENT_COUNT; i++) elements[i] = (mask & (1 << i)) != 0;
     this.scaleFactor = clampScale(preferences.getFloat(PREF_SCALE, DEFAULT_SCALE));
     this.locked = preferences.getBoolean(PREF_LOCKED, false);
@@ -293,6 +306,9 @@ public class MangoHudView extends View {
 
   public static boolean[] elementsFromPrefs(SharedPreferences preferences) {
     int mask = preferences.getInt(PREF_ELEMENTS, DEFAULT_ELEMENTS_MASK);
+    if (!preferences.getBoolean("mango_hud_npu_defaults", false)) {
+      mask |= (1 << EL_NPU_LOAD) | (1 << EL_NPU_CLOCK);
+    }
     boolean[] out = new boolean[ELEMENT_COUNT];
     for (int i = 0; i < ELEMENT_COUNT; i++) out[i] = (mask & (1 << i)) != 0;
     return out;
@@ -620,6 +636,7 @@ public class MangoHudView extends View {
       if (elements[EL_BATTERY]) readBattery();
       if (elements[EL_THROTTLE]) readThrottle();
     }
+    if (elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK]) readNpu();
 
     synchronized (uiLock) {
       frameGenShowing = showOutput;
@@ -691,6 +708,33 @@ public class MangoHudView extends View {
   }
 
   // ── system stat readers (silent; sysfs paths mirror FrameRating) ──
+
+  private void readNpu() {
+    try {
+      if (NpuFgBridge.nativeActive()) {
+        float ms = NpuFgBridge.nativeLastNpuMs();
+        if (ms > 0f) NpuHudTelemetry.recordNpuSpanMs(ms);
+      }
+    } catch (Throwable ignored) {
+    }
+    Integer usage = NpuHudTelemetry.appUsagePercent();
+    sbNpuLoad.setLength(0);
+    sbNpuLoad.append(NpuHudTelemetry.formatLoad(usage));
+    NpuHudTelemetry.ClockReading clock = NpuHudTelemetry.probeClock();
+    sbNpuClk.setLength(0);
+    sbNpuClk.append(NpuHudTelemetry.formatClock(clock));
+    npuClockUnit = NpuHudTelemetry.clockUnit(clock);
+    String status;
+    try {
+      status = NpuFgBridge.nativeStatus();
+    } catch (Throwable t) {
+      status = "n/a";
+    }
+    npuDiag = "npu fg: " + status
+        + "  npu " + String.format(Locale.US, "%.1f", NpuFgBridge.nativeLastNpuMs()) + " ms"
+        + "  gpu " + String.format(Locale.US, "%.1f", NpuFgBridge.nativeLastGpuMs()) + " ms";
+    android.util.Log.i("NpuHud", NpuHudTelemetry.lastProbeReport());
+  }
 
   private void readGpuLoad() {
     int load = -1;
@@ -1202,6 +1246,10 @@ public class MangoHudView extends View {
           + (elements[EL_GPU_CLOCK] ? statCellW(4, 3) : 0f);
       w = Math.max(w, rw);
     }
+    if (elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK]) {
+      rows++;
+      w = Math.max(w, labelColW + statCellW(8, 6) + statCellW(6, 6));
+    }
     if (elements[EL_CPU_LOAD] || elements[EL_CPU_TEMP] || elements[EL_CPU_MHZ]) {
       rows++;
       float rw = labelColW
@@ -1259,6 +1307,7 @@ public class MangoHudView extends View {
       w = Math.max(w, smallCharW * 16);
     }
     if (elements[EL_CLOCK]) smallRows++;
+    if ((elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK])) smallRows++;
     if (elements[EL_THROTTLE] && throttleStatus > 0) {
       smallRows += 2;
       w = Math.max(w, smallCharW * 32);
@@ -1289,6 +1338,12 @@ public class MangoHudView extends View {
         if (elements[EL_GPU_LOAD]) x = drawStatCell(canvas, sbGpuLoad, "%", x, y, 3);
         if (elements[EL_GPU_TEMP]) x = drawStatCell(canvas, sbGpuTemp, "°C", x, y, 3);
         if (elements[EL_GPU_CLOCK]) drawStatCell(canvas, sbGpuClk, "MHz", x, y, 4);
+        y += rowH;
+      }
+      if (elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK]) {
+        float x = drawLabel(canvas, "NPU", C_VRAM, y);
+        if (elements[EL_NPU_LOAD]) x = drawStatCell(canvas, sbNpuLoad, "", x, y, 8);
+        if (elements[EL_NPU_CLOCK]) drawStatCell(canvas, sbNpuClk, npuClockUnit, x, y, 6);
         y += rowH;
       }
       if (elements[EL_CPU_LOAD] || elements[EL_CPU_TEMP] || elements[EL_CPU_MHZ]) {
@@ -1383,6 +1438,10 @@ public class MangoHudView extends View {
       }
       if (elements[EL_CLOCK]) {
         drawOutlinedSmall(canvas, sbClock, 0, sbClock.length(), pad, y + smallBaseline, C_TEXT);
+        y += smallRowH;
+      }
+      if ((elements[EL_NPU_LOAD] || elements[EL_NPU_CLOCK]) && !npuDiag.isEmpty()) {
+        drawOutlinedSmall(canvas, npuDiag, 0, npuDiag.length(), pad, y + smallBaseline, C_TEXT);
         y += smallRowH;
       }
       if (elements[EL_THROTTLE] && throttleStatus > 0) {

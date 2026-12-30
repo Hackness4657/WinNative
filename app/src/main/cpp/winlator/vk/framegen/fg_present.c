@@ -18,6 +18,7 @@
 #include "../vk_driver.h"
 #include "vkr_dis.h"
 #include "../lsfg/vkr_lsfg.h"
+#include "../lsfg/npu_fg.h"
 
 #define LOG_TAG "FgPresent"
 #define FG_LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -937,6 +938,7 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     }
 
     vkResetFences(fg->device, 1, &f->fence);
+    bool npu_acquire_done = false;
     vkResetCommandBuffer(f->cmd, 0);
 
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -967,6 +969,26 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     } else if (fg->lsfg) {
         vkr_lsfg_process(fg->lsfg, f->cmd, composite->image, fg->extent.width, fg->extent.height,
                          gen_count);
+        if (npu_fg_enabled() && vkr_lsfg_npu_candidate(fg->lsfg)) {
+            vkEndCommandBuffer(f->cmd);
+            VkPipelineStageFlags mid_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            VkSubmitInfo mid = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            mid.waitSemaphoreCount = 1;
+            mid.pWaitSemaphores = &f->acquire;
+            mid.pWaitDstStageMask = &mid_stage;
+            mid.commandBufferCount = 1;
+            mid.pCommandBuffers = &f->cmd;
+            if (vkQueueSubmit(fg->queue, 1, &mid, f->fence) == VK_SUCCESS) {
+                vkWaitForFences(fg->device, 1, &f->fence, VK_TRUE, 1000000000ULL);
+                vkResetFences(fg->device, 1, &f->fence);
+                vkr_lsfg_npu_exchange(fg->lsfg, fg->queue, fg->queue_family, (int)gen_count);
+            }
+            vkResetCommandBuffer(f->cmd, 0);
+            VkCommandBufferBeginInfo npu_bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            npu_bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            vkBeginCommandBuffer(f->cmd, &npu_bi);
+            npu_acquire_done = true;
+        }
     }
 
     for (uint32_t g = 0; g < gen_count; g++) {
@@ -1019,8 +1041,10 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
     uint32_t wait_count = 0;
     uint32_t signal_count = 0;
 
-    wait[wait_count] = f->acquire;
-    stages[wait_count++] = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    if (!npu_acquire_done) {
+        wait[wait_count] = f->acquire;
+        stages[wait_count++] = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    }
     signal[signal_count++] = fg->swapchain_ready[image_index];
     for (uint32_t g = 0; g < gen_count; g++) {
         wait[wait_count] = f->acquire_gen[g];

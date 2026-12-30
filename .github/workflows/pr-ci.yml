@@ -91,6 +91,13 @@ jobs:
     - name: Install Rust Android target
       run: rustup target add aarch64-linux-android
 
+    - name: Build Hexagon NPU skel
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang-18 lld-18
+        mkdir -p app/src/main/assets/npu
+        CLANG=clang++-18 LLD=ld.lld-18 app/src/main/cpp/thirdparty/lsfg-hexagon/build_dsp.sh app/src/main/assets/npu
+
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@v6
       with:

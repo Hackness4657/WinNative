@@ -10,6 +10,7 @@
 #include "lsfg_shaders.hpp"
 #include "lsfg4_chain.hpp"
 #include "lsfg4_model.h"
+#include "npu_fg.h"
 
 #include <algorithm>
 #include <array>
@@ -530,7 +531,11 @@ void vkr_lsfg_process(VkrLsfg* lsfg, VkCommandBuffer cmd, VkImage source, uint32
 
     CopyPresentedFrame(cmd, source, lsfg->chain->Input(count), VkExtent2D{width, height});
     if (lsfg->warm) {
-        lsfg->chain->DispatchShared(cmd, count);
+        if (npu_fg_output_ready()) {
+            lsfg->chain->DispatchMipmapsOnly(cmd, count);
+        } else {
+            lsfg->chain->DispatchShared(cmd, count);
+        }
     }
 }
 
@@ -629,4 +634,24 @@ void vkr_lsfg_reset(VkrLsfg* lsfg) {
         lsfg->zfg_cur_seq = 0;
     }
     if (lsfg->chain4) lsfg->chain4->ResetHistory();
+}
+
+bool vkr_lsfg_npu_candidate(const VkrLsfg* lsfg) {
+    return lsfg && !lsfg->is_v4 && !lsfg->is_zerofg && lsfg->chain && lsfg->chain->Valid();
+}
+
+extern "C" lsfg::LsfgChain* vkr_lsfg_chain_for_npu(VkrLsfg* lsfg) {
+    return lsfg ? lsfg->chain.get() : nullptr;
+}
+
+extern "C" VkDevice vkr_lsfg_device_for_npu(VkrLsfg* lsfg) {
+    return lsfg ? lsfg->device.Handle() : VK_NULL_HANDLE;
+}
+
+extern "C" VkPhysicalDevice vkr_lsfg_physical_for_npu(VkrLsfg* lsfg) {
+    return lsfg ? lsfg->physical_device : VK_NULL_HANDLE;
+}
+
+extern "C" uint64_t vkr_lsfg_count_for_npu(VkrLsfg* lsfg) {
+    return lsfg ? lsfg->last_count : 0;
 }

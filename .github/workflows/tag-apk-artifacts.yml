@@ -84,6 +84,13 @@ jobs:
       - name: Install Rust Android target
         run: rustup target add aarch64-linux-android
 
+      - name: Build Hexagon NPU skel
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18
+          mkdir -p app/src/main/assets/npu
+          CLANG=clang++-18 LLD=ld.lld-18 app/src/main/cpp/thirdparty/lsfg-hexagon/build_dsp.sh app/src/main/assets/npu
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -186,6 +193,11 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27：可選的 NPU 補幀，預設關閉；HUD 顯示 NPU 負載與頻率**：
+            1. 從 lsfg-hexagon（GPL-3.0）移植 LSFG 3.1 的 Hexagon 動態估計。選項關閉時仍走 custom26 的 GPU 路徑。NPU 探測、工作階段或一致性檢查失敗時自動退回 GPU。
+            2. Lossless.dll 仍只來自使用者自己的 Steam 副本，安裝時另存一份供 NPU 引擎讀取權重。未移植 DroidDeck 本體。
+            3. MangoHud 新增 NPU 負載與頻率。負載是本 App 的推論佔用，標成 `app`。頻率只來自讀得到的 sysfs 節點；讀不到就顯示 `n/a`，不估算。若唯一讀得到的是 `cdsp-cdsp-l3-lat`，標成 `CDSP L3`。
+            4. 注音／大千／Google 語音輸入未改。GPU 使用率上限仍只給 XR。
           - **custom26：溫控控制器改為使用者開關，預設關閉＝custom22 行為**：
             1. custom25 在 `throttle: critical` 仍會釋放 GPU 鎖頻、停止 NOP keepalive，並把 FPS 上限往下修，同一 FF14 場景仍是 GPU ~315 MHz、DXVK 15→29。
             2. 新增「WinNative thermal controller」設定，**預設關閉**。關閉時任何 thermal status（0–6）都不釋放鎖頻、不停 NOP、不下修 FPS 上限，與 custom22 相同。

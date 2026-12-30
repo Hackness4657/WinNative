@@ -45,6 +45,9 @@ void vkr_lsfg_forget_targets(VkrLsfg* lsfg);
 
 void vkr_lsfg_reset(VkrLsfg* lsfg);
 
+bool vkr_lsfg_npu_candidate(const VkrLsfg* lsfg);
+bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t queue_family, int generations);
+
 #ifdef __cplusplus
 }
 #endif

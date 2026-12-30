@@ -542,11 +542,14 @@ internal fun MangoHudSettingsDialog(
             stringResource(R.string.mango_hud_element_duration),
             stringResource(R.string.mango_hud_element_clock),
             stringResource(R.string.mango_hud_element_throttle),
+            stringResource(R.string.mango_hud_element_npu_load),
+            stringResource(R.string.mango_hud_element_npu_clock),
         )
     // Display groups (label res -> element indices), decoupled from index order.
     val groups =
         listOf(
             R.string.session_drawer_hud_element_gpu to listOf(0, 1, 11, 9),
+            R.string.session_drawer_hud_element_npu to listOf(20, 21),
             R.string.session_drawer_hud_element_cpu to listOf(2, 3, 10, 12),
             R.string.mango_hud_group_memory to listOf(4, 14),
             R.string.session_drawer_hud_element_fps to listOf(6, 7, 8),

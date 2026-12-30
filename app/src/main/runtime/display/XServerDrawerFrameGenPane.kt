@@ -98,6 +98,9 @@ internal fun FrameGenPaneContent(
                     onContainerResChanged = listener::onFrameGenContainerResChanged,
                     onModelSelected = listener::onFrameGenModelSelected,
                     onFp16Changed = listener::onFrameGenFp16Changed,
+                    npuEnabled = state.frameGenNpu,
+                    npuStatus = state.frameGenNpuStatus,
+                    onNpuChanged = listener::onFrameGenNpuChanged,
                     onDisScaleChanged = listener::onDisFrameGenScaleChanged,
                     onDisTargetFpsSelected = listener::onDisFrameGenTargetFpsSelected,
                     onDisDebugFlowChanged = listener::onDisDebugFlowChanged,
@@ -166,6 +169,9 @@ internal fun FrameGenEngineSection(
     onContainerResChanged: (Boolean) -> Unit = {},
     onModelSelected: (String) -> Unit = {},
     onFp16Changed: (Boolean) -> Unit = {},
+    npuEnabled: Boolean = false,
+    npuStatus: String = "",
+    onNpuChanged: (Boolean) -> Unit = {},
     onDisScaleChanged: (Int) -> Unit,
     onDisTargetFpsSelected: (Int) -> Unit,
     onDisDebugFlowChanged: (Boolean) -> Unit,
@@ -424,6 +430,9 @@ private fun LosslessFrameGenOptions(
     onContainerResChanged: (Boolean) -> Unit = {},
     onModelSelected: (String) -> Unit = {},
     onFp16Changed: (Boolean) -> Unit = {},
+    npuEnabled: Boolean = false,
+    npuStatus: String = "",
+    onNpuChanged: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy((8f * paneScale).dp)) {
         if (showModelSelector) {
@@ -505,6 +514,30 @@ private fun LosslessFrameGenOptions(
                 )
             }
         }
+
+        FrameGenFieldLabel(
+            stringResource(R.string.session_drawer_frame_generation_npu),
+            paneScale,
+        )
+        ChipFlow {
+            HUDToggleChip(
+                label = stringResource(R.string.session_drawer_frame_generation_npu),
+                checked = npuEnabled,
+                onClick = { onNpuChanged(!npuEnabled) },
+                modifier = Modifier.paneNavItem(
+                    cornerRadius = (16f * paneScale).dp,
+                    onActivate = { onNpuChanged(!npuEnabled) },
+                ),
+            )
+        }
+        FrameGenNote(
+            if (npuStatus.isEmpty()) {
+                stringResource(R.string.session_drawer_frame_generation_npu_note)
+            } else {
+                npuStatus
+            },
+            paneScale,
+        )
 
         FrameGenFieldLabel(
             stringResource(R.string.session_drawer_frame_generation_target),

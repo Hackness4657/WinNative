@@ -638,6 +638,8 @@ data class XServerDrawerState(
     val frameGenV3Available: Boolean = false,
     val frameGenV4Available: Boolean = false,
     val frameGenFp16: Boolean = false,
+    val frameGenNpu: Boolean = false,
+    val frameGenNpuStatus: String = "",
     val disFrameGenEnabled: Boolean = false,
     val disFrameGenScale: Int = 180,
     val disFrameGenTargetFps: Int = 0,
@@ -715,7 +717,7 @@ data class XServerDrawerState(
     val rightStickSensitivity: Float = 1.0f,
     val screenTouchRsSensitivity: Float = 1.25f,
     val mangoHudEnabled: Boolean = false,
-    val mangoHudElements: BooleanArray = BooleanArray(20) { it < 12 },
+    val mangoHudElements: BooleanArray = BooleanArray(22) { it < 12 || it >= 20 },
     val mangoHudAlpha: Float = 1.0f,
     val mangoHudBgAlpha: Float = 0.5f,
     val mangoHudScale: Float = 0.735f,
@@ -1077,6 +1079,8 @@ interface XServerDrawerActionListener {
 
     fun onFrameGenFp16Changed(enabled: Boolean)
 
+    fun onFrameGenNpuChanged(enabled: Boolean)
+
     fun onDisFrameGenEnabledChanged(enabled: Boolean)
 
     fun onDisFrameGenScaleChanged(percent: Int)
@@ -1317,7 +1321,7 @@ fun buildXServerDrawerState(
     rightStickSensitivity: Float = 1.0f,
     screenTouchRsSensitivity: Float = 1.25f,
     mangoHudEnabled: Boolean = false,
-    mangoHudElements: BooleanArray = BooleanArray(20) { it < 12 },
+    mangoHudElements: BooleanArray = BooleanArray(22) { it < 12 || it >= 20 },
     mangoHudAlpha: Float = 1.0f,
     mangoHudBgAlpha: Float = 0.5f,
     mangoHudScale: Float = 0.735f,
@@ -1573,6 +1577,8 @@ fun withFrameGenState(
     v3Available: Boolean = available,
     v4Available: Boolean = false,
     fp16: Boolean = false,
+    npu: Boolean = false,
+    npuStatus: String = "",
 ): XServerDrawerState =
     state.copy(
         items =
@@ -1594,6 +1600,8 @@ fun withFrameGenState(
         frameGenV3Available = v3Available,
         frameGenV4Available = v4Available,
         frameGenFp16 = fp16,
+        frameGenNpu = npu,
+        frameGenNpuStatus = npuStatus,
     )
 
 fun withDisFrameGenState(

@@ -16,6 +16,7 @@
 
 #include "vk_state.h"
 #include "vk_driver.h"
+#include "lsfg/npu_fg.h"
 
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
@@ -2970,6 +2971,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
         return false;
     }
     VkSemaphore render_finished = r->swapchain_render_finished[image_index];
+    bool npu_acquire_done = false;
 
     uint64_t gen_acquire_timeout = VK_FRAMEGEN_ACQUIRE_TIMEOUT_NS;
     if (r->framegen_refresh_rate > 1.0f) {
@@ -3132,6 +3134,30 @@ static bool record_and_submit_frame(VkRenderer* r) {
                 r->lsfg_last_source_frames = src_frames;
                 vkr_lsfg_process(r->lsfg, f->cmd, composite->image,
                                  composite->width, composite->height, gen_count);
+                if (npu_fg_enabled() && vkr_lsfg_npu_candidate(r->lsfg)) {
+                    vkEndCommandBuffer(f->cmd);
+                    VkPipelineStageFlags mid_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+                    VkSubmitInfo mid = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+                    mid.waitSemaphoreCount = 1;
+                    mid.pWaitSemaphores = &f->image_available;
+                    mid.pWaitDstStageMask = &mid_stage;
+                    mid.commandBufferCount = 1;
+                    mid.pCommandBuffers = &f->cmd;
+                    pthread_mutex_lock(&r->queue_mutex);
+                    VkResult mid_sr = vkQueueSubmit(r->graphics_queue, 1, &mid, f->in_flight);
+                    pthread_mutex_unlock(&r->queue_mutex);
+                    if (mid_sr == VK_SUCCESS) {
+                        vkWaitForFences(r->device, 1, &f->in_flight, VK_TRUE, 1000000000ULL);
+                        vkResetFences(r->device, 1, &f->in_flight);
+                        vkr_lsfg_npu_exchange(r->lsfg, r->graphics_queue, r->graphics_queue_family,
+                                              (int)gen_count);
+                    }
+                    vkResetCommandBuffer(f->cmd, 0);
+                    VkCommandBufferBeginInfo npu_bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+                    npu_bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                    vkBeginCommandBuffer(f->cmd, &npu_bi);
+                    npu_acquire_done = true;
+                }
             }
 
             for (uint32_t g = 0; g < gen_count; g++) {
@@ -3302,11 +3328,13 @@ static bool record_and_submit_frame(VkRenderer* r) {
     uint32_t wait_count = 0;
     uint32_t signal_count = 0;
 
-    wait_sems[wait_count] = f->image_available;
-    wait_stages[wait_count] =
-        composite ? (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT)
-                  : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    wait_count++;
+    if (!npu_acquire_done) {
+        wait_sems[wait_count] = f->image_available;
+        wait_stages[wait_count] =
+            composite ? (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT)
+                      : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        wait_count++;
+    }
     signal_sems[signal_count++] = render_finished;
 
     for (uint32_t g = 0; g < gen_count; g++) {

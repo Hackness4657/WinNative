@@ -35,6 +35,8 @@ public:
 
     void DispatchShared(VkCommandBuffer cmdbuf, uint64_t frame_count);
 
+    void DispatchMipmapsOnly(VkCommandBuffer cmdbuf, uint64_t frame_count);
+
     void DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
                             size_t generation, uint32_t target, VkImage image, VkExtent2D extent);
 
@@ -53,6 +55,18 @@ public:
 
     [[nodiscard]] LsfgImage& FlowLevel(size_t level) {
         return mipmaps.Output(level);
+    }
+
+    [[nodiscard]] LsfgImage& MotionImage() {
+        return gamma[LSFG_MIP_LEVELS - 1].Output();
+    }
+
+    [[nodiscard]] LsfgImage& DetailImage1() {
+        return delta[LSFG_DELTA_INSTANCES - 1].Output1();
+    }
+
+    [[nodiscard]] LsfgImage& DetailImage2() {
+        return delta[LSFG_DELTA_INSTANCES - 1].Output2();
     }
 
     [[nodiscard]] bool Valid() const {

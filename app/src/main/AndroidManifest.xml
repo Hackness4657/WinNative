@@ -56,6 +56,9 @@
         android:supportsRtl="true"
         tools:ignore="DataExtractionRules,GoogleAppIndexingWarning">
 
+        <!-- Hexagon FastRPC client. Optional: devices without it keep the GPU frame-generation path. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+
         <!-- Setup Wizard (first launch entry point) -->
         <activity
             android:name="com.winlator.cmod.feature.setup.SetupWizardActivity"

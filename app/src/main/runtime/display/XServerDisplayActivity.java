@@ -509,6 +509,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     private boolean frameGenContainerRes = true;
     private String frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_3_1;
     private boolean frameGenFp16 = false;
+    private boolean frameGenNpu = false;
     private boolean frameGenV3Available = false;
     private boolean frameGenV4Available = false;
     private String frameGenCachePath = null;
@@ -915,6 +916,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String savedModel = getFrameGenSetting("frameGenModel", containerModel);
         frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(savedModel);
         frameGenFp16 = "1".equals(getFrameGenSetting("frameGenFp16", containerFp16));
+        frameGenNpu = "1".equals(getFrameGenSetting("frameGenNpu", "0"));
+        try {
+            NpuFgBridge.prepare(this, frameGenNpu);
+        } catch (Throwable t) {
+            Log.w("XServerDisplayActivity", "NPU frame generation prepare failed", t);
+        }
 
         if (frameGenEnabled && !com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
             int result = com.winlator.cmod.feature.library.LosslessAutoImport.INSTANCE.sync(this).getResult();
@@ -1291,6 +1298,15 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         android.view.WindowManager wm = getWindowManager();
         return wm != null ? wm.getDefaultDisplay() : null;
+    }
+
+    private String npuStatusText() {
+        try {
+            String status = NpuFgBridge.nativeStatus();
+            return status == null ? "" : status;
+        } catch (Throwable t) {
+            return "n/a";
+        }
     }
 
     private void applyFrameGenerationLive() {
@@ -5736,7 +5752,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 frameGenModel,
                 frameGenV3Available,
                 frameGenV4Available,
-                frameGenFp16);
+                frameGenFp16,
+                frameGenNpu,
+                npuStatusText());
 
         state = XServerDrawerMenuKt.withDisFrameGenState(
                 state,
@@ -6194,6 +6212,23 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         frameGenModel = normalized;
                         refreshFrameGenCachePath();
                         applyFrameGenerationLive();
+                    }
+
+                    @Override
+                    public void onFrameGenNpuChanged(boolean enabled) {
+                        frameGenNpu = enabled;
+                        if (shortcut != null) {
+                            saveFrameGenOverride("frameGenNpu", enabled ? "1" : "0", "0");
+                        } else if (container != null) {
+                            container.putExtra("frameGenNpu", enabled ? "1" : "0");
+                            container.saveData();
+                        }
+                        try {
+                            NpuFgBridge.prepare(XServerDisplayActivity.this, enabled);
+                        } catch (Throwable t) {
+                            Log.w("XServerDisplayActivity", "NPU frame generation toggle failed", t);
+                        }
+                        renderDrawerMenu();
                     }
 
                     @Override

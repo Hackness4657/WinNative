@@ -691,6 +691,7 @@
     <string name="session_drawer_hud_element_api">GFX</string>
     <string name="session_drawer_hud_element_gpu">GPU</string>
     <string name="session_drawer_hud_element_cpu">CPU</string>
+    <string name="session_drawer_hud_element_npu">NPU</string>
     <string name="session_drawer_hud_element_ram">RAM</string>
     <string name="session_drawer_hud_element_battery">電量</string>
     <string name="session_drawer_hud_element_graph">圖表</string>
@@ -717,6 +718,10 @@
     <string name="mango_hud_element_duration">工作階段時長</string>
     <string name="mango_hud_element_clock">時鐘</string>
     <string name="mango_hud_element_throttle">溫控狀態</string>
+    <string name="mango_hud_element_npu_load">NPU 負載</string>
+    <string name="mango_hud_element_npu_clock">NPU 頻率</string>
+    <string name="session_drawer_frame_generation_npu">使用 NPU</string>
+    <string name="session_drawer_frame_generation_npu_note">預設關閉。LSFG 3.1 的動態估計可改在 Hexagon NPU 上執行。若 NPU 無法啟動或一致性檢查失敗，仍使用原本的 GPU 路徑。</string>
     <string name="mango_hud_group_memory">記憶體</string>
     <string name="mango_hud_group_system">系統</string>
     <string name="mango_hud_lock">鎖定 HUD</string>

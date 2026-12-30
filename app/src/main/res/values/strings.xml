@@ -1044,6 +1044,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="session_drawer_hud_element_api">GFX</string>
     <string name="session_drawer_hud_element_gpu">GPU</string>
     <string name="session_drawer_hud_element_cpu">CPU</string>
+    <string name="session_drawer_hud_element_npu">NPU</string>
     <string name="session_drawer_hud_element_ram">RAM</string>
     <string name="session_drawer_hud_element_battery">BAT</string>
     <string name="session_drawer_hud_element_temp">B.TMP</string>
@@ -1071,6 +1072,10 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="mango_hud_element_duration">Session Time</string>
     <string name="mango_hud_element_clock">Clock</string>
     <string name="mango_hud_element_throttle">Throttle Status</string>
+    <string name="mango_hud_element_npu_load">NPU Load</string>
+    <string name="mango_hud_element_npu_clock">NPU Clock</string>
+    <string name="session_drawer_frame_generation_npu">Use the NPU</string>
+    <string name="session_drawer_frame_generation_npu_note">Off by default. LSFG 3.1 motion estimation can run on the Hexagon NPU. If the NPU cannot start or the parity check fails, the existing GPU path stays in charge.</string>
     <string name="mango_hud_group_memory">Memory</string>
     <string name="mango_hud_group_system">System</string>
     <string name="mango_hud_lock">Lock HUD</string>
