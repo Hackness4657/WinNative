@@ -143,7 +143,15 @@ struct VkrLsfg {
     bool generated{};
     bool unavailable{};
     bool trace{};
+
+    void* npu_vk_state{nullptr};
+    bool npu_mipmaps_only{false};
+    bool npu_frame_ready{false};
+    int npu_motion_sets{0};
 };
+
+extern "C" void vkr_lsfg_npu_state_destroy(void* raw);
+extern "C" bool vkr_lsfg_npu_record_upload(VkrLsfg* lsfg, VkCommandBuffer cmd, uint32_t generation);
 
 static bool lsfg_trace_requested() {
     char value[PROP_VALUE_MAX] = {};
@@ -310,6 +318,14 @@ VkrLsfg* vkr_lsfg_create(VkDevice device, VkPhysicalDevice physical_device,
 }
 
 void vkr_lsfg_destroy(VkrLsfg* lsfg) {
+    if (!lsfg) return;
+    if (lsfg->npu_vk_state) {
+        vkr_lsfg_npu_state_destroy(lsfg->npu_vk_state);
+        lsfg->npu_vk_state = nullptr;
+    }
+    if (!lsfg->is_v4 && !lsfg->is_zerofg && npu_fg_active()) {
+        npu_fg_shutdown();
+    }
     delete lsfg;
 }
 
@@ -528,11 +544,15 @@ void vkr_lsfg_process(VkrLsfg* lsfg, VkCommandBuffer cmd, VkImage source, uint32
     const uint64_t count = lsfg->frame_count++;
     lsfg->last_count = count;
     lsfg->last_generations = generations;
+    lsfg->npu_frame_ready = false;
+    lsfg->npu_motion_sets = 0;
+    lsfg->npu_mipmaps_only = false;
 
     CopyPresentedFrame(cmd, source, lsfg->chain->Input(count), VkExtent2D{width, height});
     if (lsfg->warm) {
         if (npu_fg_output_ready()) {
             lsfg->chain->DispatchMipmapsOnly(cmd, count);
+            lsfg->npu_mipmaps_only = true;
         } else {
             lsfg->chain->DispatchShared(cmd, count);
         }
@@ -610,6 +630,18 @@ void vkr_lsfg_generate_into(VkrLsfg* lsfg, VkCommandBuffer cmd, uint32_t generat
 
     lsfg->chain->SetTarget(lsfg->device, lsfg->last_generations, generation, target_index,
                            target_view);
+    if (lsfg->npu_frame_ready && static_cast<int>(generation) < lsfg->npu_motion_sets &&
+        vkr_lsfg_npu_record_upload(lsfg, cmd, generation)) {
+        lsfg->chain->DispatchGenerateOnly(cmd, lsfg->last_count, lsfg->last_generations, generation,
+                                          target_index, target_image, VkExtent2D{width, height});
+        return;
+    }
+    if (lsfg->npu_mipmaps_only) {
+        /* NPU dropped after DispatchMipmapsOnly ran for this frame: compute alpha/beta on GPU
+         * before gamma/delta so fallback is visually seamless. */
+        lsfg->chain->DispatchAlphaBetaOnly(cmd, lsfg->last_count);
+        lsfg->npu_mipmaps_only = false;
+    }
     lsfg->chain->DispatchGeneration(cmd, lsfg->last_count, lsfg->last_generations, generation,
                                     target_index, target_image, VkExtent2D{width, height});
 }
@@ -628,6 +660,9 @@ void vkr_lsfg_reset(VkrLsfg* lsfg) {
     lsfg->warm = false;
     lsfg->generated = false;
     lsfg->plan = {};
+    lsfg->npu_mipmaps_only = false;
+    lsfg->npu_frame_ready = false;
+    lsfg->npu_motion_sets = 0;
     if (lsfg->is_zerofg) {
         lsfg->zfg_seq_counter += 2;
         lsfg->zfg_prev_seq = 0;
@@ -637,7 +672,8 @@ void vkr_lsfg_reset(VkrLsfg* lsfg) {
 }
 
 bool vkr_lsfg_npu_candidate(const VkrLsfg* lsfg) {
-    return lsfg && !lsfg->is_v4 && !lsfg->is_zerofg && lsfg->chain && lsfg->chain->Valid();
+    return lsfg && !lsfg->is_v4 && !lsfg->is_zerofg && lsfg->chain && lsfg->chain->Valid() &&
+           lsfg->warm;
 }
 
 extern "C" lsfg::LsfgChain* vkr_lsfg_chain_for_npu(VkrLsfg* lsfg) {
@@ -654,4 +690,14 @@ extern "C" VkPhysicalDevice vkr_lsfg_physical_for_npu(VkrLsfg* lsfg) {
 
 extern "C" uint64_t vkr_lsfg_count_for_npu(VkrLsfg* lsfg) {
     return lsfg ? lsfg->last_count : 0;
+}
+
+extern "C" void** vkr_lsfg_npu_state_slot(VkrLsfg* lsfg) {
+    return lsfg ? &lsfg->npu_vk_state : nullptr;
+}
+
+extern "C" void vkr_lsfg_set_npu_frame_ready(VkrLsfg* lsfg, bool ready, int sets) {
+    if (!lsfg) return;
+    lsfg->npu_frame_ready = ready;
+    lsfg->npu_motion_sets = ready ? sets : 0;
 }

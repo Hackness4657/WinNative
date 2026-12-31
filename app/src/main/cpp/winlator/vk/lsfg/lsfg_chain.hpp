@@ -37,6 +37,14 @@ public:
 
     void DispatchMipmapsOnly(VkCommandBuffer cmdbuf, uint64_t frame_count);
 
+    void DispatchAlphaBetaOnly(VkCommandBuffer cmdbuf, uint64_t frame_count);
+
+    void DispatchMotionOnly(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
+                            size_t generation);
+
+    void DispatchGenerateOnly(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
+                              size_t generation, uint32_t target, VkImage image, VkExtent2D extent);
+
     void DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t generation_count,
                             size_t generation, uint32_t target, VkImage image, VkExtent2D extent);
 

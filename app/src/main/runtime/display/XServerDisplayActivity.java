@@ -1306,7 +1306,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void syncNpuFrameGeneration() {
-        boolean run = FrameGenNpuPolicy.pathEnabled(frameGenNpu, frameGenModel);
+        boolean run = frameGenEnabled && FrameGenNpuPolicy.pathEnabled(frameGenNpu, frameGenModel);
         try {
             NpuFgBridge.prepare(this, run);
         } catch (Throwable t) {
@@ -1315,6 +1315,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void applyFrameGenerationLive() {
+        syncNpuFrameGeneration();
         VulkanRenderer renderer = xServerView != null ? xServerView.getRenderer() : null;
         applyFrameGeneration(renderer);
         applyDisFrameGeneration(renderer);
@@ -3619,6 +3620,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             sessionPerformanceController.onHostResume();
             applyPerformanceTuningLive();
         }
+        if (!cleaningUp) {
+            syncNpuFrameGeneration();
+        }
         LogManager.log(TAG, "Session resumed", getApplicationContext());
         if (!isInPictureInPictureMode()) {
             // Cancel any pending stop task and re-schedule it
@@ -3629,6 +3633,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
     @Override
     public void onPause() {
+        NpuFgBridge.releaseSession();
         if (!isInPictureInPictureMode()) {
             // Cancel the scheduled stop immediately so it doesn't kill
             // the watcher we are about to start below.
@@ -5388,6 +5393,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     @Override
     protected void onDestroy() {
         activityDestroyed.set(true);
+        NpuFgBridge.releaseSession();
         if (sessionPerformanceController != null) {
             sessionPerformanceController.stopAndRevert();
             sessionPerformanceController = null;

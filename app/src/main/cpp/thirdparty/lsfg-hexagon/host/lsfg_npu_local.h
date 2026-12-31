@@ -28,6 +28,8 @@ typedef struct {
     int corner;               // the DSP's voltage corner: -1 (default) auto-adapted, or 0 (MAX) .. 6 pinned
     int map_static;           // 1 (default): the shared block is mapped into the DSP session once, not at every call
     int allow_sleep;          // 0 (default): the DSP is held awake between calls
+    int vtcm_bytes;           // 0 (default): auto (8 MB when available, else 4 MB); > 0 caps VTCM budget (e.g. 4 << 20 on XR)
+    int threads;              // 0 (default): auto-scale from HVX count (up to 6); > 0 caps worker threads (e.g. 4 on XR)
     const lsfg_npu_rpc *rpc;  // NULL (default): lsfg_npu_rpc_get()
     // One line, no newline, from any thread (the serving thread among them). It and log_ctx must stay valid as long as a
     // serving thread may run: its last line ("client gone ...") comes after the client has closed its end.

@@ -744,8 +744,14 @@ public class MangoHudView extends View {
     } catch (Throwable ignored) {
     }
     npuDiag = NpuHudTelemetry.formatDiag(status, npuActive, npuMs, npuEnabled, gpuMeasured, gpuMs);
-    android.util.Log.i("NpuHud", NpuHudTelemetry.lastProbeReport());
+    String report = NpuHudTelemetry.lastProbeReport();
+    if (report != null && !report.equals(lastNpuProbeReport)) {
+      lastNpuProbeReport = report;
+      android.util.Log.i("NpuHud", report);
+    }
   }
+
+  private String lastNpuProbeReport = "";
 
   private void readGpuLoad() {
     int load = -1;

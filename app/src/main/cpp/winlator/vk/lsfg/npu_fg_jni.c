@@ -25,6 +25,14 @@ Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeSetEnabled(JNIEnv* env,
     npu_fg_set_enabled(enabled == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL
+Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeSetXrMode(JNIEnv* env, jclass clazz,
+                                                                   jboolean isXr) {
+    (void)env;
+    (void)clazz;
+    npu_fg_set_xr_mode(isXr == JNI_TRUE);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeActive(JNIEnv* env, jclass clazz) {
     (void)env;

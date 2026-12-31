@@ -114,7 +114,7 @@ static void env_once(const char *dsp_dir) {
 typedef struct { size_t off, bytes; uint32_t h, w, ch, bpv; float scale; int32_t zero; char name[12]; } region_t;
 typedef struct {
     // the configuration (own copies)
-    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep; const lsfg_npu_rpc *rpc;
+    char *dsp_dir, *params_dir, *dll_path; int corner, map_static, allow_sleep, vtcm_bytes, threads; const lsfg_npu_rpc *rpc;
     lsfg_npu_rpc rpc_copy;                      // optional injected transport; survives worker timeout
     void (*log)(void *ctx, const char *line); void *log_ctx;
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
@@ -268,6 +268,8 @@ static server *server_new(const lsfg_npu_local_config *c) {
     s->dll_path = dup_or_null(c->dll_path);
     if ((c->dsp_dir && !s->dsp_dir) || !s->params_dir || (c->dll_path && !s->dll_path)) { free(s->dsp_dir); free(s->params_dir); free(s->dll_path); free(s); errno = ENOMEM; return NULL; }
     s->corner = c->corner; s->map_static = c->map_static; s->allow_sleep = c->allow_sleep;
+    s->vtcm_bytes = c->vtcm_bytes > 0 ? c->vtcm_bytes : 0;
+    s->threads = c->threads > 0 ? c->threads : 0;
     if (c->rpc) { s->rpc_copy = *c->rpc; s->rpc = &s->rpc_copy; }
     s->log = c->log; s->log_ctx = c->log_ctx;
     s->sock = -1; s->fd = -1; s->wake = -1; s->page = (size_t)pg;
@@ -540,7 +542,8 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     memset(s->mem, 0, s->mem_size);
     lsfg_npu_engine_options fo;
     lsfg_npu_engine_default_options(&fo);
-    fo.threads = 0;      // auto-scale from TFB_INFO hvx128 (up to 6 HVX threads)
+    fo.threads = s->threads;      // 0 = auto-scale from TFB_INFO hvx128 (up to 6 HVX threads)
+    fo.vtcm_bytes = s->vtcm_bytes; // 0 = auto (8 MB when available, else 4 MB); > 0 caps VTCM
     fo.out_f16 = 1;      // convert motion outputs to IEEE FP16 directly on HVX
     s->cur_corner = s->corner >= 0 ? s->corner : 2;   // auto starts at NOM_PLUS (2)
     s->corner_cool = 0; s->corner_t2_active = 0;

@@ -111,9 +111,25 @@ void LsfgChain::DispatchMipmapsOnly(VkCommandBuffer cmdbuf, uint64_t frame_count
     mipmaps.Dispatch(cmdbuf, frame_count);
 }
 
-void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
-                                   size_t generation_count, size_t generation, uint32_t target,
-                                   VkImage image, VkExtent2D extent) {
+void LsfgChain::DispatchAlphaBetaOnly(VkCommandBuffer cmdbuf, uint64_t frame_count) {
+    for (size_t stage = 0; stage < LSFG_ALPHA_STAGES; ++stage) {
+        LsfgBarriers barriers(cmdbuf);
+        for (auto& level : alpha) {
+            level.PushBarriers(barriers, frame_count, stage);
+        }
+        barriers.Build();
+
+        alpha_passes.Get(stage).BindPipeline(cmdbuf);
+        for (auto& level : alpha) {
+            level.DispatchStage(cmdbuf, frame_count, stage);
+        }
+    }
+
+    beta.Dispatch(cmdbuf, frame_count);
+}
+
+void LsfgChain::DispatchMotionOnly(VkCommandBuffer cmdbuf, uint64_t frame_count,
+                                   size_t generation_count, size_t generation) {
     const size_t slot = LsfgGenerationSlot(generation_count, generation);
     constexpr size_t PAIRED_STEPS =
         LSFG_GAMMA_STAGES > LSFG_DELTA_STAGES ? LSFG_GAMMA_STAGES : LSFG_DELTA_STAGES;
@@ -143,7 +159,20 @@ void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
             }
         }
     }
+}
+
+void LsfgChain::DispatchGenerateOnly(VkCommandBuffer cmdbuf, uint64_t frame_count,
+                                     size_t generation_count, size_t generation, uint32_t target,
+                                     VkImage image, VkExtent2D extent) {
+    const size_t slot = LsfgGenerationSlot(generation_count, generation);
     generate.Dispatch(cmdbuf, frame_count, slot, target, image, extent);
+}
+
+void LsfgChain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count,
+                                   size_t generation_count, size_t generation, uint32_t target,
+                                   VkImage image, VkExtent2D extent) {
+    DispatchMotionOnly(cmdbuf, frame_count, generation_count, generation);
+    DispatchGenerateOnly(cmdbuf, frame_count, generation_count, generation, target, image, extent);
 }
 
 }
