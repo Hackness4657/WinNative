@@ -160,6 +160,10 @@ object ContainerCreation {
         val defaults = resolveLaunchReadyDefaults(context, contentsManager, wineVersion)
 
         val preferredDriver = SetupWizardActivity.getLastInstalledDriverId(context)
+        val wineSupportsUnixLibs =
+            ContentsManager.wineHasUnixLibLoader(
+                ContentsManager.findInstalledDirByEntryName(context, wineVersion),
+            )
 
         return JSONObject().apply {
             put("name", name)
@@ -168,7 +172,7 @@ object ContainerCreation {
             put("envVars", Container.DEFAULT_ENV_VARS)
             put("cpuList", Container.getFallbackCPUList())
             put("cpuListWoW64", Container.getFallbackCPUListWoW64())
-            put("graphicsDriver", preferredDriver.ifBlank { Container.DEFAULT_GRAPHICS_DRIVER })
+            put("graphicsDriver", Container.DEFAULT_GRAPHICS_DRIVER)
             put("graphicsDriverConfig", replaceDelimitedConfigValue(
                 Container.DEFAULT_GRAPHICSDRIVERCONFIG,
                 ';',
@@ -183,6 +187,7 @@ object ContainerCreation {
             put("wincomponents", Container.DEFAULT_WINCOMPONENTS)
             put("drives", WineUtils.normalizePersistentDrives(context, Container.DEFAULT_DRIVES))
             put("fullscreenStretched", false)
+            put("useUnixLibs", wineSupportsUnixLibs)
             put("inputType", WinHandler.DEFAULT_INPUT_TYPE.toInt())
             put("startupSelection", Container.STARTUP_SELECTION_ESSENTIAL.toInt())
             put("box64Version", defaults.box64Version)
@@ -366,8 +371,13 @@ object ContainerCreation {
     ) {
         val defaults = resolveLaunchReadyDefaults(context, contentsManager, container.wineVersion)
         val preferredDriver = SetupWizardActivity.getLastInstalledDriverId(context)
+        val wineSupportsUnixLibs =
+            ContentsManager.wineHasUnixLibLoader(
+                ContentsManager.findInstalledDirByEntryName(context, container.wineVersion),
+            )
 
-        container.setGraphicsDriver(preferredDriver.ifBlank { Container.DEFAULT_GRAPHICS_DRIVER })
+        container.setGraphicsDriver(Container.DEFAULT_GRAPHICS_DRIVER)
+        container.setUseUnixLibs(wineSupportsUnixLibs)
         container.setCPUList(Container.getFallbackCPUList())
         container.setCPUListWoW64(Container.getFallbackCPUListWoW64())
         container.setDrives(WineUtils.normalizePersistentDrives(
@@ -406,17 +416,22 @@ object ContainerCreation {
 
         val wineInfo = WineInfo.fromIdentifier(context, contentsManager, wineVersion)
         val isArm64Ec = wineInfo.isArm64EC
+        val wineSupportsUnixLibs =
+            ContentsManager.wineHasUnixLibLoader(
+                ContentsManager.findInstalledDirByEntryName(context, wineVersion),
+            )
         return LaunchReadyDefaults(
             emulator = emulatorFor(isArm64Ec),
             box64Version = resolvePreferredContentVersion(
                 contentsManager,
                 box64ContentTypeFor(isArm64Ec),
-                "",
+                if (isArm64Ec) "0.3.7" else "",
             ),
             fexcoreVersion = resolvePreferredContentVersion(
                 contentsManager,
                 ContentProfile.ContentType.CONTENT_TYPE_FEXCORE,
-                "",
+                if (isArm64Ec) "2507" else "",
+                excludePattern = if (!wineSupportsUnixLibs) Regex("unix", RegexOption.IGNORE_CASE) else null,
             ),
             dxWrapperConfig = buildDefaultDxWrapperConfig(contentsManager, isArm64Ec),
         )
@@ -446,7 +461,7 @@ object ContainerCreation {
             resolvePreferredContentVersion(
                 contentsManager,
                 ContentProfile.ContentType.CONTENT_TYPE_DXVK,
-                "",
+                "2.4.1",
                 includePattern = if (isArm64Ec) arm64EcPattern else null,
                 excludePattern = if (isArm64Ec) null else arm64EcPattern,
             )
@@ -454,7 +469,7 @@ object ContainerCreation {
             resolvePreferredContentVersion(
                 contentsManager,
                 ContentProfile.ContentType.CONTENT_TYPE_VKD3D,
-                "None",
+                "2.14.1-0",
                 includePattern = if (isArm64Ec) arm64EcPattern else null,
                 excludePattern = if (isArm64Ec) null else arm64EcPattern,
             )

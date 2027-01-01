@@ -65,6 +65,14 @@ jobs:
           echo "0902e324b60a5c234aa29fcf457f6475a38ef8f61ac2be2118daaef4f236499a  app/src/main/assets/imagefs.tzst" | sha256sum -c
           echo "e9df3e74c4a4a17660902092e30b7ceaa5a91cb465f05f28035704808512e180  app/src/main/assets/proton-9.0-arm64ec.txz" | sha256sum -c
 
+      - name: Fetch bundled Cmod 13.1.1 Proton-10-arm64ec WCP
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/bundled_wcp
+          curl -fL --retry 3 -o app/src/main/assets/bundled_wcp/proton-10-arm64ec.wcp \
+            "https://github.com/K11MCH1/Winlator101/releases/download/wine_col/proton-10-arm64ec.wcp"
+          echo "b0a0f302b479bffb6a1a24cdc55cbc41e5e610bdfd94702ca3615b5f59c9f64e  app/src/main/assets/bundled_wcp/proton-10-arm64ec.wcp" | sha256sum -c
+
       - name: Cache NDK build outputs
         uses: actions/cache@v5
         with:
@@ -204,6 +212,15 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.5：直接內建 Winlator Cmod 13.1.1 Proton-10-arm64ec-0 與純 Cmod 13.1.1 執行環境元件（免下載、徹底排除 Ludashi 干擾）**：
+            1. CI 直接下載並校驗 SHA-256 內建 `K11MCH1/Winlator101` 的 `proton-10-arm64ec.wcp`（`Proton-10-arm64ec-0`），並於安裝／啟動時自動解包註冊（無須連網或手動匯入）。
+            2. 直接內建 Winlator Cmod 13.1.1 的原生執行環境套件：`fexcore-2507` / `2505`、`wowbox64-0.3.7` / `0.3.4`、`Wrapper-v2`、`dxvk-2.4.1` / `2.4.1-gplasync` / `2.3.1-arm64ec-gplasync`、`vkd3d-2.14.1-0` / `2.12-0`、`v805` 與 `turnip25.1.0`，新容器預設使用 `Wrapper-v2` + `FEXCore 2507` + `DXVK 2.4.1` + `VKD3D 2.14.1-0`（純 DLL 模式）。
+            3. 修正 `GuestProgramLauncherComponent` 與 `ensureArm64EcRuntimeDllsReady`：非 UnixLib loader 的 Proton（如 Cmod `Proton-10-arm64ec-0`）強制關閉 `fexUnixLibsActive` 並回退至內建 Cmod `FEXCore 2507`；移除 `ContainerManager.extractCommonDlls` 中對 `icu.dll` 的跳過行為（還原 Cmod 13.1.1 行為）。
+          - **custom27.4：支援匯入 Cmod 13.1.1 `"proton"` `.wcp` 區塊與 `arm64ec` 架構辨識；Android XR 硬性停用 NPU 補幀**：
+            1. `ContentsManager.readProfile` 支援 `"proton"` 區塊、`WineInfo` 保留自訂 `arm64ec` 識別碼、`XServerDisplayActivity` 修正 `frameGenNpu` 容器持久化。
+            2. Android XR 裝置（XREAL Aura）於 UI、策略與 native 三層硬性封鎖 NPU 補幀，避免佔用 CDSP0/VTCM 影響手部追蹤與空間定位。
+          - **custom27.3：修復 Hexagon NPU 補幀 6 項核心流程錯誤**：
+            1. 修正 `xfer.ow/oh` 為零、暖機與 x2/x3/x4 緩衝區配置，加入 `DispatchGenerateOnly` / `DispatchMotionOnly` 與 FP16 一致性檢查及批次 mip 回讀。
           - **custom27.2：修好「使用 NPU」開關點了不會亮，且只在 LSFG 3.1 顯示**：
             1. 影格生成頁沒有把 NPU 開關的狀態和點擊傳下去，所以晶片一直是未勾選，點擊也不會存檔。
             2. LSFG 4.0 與 ZeroFG 不顯示這個開關。若先前已打開，切到這兩個模型時 NPU 路徑停止，偏好仍保留，回到 3.1 會再出現。

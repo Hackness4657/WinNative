@@ -15,9 +15,11 @@ import com.winlator.cmod.shared.util.OnExtractFileListener;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
@@ -38,6 +40,7 @@ public class ContentsManager {
       "https://raw.githubusercontent.com/nicholasx417/WinNative-Components/refs/heads/main/contents.json";
   private static final long EXTRACTION_PROGRESS_INTERVAL_MS = 120L;
   private static final String REMOTE_ALIAS_PREFIX = "remote_profile_alias_";
+  private static final String BUNDLED_WCP_ASSET_DIR = "bundled_wcp";
   public static final String[] DXVK_TRUST_FILES = {
     "${system32}/d3d8.dll",
     "${system32}/d3d9.dll",
@@ -1036,5 +1039,160 @@ public class ContentsManager {
       // TODO: do nothing?
     }
     return true;
+  }
+
+  public static String[] listBundledContentProfileAssets(Context context) {
+    if (context == null) return new String[0];
+    try {
+      String[] raw = context.getAssets().list(BUNDLED_WCP_ASSET_DIR);
+      if (raw == null || raw.length == 0) return new String[0];
+      List<String> wcp = new ArrayList<>();
+      for (String name : raw) {
+        if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".wcp")) {
+          wcp.add(name);
+        }
+      }
+      String[] result = wcp.toArray(new String[0]);
+      Arrays.sort(result);
+      return result;
+    } catch (Exception e) {
+      Log.w(TAG, "Failed to list bundled WCP assets", e);
+      return new String[0];
+    }
+  }
+
+  private static File getBundledMarkerFile(Context context, String assetName) {
+    return new File(getContentDir(context), ".bundled_" + assetName + ".installed");
+  }
+
+  private static boolean isBundledAssetInstalled(Context context, String assetName) {
+    File marker = getBundledMarkerFile(context, assetName);
+    if (!marker.isFile()) return false;
+    String rawPath = FileUtils.readString(marker);
+    if (rawPath == null) return false;
+    String trimmed = rawPath.trim();
+    if (trimmed.isEmpty()) return false;
+    File installDir = new File(trimmed);
+    return installDir.isDirectory() && new File(installDir, PROFILE_NAME).isFile();
+  }
+
+  public static boolean hasPendingBundledContentProfiles(Context context) {
+    for (String name : listBundledContentProfileAssets(context)) {
+      if (!isBundledAssetInstalled(context, name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public static long estimateBundledContentExtractedBytes(Context context) {
+    long total = 0L;
+    for (String name : listBundledContentProfileAssets(context)) {
+      if (!isBundledAssetInstalled(context, name)) {
+        long size = FileUtils.getSize(context, BUNDLED_WCP_ASSET_DIR + "/" + name);
+        if (size > 0L) {
+          total += size * 4L;
+        }
+      }
+    }
+    return total;
+  }
+
+  private static TarCompressorUtils.Type detectAssetCompressionType(
+      Context context, String assetPath) {
+    try (InputStream is = context.getAssets().open(assetPath)) {
+      byte[] header = new byte[6];
+      int read = is.read(header);
+      if (read >= 6
+          && header[0] == (byte) 0xFD
+          && header[1] == '7'
+          && header[2] == 'z'
+          && header[3] == 'X'
+          && header[4] == 'Z'
+          && header[5] == 0x00) {
+        return TarCompressorUtils.Type.XZ;
+      }
+      if (read >= 4
+          && (header[0] & 0xFF) == 0x28
+          && (header[1] & 0xFF) == 0xB5
+          && (header[2] & 0xFF) == 0x2F
+          && (header[3] & 0xFF) == 0xFD) {
+        return TarCompressorUtils.Type.ZSTD;
+      }
+    } catch (Exception ignored) {
+    }
+    return TarCompressorUtils.Type.XZ;
+  }
+
+  public static boolean installBundledContentProfiles(
+      Context context, OnExtractFileListener listener) {
+    synchronized (ContentsManager.class) {
+      String[] assets = listBundledContentProfileAssets(context);
+      if (assets.length == 0) return true;
+      ContentsManager mgr = new ContentsManager(context);
+      boolean anyInstalled = false;
+      for (String name : assets) {
+        if (isBundledAssetInstalled(context, name)) continue;
+        String assetPath = BUNDLED_WCP_ASSET_DIR + "/" + name;
+        File staging = new File(context.getFilesDir(), "tmp/bundled_wcp_" + name);
+        FileUtils.delete(staging);
+        if (!staging.mkdirs()) {
+          Log.e(TAG, "Failed to create staging dir for bundled WCP: " + staging.getAbsolutePath());
+          return false;
+        }
+        TarCompressorUtils.Type primaryType = detectAssetCompressionType(context, assetPath);
+        TarCompressorUtils.Type fallbackType =
+            primaryType == TarCompressorUtils.Type.ZSTD
+                ? TarCompressorUtils.Type.XZ
+                : TarCompressorUtils.Type.ZSTD;
+        boolean extracted =
+            TarCompressorUtils.extract(primaryType, context, assetPath, staging, listener);
+        if (!extracted) {
+          FileUtils.delete(staging);
+          if (!staging.mkdirs()) return false;
+          extracted =
+              TarCompressorUtils.extract(fallbackType, context, assetPath, staging, listener);
+        }
+        if (!extracted) {
+          Log.e(TAG, "Failed to extract bundled WCP asset: " + assetPath);
+          FileUtils.delete(staging);
+          return false;
+        }
+        File profileFile = new File(staging, PROFILE_NAME);
+        ContentProfile profile = mgr.readProfile(profileFile);
+        if (profile == null) {
+          Log.e(TAG, "Invalid profile.json in bundled WCP asset: " + assetPath);
+          FileUtils.delete(staging);
+          return false;
+        }
+        File installDir = getInstallDir(context, profile);
+        if (!installDir.exists()) {
+          File parent = installDir.getParentFile();
+          if (parent != null && !parent.exists()) parent.mkdirs();
+          if (!staging.renameTo(installDir)) {
+            if (!FileUtils.copy(staging, installDir)) {
+              Log.e(TAG, "Failed to move bundled WCP into " + installDir.getAbsolutePath());
+              FileUtils.delete(staging);
+              return false;
+            }
+            FileUtils.delete(staging);
+          }
+        } else {
+          FileUtils.delete(staging);
+        }
+        repairInstalledContentPermissions(context, profile);
+        File marker = getBundledMarkerFile(context, name);
+        File markerParent = marker.getParentFile();
+        if (markerParent != null && !markerParent.exists()) markerParent.mkdirs();
+        FileUtils.writeString(marker, installDir.getAbsolutePath());
+        unixLibsCache.clear();
+        anyInstalled = true;
+        Log.i(TAG, "Installed bundled WCP " + name + " -> " + installDir.getAbsolutePath());
+      }
+      if (anyInstalled) {
+        com.winlator.cmod.runtime.display.wayland.WineWaylandSupport.invalidate();
+      }
+      return true;
+    }
   }
 }

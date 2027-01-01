@@ -65,6 +65,34 @@ for needle in (
     if needle not in pacer:
         errors.append("lsfg_pacer_combo_test.cpp lost a 72 Hz combo: " + needle)
 
+# P13: Cmod 13.1.1 Proton-10-arm64ec-0 and pure DLL runtime invariants.
+launcher_text = (
+    root / "app/src/main/runtime/display/environment/components/GuestProgramLauncherComponent.java"
+).read_text()
+if "wineHasUnixLibLoader" not in launcher_text or "wineSupportsUnixLibs" not in launcher_text:
+    errors.append("GuestProgramLauncherComponent.java does not gate fexUnixLibsActive on wineHasUnixLibLoader")
+
+container_mgr_text = (
+    root / "app/src/main/runtime/container/ContainerManager.java"
+).read_text()
+if 'dllName.equals("icu.dll")' in container_mgr_text:
+    errors.append("ContainerManager.java still skips icu.dll in extractCommonDlls")
+
+for rel_asset in (
+    "app/src/main/assets/fexcore/fexcore-2507.tzst",
+    "app/src/main/assets/wowbox64/wowbox64-0.3.7.tzst",
+    "app/src/main/assets/graphics_driver/wrapper-v2.tzst",
+    "app/src/main/assets/dxwrapper/dxvk-2.4.1.tzst",
+    "app/src/main/assets/dxwrapper/vkd3d-2.14.1-0.tzst",
+):
+    if not (root / rel_asset).is_file():
+        errors.append(f"missing bundled Cmod 13.1.1 runtime archive: {rel_asset}")
+
+tag_wf_text = (root / ".github/workflows/tag-apk-artifacts.yml").read_text()
+expected_wcp_sha = "b0a0f302b479bffb6a1a24cdc55cbc41e5e610bdfd94702ca3615b5f59c9f64e"
+if "proton-10-arm64ec.wcp" not in tag_wf_text or expected_wcp_sha not in tag_wf_text:
+    errors.append("tag-apk-artifacts.yml missing verified proton-10-arm64ec.wcp fetch step")
+
 if errors:
     print("\n".join(errors))
     sys.exit(1)

@@ -306,9 +306,20 @@ public class ContainerManager {
               + " emulator64=" + container.getEmulator64());
       }
 
+      WineInfo wineInfoForRuntime = WineInfo.fromIdentifier(context, contentsManager, wineVersion);
+      boolean wineSupportsUnixLibs =
+          ContentsManager.wineHasUnixLibLoader(new File(wineInfoForRuntime.path));
+      if (!wineSupportsUnixLibs) {
+        container.setUseUnixLibs(false);
+      }
+
       // Auto-fill emulator versions when the caller omits them, or DLL extraction is skipped at launch ("No FEXCore version selected") and wineboot crashes.
       if (!data.has("fexcoreVersion") && container.getFEXCoreVersion().isEmpty()) {
-          String v = pickNewestInstalledVersion(contentsManager, ContentProfile.ContentType.CONTENT_TYPE_FEXCORE);
+          String v = pickNewestInstalledVersion(
+              contentsManager, ContentProfile.ContentType.CONTENT_TYPE_FEXCORE, !wineSupportsUnixLibs);
+          if (v.isEmpty() && wineInfoForRuntime.isArm64EC()) {
+              v = "2507";
+          }
           if (!v.isEmpty()) container.setFEXCoreVersion(v);
       }
       if (!data.has("box64Version") && container.getBox64Version().isEmpty()) {
@@ -316,7 +327,11 @@ public class ContainerManager {
           ContentProfile.ContentType type = emu.contains("wowbox64")
               ? ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64
               : ContentProfile.ContentType.CONTENT_TYPE_BOX64;
-          String v = pickNewestInstalledVersion(contentsManager, type);
+          String v = pickNewestInstalledVersion(contentsManager, type, false);
+          if (v.isEmpty() && wineInfoForRuntime.isArm64EC()
+              && type == ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64) {
+              v = "0.3.7";
+          }
           if (!v.isEmpty()) container.setBox64Version(v);
       }
       Log.d("ContainerManager", "createContainer: versions fexcoreVersion='"
@@ -351,13 +366,22 @@ public class ContainerManager {
   }
 
   // Newest installed profile's version suffix, or "" if none. The launcher rebuilds names as "<type>-<suffix>", so keep the version code.
-  private String pickNewestInstalledVersion(ContentsManager contentsManager, ContentProfile.ContentType type) {
+  private String pickNewestInstalledVersion(
+      ContentsManager contentsManager, ContentProfile.ContentType type, boolean excludeUnixLibs) {
     if (contentsManager == null) return "";
     java.util.List<ContentProfile> profiles = contentsManager.getProfiles(type);
     if (profiles == null || profiles.isEmpty()) return "";
     ContentProfile best = null;
     for (ContentProfile p : profiles) {
       if (!p.isInstalled) continue;
+      String entryName = ContentsManager.getEntryName(p);
+      int dash = entryName.indexOf('-');
+      String suffix = dash >= 0 ? entryName.substring(dash + 1) : entryName;
+      if (excludeUnixLibs
+          && (contentsManager.fexcoreVersionHasUnixLibs(suffix)
+              || suffix.toLowerCase(java.util.Locale.ROOT).contains("unix"))) {
+        continue;
+      }
       if (best == null) { best = p; continue; }
       if (p.verCode > best.verCode) { best = p; continue; }
       if (p.verCode == best.verCode
@@ -578,7 +602,8 @@ public class ContainerManager {
             && wineInfo.isArm64EC()
             && srcName.equals("aarch64-windows"))
           file = new File(wineInfo.path + "/lib/wine/" + "i386-windows/iexplore.exe");
-        if (dllName.equals("tabtip.exe") || dllName.equals("icu.dll")) continue;
+        if (dllName.equals("tabtip.exe")
+            && ContentsManager.wineHasUnixLibLoader(new File(wineInfo.path))) continue;
         File dstFile = new File(containerDir, ".wine/drive_c/windows/" + dstName + "/" + dllName);
         if (dstFile.exists()) continue;
         if (onExtractFileListener != null) {

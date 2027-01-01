@@ -860,6 +860,13 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         state.wineVersionDisplay.value = formatWineVersionDisplay(wineInfo)
         applyDefaultContainerName(wineInfo, selectedIdentifier)
 
+        if (c == null) {
+            state.useUnixLibs.value =
+                ContentsManager.wineHasUnixLibLoader(
+                    ContentsManager.findInstalledDirByEntryName(context, selectedIdentifier),
+                )
+        }
+
         rebuildEmulatorLists()
         // Always reset emulator selections when populating for the first time
         // or when the architecture changed from the initial default.
@@ -1243,7 +1250,10 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         for (profile in contentsManager.getProfiles(profileType)) {
             val entryName = ContentsManager.getEntryName(profile)
             val firstDash = entryName.indexOf('-')
-            if (firstDash >= 0) itemList.add(entryName.substring(firstDash + 1))
+            if (firstDash >= 0) {
+                val ver = entryName.substring(firstDash + 1)
+                if (!itemList.contains(ver)) itemList.add(ver)
+            }
         }
         state.box64VersionEntries.value = itemList
         val current = container?.getBox64Version() ?: ""
@@ -1257,7 +1267,10 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_FEXCORE)) {
             val entryName = ContentsManager.getEntryName(profile)
             val firstDash = entryName.indexOf('-')
-            if (firstDash >= 0) items.add(entryName.substring(firstDash + 1))
+            if (firstDash >= 0) {
+                val ver = entryName.substring(firstDash + 1)
+                if (!items.contains(ver)) items.add(ver)
+            }
         }
         state.fexcoreVersionEntries.value = items
         val saved = container?.getFEXCoreVersion() ?: ""
@@ -1363,6 +1376,9 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
     }
 
     private fun hasInstalledWowbox64(): Boolean {
+        if (context.resources.getStringArray(R.array.wowbox64_version_entries).isNotEmpty()) {
+            return true
+        }
         return contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64)
             ?.any { it.isInstalled } == true
     }
@@ -1518,7 +1534,8 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_DXVK)) {
             val entryName = ContentsManager.getEntryName(profile)
             val firstDash = entryName.indexOf('-')
-            originalItems.add(entryName.substring(firstDash + 1))
+            val ver = entryName.substring(firstDash + 1)
+            if (!originalItems.contains(ver)) originalItems.add(ver)
         }
         if (!isArm64EC) originalItems.removeAll { it.contains("arm64ec") }
         state.dxvkVersionEntries.value = originalItems
@@ -1531,7 +1548,8 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         val items = mutableListOf<String>()
         items.addAll(context.resources.getStringArray(R.array.vkd3d_version_entries))
         for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_VKD3D)) {
-            items.add(profile.verName + "-" + profile.verCode)
+            val identifier = profile.verName + "-" + profile.verCode
+            if (!items.contains(identifier)) items.add(identifier)
         }
         state.dxvkVkd3dVersionEntries.value = items
         val configStr = initialDxWrapperConfig()

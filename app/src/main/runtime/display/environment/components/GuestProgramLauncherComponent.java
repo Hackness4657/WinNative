@@ -28,6 +28,7 @@ import com.winlator.cmod.runtime.system.ProcessHelper;
 import com.winlator.cmod.runtime.wine.EnvVars;
 import com.winlator.cmod.runtime.wine.WineInfo;
 import com.winlator.cmod.shared.io.FileUtils;
+import com.winlator.cmod.shared.io.TarCompressorUtils;
 import com.winlator.cmod.shared.util.Callback;
 import java.io.BufferedReader;
 import java.io.File;
@@ -576,8 +577,26 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             || emulator64.equalsIgnoreCase("fexcore")
             || !usesWowbox64;
 
+    File wineRootDir = new File(environment.getImageFs().getWinePath());
+    boolean wineSupportsUnixLibs = ContentsManager.wineHasUnixLibLoader(wineRootDir);
     fexUnixLibsActive =
-        usesFexcore && unixLibsPref && contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion);
+        usesFexcore
+            && unixLibsPref
+            && wineSupportsUnixLibs
+            && contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion);
+    if (usesFexcore
+        && !fexUnixLibsActive
+        && (fexcoreVersion.isEmpty() || contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion))) {
+      Log.i(
+          TAG,
+          "Non-unixlib ARM64EC runtime with incompatible/empty FEXCore '"
+              + fexcoreVersion
+              + "'; falling back to bundled Cmod FEXCore 2507");
+      fexcoreVersion = "2507";
+    }
+    if (usesWowbox64 && wowbox64Version.isEmpty()) {
+      wowbox64Version = "0.3.7";
+    }
 
     Log.i(
         TAG,
@@ -588,7 +607,11 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             + " WowBox64 version="
             + wowbox64Version
             + " FEXCore version="
-            + fexcoreVersion);
+            + fexcoreVersion
+            + " wineSupportsUnixLibs="
+            + wineSupportsUnixLibs
+            + " fexUnixLibsActive="
+            + fexUnixLibsActive);
 
     // Check if critical FEXCore DLLs actually exist on disk (they may be missing even if version
     // matches)
@@ -620,10 +643,22 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
               "Loading WowBox64 content profile: version=" + wowbox64Version);
           contentsManager.applyContent(profile);
         } else {
-          Log.w(
+          Log.i(
               TAG,
-              "WowBox64 content profile not installed; no bundled WowBox64 archive will be loaded: version="
-                  + wowbox64Version);
+              "Extracting bundled Cmod WowBox64 archive: version=" + wowbox64Version);
+          boolean extracted =
+              TarCompressorUtils.extract(
+                  TarCompressorUtils.Type.ZSTD,
+                  context,
+                  "wowbox64/wowbox64-" + wowbox64Version + ".tzst",
+                  system32dir);
+          if (!extracted) {
+            TarCompressorUtils.extract(
+                TarCompressorUtils.Type.ZSTD,
+                context,
+                "wowbox64/wowbox64-0.3.7.tzst",
+                system32dir);
+          }
         }
       }
       container.putExtra("box64Version", wowbox64Version);
@@ -653,10 +688,22 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
           contentsManager.applyContent(profile);
           if (!fexUnixLibsActive) contentsManager.removeAppliedUnixLibs(profile);
         } else {
-          Log.w(
+          Log.i(
               TAG,
-              "FEXCore content profile not installed; no bundled FEXCore archive will be loaded: version="
-                  + fexcoreVersion);
+              "Extracting bundled Cmod FEXCore archive: version=" + fexcoreVersion);
+          boolean extracted =
+              TarCompressorUtils.extract(
+                  TarCompressorUtils.Type.ZSTD,
+                  context,
+                  "fexcore/fexcore-" + fexcoreVersion + ".tzst",
+                  system32dir);
+          if (!extracted) {
+            TarCompressorUtils.extract(
+                TarCompressorUtils.Type.ZSTD,
+                context,
+                "fexcore/fexcore-2507.tzst",
+                system32dir);
+          }
         }
         container.putExtra("fexcoreVersion", fexcoreVersion);
         container.putExtra("fexcoreMode", wantMode);

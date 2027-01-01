@@ -20,6 +20,7 @@
     </string-array>
     <string-array name="graphics_driver_entries">
         <item>Wrapper</item>
+        <item>Wrapper-v2</item>
         <item>Wrapper-Leegao</item>
         <item>Wrapper-Gamenative</item>
     </string-array>
@@ -29,6 +30,8 @@
     </string-array>
     <string-array name="wrapper_graphics_driver_version_entries" translatable="false">
         <item>System</item>
+        <item>v805</item>
+        <item>turnip25.1.0</item>
     </string-array>
     <string-array name="audio_driver_entries">
         <item>ALSA</item>
@@ -57,6 +60,9 @@
     </string-array>
     <string-array name="dxvk_version_entries" translatable="false">
         <item>None</item>
+        <item>2.4.1</item>
+        <item>2.4.1-gplasync</item>
+        <item>2.3.1-arm64ec-gplasync</item>
     </string-array>
     <string-array name="device_memory_entries">
     <item>0 (Default)</item>
@@ -131,8 +137,12 @@
     <string-array name="box64_version_entries">
     </string-array>
     <string-array name="wowbox64_version_entries">
+        <item>0.3.7</item>
+        <item>0.3.4</item>
     </string-array>
     <string-array name="fexcore_version_entries">
+        <item>2507</item>
+        <item>2505</item>
     </string-array>
     <string-array name="dinput_mapper_type_entries">
         <item>@string/container_config_dinput_legacy</item>
@@ -154,6 +164,8 @@
     </string-array>
     <string-array name="vkd3d_version_entries" translatable="false">
         <item>None</item>
+        <item>2.14.1-0</item>
+        <item>2.12-0</item>
     </string-array>
     <string-array name="some_lc_all">
         <item>ar_EG</item>

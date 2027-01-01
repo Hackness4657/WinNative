@@ -1099,6 +1099,12 @@ class UnifiedActivity :
 
         if (maybeForwardFrontendLaunch()) return
 
+        if (com.winlator.cmod.runtime.content.ContentsManager.hasPendingBundledContentProfiles(this)) {
+            com.winlator.cmod.runtime.display.environment.ImageFsInstaller.installBundledProfilesIfNeeded(this) {
+                libraryRefreshSignal++
+            }
+        }
+
         supportFragmentManager.registerFragmentLifecycleCallbacks(inputControlsFragmentTracker, true)
         com.winlator.cmod.runtime.display.GlassesManager.init(this)
         lifecycleScope.launch(Dispatchers.IO) {

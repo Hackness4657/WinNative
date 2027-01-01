@@ -923,6 +923,12 @@ class SetupWizardActivity : FixedFontScaleFragmentActivity() {
         }
         refreshWizardState()
         loadAdvancedProfiles()
+        if (ImageFs.find(this).isUpToDate && ContentsManager.hasPendingBundledContentProfiles(this)) {
+            ImageFsInstaller.installBundledProfilesIfNeeded(this) {
+                refreshAdvancedInstalledSet()
+                refreshWizardState()
+            }
+        }
 
         setContent {
             WinNativeTheme(
@@ -3017,7 +3023,8 @@ class SetupWizardActivity : FixedFontScaleFragmentActivity() {
                 ContentsManager(this@SetupWizardActivity).also { it.syncContents() }
             }
         val installedRuntimes =
-            remember(advancedInstalledSet.toList()) {
+            remember(advancedInstalledSet.toList(), imageFsDone.value) {
+                contentsManager.syncContents()
                 val wineProfiles =
                     contentsManager
                         .getProfiles(ContentProfile.ContentType.CONTENT_TYPE_WINE)

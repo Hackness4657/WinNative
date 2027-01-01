@@ -8575,10 +8575,23 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                         || "fexcore".equalsIgnoreCase(emulator64)
                         || !usesWowbox64;
 
+        boolean wineSupportsUnixLibs =
+                ContentsManager.wineHasUnixLibLoader(new File(imageFs.getWinePath()));
+        if (usesFexcore && !wineSupportsUnixLibs
+                && (fexcoreVersion == null || fexcoreVersion.isEmpty()
+                        || contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion))) {
+            Log.i("ContainerLaunch", "Non-unixlib ARM64EC runtime with incompatible/empty FEXCore '"
+                    + fexcoreVersion + "'; falling back to bundled Cmod FEXCore 2507");
+            fexcoreVersion = "2507";
+            container.setFEXCoreVersion("2507");
+            container.putExtra("fexcoreVersion", "");
+        }
+
         boolean changed = false;
         if (usesWowbox64 && (wowbox64DllMissing || !safeEquals(wowbox64Version, container.getExtra("box64Version")))) {
             if (wowbox64Version == null || wowbox64Version.isEmpty()) {
                 wowbox64Version = pickNewestInstalledContentVersion(ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64);
+                if (wowbox64Version.isEmpty()) wowbox64Version = "0.3.7";
                 if (!wowbox64Version.isEmpty()) container.setBox64Version(wowbox64Version);
             }
             changed |= applyRuntimeContentBeforeBoot(
@@ -8592,6 +8605,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         if (usesFexcore && (fexcoreDllsMissing || !safeEquals(fexcoreVersion, container.getExtra("fexcoreVersion")))) {
             if (fexcoreVersion == null || fexcoreVersion.isEmpty()) {
                 fexcoreVersion = pickNewestInstalledContentVersion(ContentProfile.ContentType.CONTENT_TYPE_FEXCORE);
+                if (fexcoreVersion.isEmpty()) fexcoreVersion = "2507";
                 if (!fexcoreVersion.isEmpty()) container.setFEXCoreVersion(fexcoreVersion);
             }
             changed |= applyRuntimeContentBeforeBoot(
@@ -8617,6 +8631,28 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
         ContentProfile profile = resolveContentProfile(type, version);
         if (profile == null) {
+            File system32Dir = new File(imageFs.getRootDir(), ImageFs.WINEPREFIX + "/drive_c/windows/system32");
+            boolean extracted = false;
+            if (type == ContentProfile.ContentType.CONTENT_TYPE_FEXCORE) {
+                extracted = TarCompressorUtils.extract(
+                        TarCompressorUtils.Type.ZSTD, this, "fexcore/fexcore-" + version + ".tzst", system32Dir);
+                if (!extracted) {
+                    extracted = TarCompressorUtils.extract(
+                            TarCompressorUtils.Type.ZSTD, this, "fexcore/fexcore-2507.tzst", system32Dir);
+                }
+            } else if (type == ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64) {
+                extracted = TarCompressorUtils.extract(
+                        TarCompressorUtils.Type.ZSTD, this, "wowbox64/wowbox64-" + version + ".tzst", system32Dir);
+                if (!extracted) {
+                    extracted = TarCompressorUtils.extract(
+                            TarCompressorUtils.Type.ZSTD, this, "wowbox64/wowbox64-0.3.7.tzst", system32Dir);
+                }
+            }
+            if (extracted) {
+                Log.i("ContainerLaunch", "Extracted bundled Cmod " + label + " before Wine setup: version=" + version);
+                container.putExtra(extraKey, version);
+                return true;
+            }
             Log.w("ContainerLaunch", label + " content profile not installed for version: " + version);
             return false;
         }
@@ -11004,13 +11040,14 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             }
         }
 
+        boolean wantWrapperV2 = "wrapper-v2".equalsIgnoreCase(graphicsDriver);
         boolean wantLeegao = "wrapper-leegao".equals(graphicsDriver);
         boolean wantGamenative = "wrapper-gamenative".equals(graphicsDriver);
         File leegaoMarker = new File(rootDir, "usr/lib/.wrapper_leegao");
         File gamenativeMarker = new File(rootDir, "usr/lib/.wrapper_gamenative");
         File wrapperStateMarker = new File(rootDir, "usr/lib/.wrapper_state");
         String wantedWrapperState =
-                (wantLeegao ? "leegao" : wantGamenative ? "gamenative" : "stock")
+                (wantWrapperV2 ? "v2" : wantLeegao ? "leegao" : wantGamenative ? "gamenative" : "stock")
                         + ":" + AppUtils.getVersionCode(this);
         String installedWrapperState = "";
         if (wrapperStateMarker.isFile()) {
@@ -11020,7 +11057,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         if (!wantedWrapperState.equals(installedWrapperState)) {
             Log.i("GraphicsDriverExtraction", "Wrapper state " + installedWrapperState
                     + " -> " + wantedWrapperState + ", extracting");
-            String wrapperAsset = wantLeegao ? "graphics_driver/wrapper-leegao.tzst"
+            String wrapperAsset = wantWrapperV2 ? "graphics_driver/wrapper-v2.tzst"
+                    : wantLeegao ? "graphics_driver/wrapper-leegao.tzst"
                     : wantGamenative ? "graphics_driver/wrapper-gamenative.tzst"
                     : "graphics_driver/wrapper.tzst";
             if (TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, wrapperAsset, rootDir)) {
@@ -11922,7 +11960,17 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     contentsManager.applyContent(dxvkProfile);
                     extractD8VKIfNeeded(dxvkWrapper, windowsDir);
                 } else {
-                    Log.w(TAG, "DXVK content profile not installed; no bundled DXVK archive will be loaded: " + dxvkWrapper);
+                    Log.i(TAG, "Extracting bundled Cmod DXVK archive: " + dxvkWrapper);
+                    if (TarCompressorUtils.extract(
+                            TarCompressorUtils.Type.ZSTD,
+                            this,
+                            "dxwrapper/" + dxvkWrapper + ".tzst",
+                            windowsDir,
+                            onExtractFileListener)) {
+                        extractD8VKIfNeeded(dxvkWrapper, windowsDir);
+                    } else {
+                        Log.w(TAG, "DXVK content profile not installed and no bundled archive found: " + dxvkWrapper);
+                    }
                 }
             } else {
                 Log.i(TAG, "Launch DXVK selected: None; restoring non-D3D12 wrapper files");
@@ -11993,7 +12041,25 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             Log.i(TAG, "Loading VKD3D content profile: " + vkd3dWrapper);
             contentsManager.applyContent(vkd3dProfile);
         } else {
-            Log.w(TAG, "VKD3D content profile not installed; no bundled VKD3D archive will be loaded: " + vkd3dWrapper);
+            File windowsDir = new File(imageFs.getRootDir(), ImageFs.WINEPREFIX + "/drive_c/windows");
+            Log.i(TAG, "Extracting bundled Cmod VKD3D archive: " + vkd3dWrapper);
+            boolean extracted = TarCompressorUtils.extract(
+                    TarCompressorUtils.Type.ZSTD,
+                    this,
+                    "dxwrapper/" + vkd3dWrapper + ".tzst",
+                    windowsDir,
+                    onExtractFileListener);
+            if (!extracted && !vkd3dWrapper.endsWith("-0")) {
+                extracted = TarCompressorUtils.extract(
+                        TarCompressorUtils.Type.ZSTD,
+                        this,
+                        "dxwrapper/" + vkd3dWrapper + "-0.tzst",
+                        windowsDir,
+                        onExtractFileListener);
+            }
+            if (!extracted) {
+                Log.w(TAG, "VKD3D content profile not installed and no bundled archive found: " + vkd3dWrapper);
+            }
         }
     }
 

@@ -65,3 +65,7 @@ dist/
 
 # Built from thirdparty/lsfg-hexagon; do not commit the binary.
 app/src/main/assets/npu/libthorflow_skel.so
+
+# Bundled Cmod 13.1.1 WCP fetched and SHA-256 verified in CI.
+app/src/main/assets/bundled_wcp/
+

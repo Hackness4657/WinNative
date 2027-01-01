@@ -1007,7 +1007,10 @@ class ShortcutSettingsComposeDialog private constructor(
         for (profile in contentsManager.getProfiles(profileType)) {
             val entryName = ContentsManager.getEntryName(profile)
             val firstDash = entryName.indexOf('-')
-            if (firstDash >= 0) itemList.add(entryName.substring(firstDash + 1))
+            if (firstDash >= 0) {
+                val ver = entryName.substring(firstDash + 1)
+                if (!itemList.contains(ver)) itemList.add(ver)
+            }
         }
 
         state.box64VersionEntries.value = itemList
@@ -1035,7 +1038,10 @@ class ShortcutSettingsComposeDialog private constructor(
         for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_FEXCORE)) {
             val entryName = ContentsManager.getEntryName(profile)
             val firstDash = entryName.indexOf('-')
-            if (firstDash >= 0) items.add(entryName.substring(firstDash + 1))
+            if (firstDash >= 0) {
+                val ver = entryName.substring(firstDash + 1)
+                if (!items.contains(ver)) items.add(ver)
+            }
         }
 
         state.fexcoreVersionEntries.value = items
@@ -1116,6 +1122,9 @@ class ShortcutSettingsComposeDialog private constructor(
     }
 
     private fun hasInstalledWowbox64(): Boolean {
+        if (context.resources.getStringArray(R.array.wowbox64_version_entries).isNotEmpty()) {
+            return true
+        }
         return contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64)
             ?.any { it.isInstalled } == true
     }
@@ -2411,7 +2420,8 @@ class ShortcutSettingsComposeDialog private constructor(
         for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_DXVK)) {
             val entryName = ContentsManager.getEntryName(profile)
             val firstDash = entryName.indexOf('-')
-            originalItems.add(entryName.substring(firstDash + 1))
+            val ver = entryName.substring(firstDash + 1)
+            if (!originalItems.contains(ver)) originalItems.add(ver)
         }
 
         if (!isArm64EC) {
@@ -2436,7 +2446,7 @@ class ShortcutSettingsComposeDialog private constructor(
         // Build identifiers matching VKD3DVersionItem format: "verName-verCode" for profiles
         for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_VKD3D)) {
             val identifier = profile.verName + "-" + profile.verCode
-            items.add(identifier)
+            if (!items.contains(identifier)) items.add(identifier)
         }
 
         state.dxvkVkd3dVersionEntries.value = items

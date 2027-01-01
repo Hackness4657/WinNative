@@ -10,6 +10,7 @@ import com.winlator.cmod.runtime.compat.SteamBridge;
 import com.winlator.cmod.runtime.container.Container;
 import com.winlator.cmod.runtime.container.ContainerManager;
 import com.winlator.cmod.runtime.content.AdrenotoolsManager;
+import com.winlator.cmod.runtime.content.ContentsManager;
 import com.winlator.cmod.runtime.wine.WineInfo;
 import com.winlator.cmod.shared.android.AppUtils;
 import com.winlator.cmod.shared.ui.toast.WinToast;
@@ -194,6 +195,7 @@ public abstract class ImageFsInstaller {
   private static long estimateInstallWorkBytes(Context context, boolean includeDrivers) {
     return IMAGEFS_EXTRACTED_BYTES
         + estimateWineAssetsExtractedBytes(context)
+        + ContentsManager.estimateBundledContentExtractedBytes(context)
         + estimateGuestExtrasExtractedBytes(context)
         + (includeDrivers ? DRIVER_INSTALL_PROGRESS_BYTES : 0L)
         + FINALIZE_PROGRESS_BYTES;
@@ -206,6 +208,58 @@ public abstract class ImageFsInstaller {
 
     for (String driver : adrenotoolsAssetDrivers)
       adrenotoolsManager.extractDriverFromResources(driver);
+  }
+
+  public static void installBundledProfilesIfNeeded(
+      final android.app.Activity activity, final Runnable onDone) {
+    if (!ContentsManager.hasPendingBundledContentProfiles(activity)) {
+      if (onDone != null) onDone.run();
+      return;
+    }
+    final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
+    dialog.show(R.string.setup_wizard_installing_system_files);
+    long estimated =
+        Math.max(
+            1L,
+            ContentsManager.estimateBundledContentExtractedBytes(activity)
+                + DRIVER_INSTALL_PROGRESS_BYTES);
+    InstallProgressTracker progressTracker =
+        new InstallProgressTracker(
+            estimated,
+            new ProgressListener() {
+              @Override
+              public void onProgress(int percent) {
+                activity.runOnUiThread(() -> dialog.setProgress(percent));
+              }
+
+              @Override
+              public void onFinished(boolean success) {}
+            });
+    Executors.newSingleThreadExecutor()
+        .execute(
+            () -> {
+              boolean success = false;
+              try {
+                progressTracker.start();
+                installDriversFromAssets(activity);
+                progressTracker.addWork(DRIVER_INSTALL_PROGRESS_BYTES);
+                success =
+                    ContentsManager.installBundledContentProfiles(
+                        activity, progressTracker.asExtractListener());
+                if (success) progressTracker.finish();
+              } catch (Exception e) {
+                Log.e("ImageFsInstaller", "Failed to install bundled WCP profiles", e);
+              }
+              final boolean ok = success;
+              activity.runOnUiThread(
+                  () -> {
+                    dialog.close();
+                    if (!ok) {
+                      WinToast.show(activity, R.string.setup_wizard_unable_to_install_system_files);
+                    }
+                    if (onDone != null) onDone.run();
+                  });
+            });
   }
 
   public static void installFromAssets(final android.app.Activity activity) {
@@ -259,9 +313,13 @@ public abstract class ImageFsInstaller {
                 pool.execute(
                     () -> {
                       try {
-                        postInstallSuccess.compareAndSet(
-                            true,
-                            installWineFromAssetsAsync(activity, progressTracker.asExtractListener()));
+                        boolean wineOk =
+                            installWineFromAssetsAsync(
+                                activity, progressTracker.asExtractListener());
+                        boolean bundledOk =
+                            ContentsManager.installBundledContentProfiles(
+                                activity, progressTracker.asExtractListener());
+                        postInstallSuccess.compareAndSet(true, wineOk && bundledOk);
                       } finally {
                         latch.countDown();
                       }

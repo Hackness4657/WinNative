@@ -72,6 +72,14 @@ jobs:
         echo "0902e324b60a5c234aa29fcf457f6475a38ef8f61ac2be2118daaef4f236499a  app/src/main/assets/imagefs.tzst" | sha256sum -c
         echo "e9df3e74c4a4a17660902092e30b7ceaa5a91cb465f05f28035704808512e180  app/src/main/assets/proton-9.0-arm64ec.txz" | sha256sum -c
 
+    - name: Fetch bundled Cmod 13.1.1 Proton-10-arm64ec WCP
+      run: |
+        set -euo pipefail
+        mkdir -p app/src/main/assets/bundled_wcp
+        curl -fL --retry 3 -o app/src/main/assets/bundled_wcp/proton-10-arm64ec.wcp \
+          "https://github.com/K11MCH1/Winlator101/releases/download/wine_col/proton-10-arm64ec.wcp"
+        echo "b0a0f302b479bffb6a1a24cdc55cbc41e5e610bdfd94702ca3615b5f59c9f64e  app/src/main/assets/bundled_wcp/proton-10-arm64ec.wcp" | sha256sum -c
+
     - name: Cache NDK build outputs
       uses: actions/cache@v5
       with:
