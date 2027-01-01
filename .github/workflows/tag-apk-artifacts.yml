@@ -212,6 +212,16 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.10：修復開啟 NPU 補幀時容器強制關閉與舊 Alpha 歷史重算風暴、根治 PulseAudio AAudio FastTrack 破音，並讓已切過 `Compatibility` 的舊容器仍以快速 TSO 執行 FF14 遊戲本體**：
+            1. **修復 NPU 補幀序號中斷與過期 Alpha 歷史重算風暴（`vk_renderer.c`、`fg_present.c`、`vkr_lsfg.cpp`、`npu_fg.c`）**：
+               - 移除 `custom27.9` 在 `gen_count == 0` 時跳過 `vkr_lsfg_npu_exchange` 的閘門，確保只要 `vkr_lsfg_process` 推進了影格計數，NPU `last_frame + 1` 序號始終連續、不會在每次掉幀後誤觸發 `TFR_RESET` 暖機與退回 GPU 風暴。
+               - 新增 `npu_stale_alpha_frames` 與 `BlitFallbackFrame`（含完整 `TRANSFER_SRC_OPTIMAL` / `TRANSFER_DST_OPTIMAL` 屏障與 `swapchain_storage` / `generated` 屏障擴充）：當 NPU 已走過 `DispatchMipmapsOnly` 而需短暫退回時，不再拿過期 Alpha 歷史 slots 硬跑完整 GPU `DispatchGeneration`，改以安全 blit 過渡直到歷史重新預熱（選項關閉時完全不觸發，維持 `custom22` 預設行為）。
+               - 將 `lsfg_npu_pipe_post` 等待／逾時寬容度由 `20 / 100 ms` 提高至 `50 / 250 ms` 避免短暫排程頓挫中斷 NPU 會話，並修正 `npu_fg_gpu_span_end()` 僅扣除當前 span 內實際執行的 NPU 時間。
+            2. **根治 PulseAudio 破音（`PulseAudioComponent.java`）**：
+               - 反組譯 `module-aaudio-sink.so` 確認先前硬寫 `performance_mode=1`（AAudio 低延遲 FastTrack，僅約 4 ms 緩衝）且從未產生 `daemon.conf`，導致 `PULSE_LATENCY_MSEC=100` 完全未被 PulseAudio 伺服器套用。現依設定正確映射 `performance_mode=0`（標準混音深緩衝）、設定 `set-default-sink AAudioSink`，並依延遲設定產生 `daemon.conf`（`default-fragments`、`default-fragment-size-msec`、`high-priority = yes`、`nice-level = -11`、`realtime-scheduling = no`）與 `PULSE_CONFIG` + `--high-priority=true`。
+            3. **保護 FF14 遊戲本體並鏡像 Windows FEX 設定路徑（`FEXCoreManager.java`、`GuestProgramLauncherComponent.java`、`XServerDisplayActivity.java`）**：
+               - 反組譯 `libarm64ecfex.dll` 確認 Windows FEXCore 同時查找 `WINEHOMEDIR/.fex-emu/` 與 `%LOCALAPPDATA%/fex-emu/`，現同步寫入 `Config.json` 與 `AppConfig`（含 `winhandler.exe.json`）至兩處路徑。
+               - 當既有容器仍停留在 `Compatibility`／`Stability`（如先前為開啟動器手動切換）時，自動為 `ffxiv_dx11.exe`／`ffxiv.exe` 寫入快速 Cmod TSO `AppConfig`（`VectorTSO=0`、`MemcpySetTSO=0`、`HalfBarrierTSO=0`、`X87ReducedPrecision=1`、`Multiblock=1`），避免遊戲本體被拖慢至 3–7 FPS 並連帶餓死音訊執行緒；若將容器切回其他預設則自動清除該暫時覆寫。
           - **custom27.9：修復移動滑鼠時螢幕偶發條紋錯位閃爍（Adreno 830 UBWC／版面轉換與 NPU 補幀退回後的中段提交流程修正）**：
             1. **修正 Adreno 830 Swapchain 與合成緩衝區 UBWC／圖塊錯亂（`vk_renderer.c`、`fg_present.c`、`vkr_lsfg.cpp`）**：Adreno／容器解析度補幀下不再對 Android Swapchain 附加未使用的 `VK_IMAGE_USAGE_STORAGE_BIT`，並將實幀算繪目標（`COLOR_ATTACHMENT`）與補幀計算輸出（`STORAGE`）拆分為獨立用法、不再混掛於同一張 `VkImage`；同時將 `blit_composite_to_swapchain` 與 `fg_blit` 來源影像改由明確的 `GENERAL -> TRANSFER_SRC_OPTIMAL -> GENERAL` 屏障轉換（並補齊 `CopyPresentedFrame` 離開屏障與目標影像 UBWC 同步），避免 Adreno 830 在 `GENERAL` 版面直接 blit 時出現 1152/960 跨距條紋錯位。
             2. **修正 NPU 補幀退回或無補幀時仍強制拆分 Vulkan Command Buffer 的問題（`npu_fg.h`、`npu_fg.c`、`vk_renderer.c`、`fg_present.c`）**：新增 `npu_fg_can_run()`，當 NPU 已退回（如 `parity check failed`）或該幀 `gen_count == 0` 時不再中段拆分 Command Buffer 與 `vkWaitForFences` 阻塞；且中段 NPU 提交不再提前消耗 `image_available`／`acquire` 號誌，由最終呈現提交統一等待，減少延遲並消除跨提交同步風險。

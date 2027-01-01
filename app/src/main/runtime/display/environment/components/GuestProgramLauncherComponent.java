@@ -1094,7 +1094,16 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     EnvVars fexPresetEnv = FEXCorePresetManager.getEnvVars(context, fexcorePreset);
     File fexConfigFile = new File(imageFs.home_path, ".fex-emu/Config.json");
     FEXCorePresetManager.writePresetConfigJson(fexConfigFile, fexPresetEnv, envVars);
-    com.winlator.cmod.runtime.compat.fexcore.FEXCoreManager.ensureAppConfigOverrides(context);
+    File driveC = new File(rootDir, ImageFs.WINEPREFIX + "/drive_c");
+    if (driveC.isDirectory()) {
+      File localFexConfigFile =
+          new File(
+              rootDir,
+              ImageFs.WINEPREFIX + "/drive_c/users/" + ImageFs.USER + "/AppData/Local/fex-emu/Config.json");
+      FEXCorePresetManager.writePresetConfigJson(localFexConfigFile, fexPresetEnv, null);
+    }
+    com.winlator.cmod.runtime.compat.fexcore.FEXCoreManager.ensureAppConfigOverrides(
+        context, fexcorePreset);
 
     if (enableFexcoreLogs) {
       // FEXCore is silent by default. Enable logging to stderr so its output is
@@ -1532,15 +1541,30 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
   private void ensureCmodFexAppConfigs(ImageFs imageFs) {
     try {
+      String winhandlerJson =
+          "{\"Config\":{\"Multiblock\":\"0\",\"TSOEnabled\":\"0\",\"VectorTSOEnabled\":\"0\","
+              + "\"MemcpySetTSOEnabled\":\"0\",\"HalfBarrierTSOEnabled\":\"0\","
+              + "\"X87ReducedPrecision\":\"1\"}}";
       File appConfigDir = new File(imageFs.home_path, ".fex-emu/AppConfig");
       if (!appConfigDir.exists()) appConfigDir.mkdirs();
       File winhandlerCfg = new File(appConfigDir, "winhandler.exe.json");
       if (!winhandlerCfg.exists()) {
-        FileUtils.writeString(
-            winhandlerCfg,
-            "{\"Config\":{\"Multiblock\":\"0\",\"TSOEnabled\":\"0\",\"VectorTSOEnabled\":\"0\","
-                + "\"MemcpySetTSOEnabled\":\"0\",\"HalfBarrierTSOEnabled\":\"0\","
-                + "\"X87ReducedPrecision\":\"1\"}}");
+        FileUtils.writeString(winhandlerCfg, winhandlerJson);
+      }
+      File driveC = new File(imageFs.getRootDir(), ImageFs.WINEPREFIX + "/drive_c");
+      if (driveC.isDirectory()) {
+        File localAppConfigDir =
+            new File(
+                imageFs.getRootDir(),
+                ImageFs.WINEPREFIX
+                    + "/drive_c/users/"
+                    + ImageFs.USER
+                    + "/AppData/Local/fex-emu/AppConfig");
+        if (!localAppConfigDir.exists()) localAppConfigDir.mkdirs();
+        File localWinhandlerCfg = new File(localAppConfigDir, "winhandler.exe.json");
+        if (!localWinhandlerCfg.exists()) {
+          FileUtils.writeString(localWinhandlerCfg, winhandlerJson);
+        }
       }
     } catch (Exception e) {
       Log.w(TAG, "Failed to write Cmod FEX AppConfig", e);

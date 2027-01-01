@@ -969,7 +969,7 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
         if (npu_fg_enabled()) npu_fg_gpu_span_begin();
         vkr_lsfg_process(fg->lsfg, f->cmd, composite->image, fg->extent.width, fg->extent.height,
                          gen_count);
-        if (gen_count > 0 && npu_fg_can_run() && vkr_lsfg_npu_candidate(fg->lsfg)) {
+        if (npu_fg_can_run() && vkr_lsfg_npu_candidate(fg->lsfg)) {
             vkEndCommandBuffer(f->cmd);
             VkSubmitInfo mid = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
             mid.commandBufferCount = 1;
@@ -1006,7 +1006,8 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                    VK_PIPELINE_STAGE_TRANSFER_BIT,
-                   VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+                   VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                       VK_ACCESS_TRANSFER_READ_BIT,
                    VK_ACCESS_TRANSFER_READ_BIT);
         fg_barrier(f->cmd, fg->swapchain_images[gen_index[g]], VK_IMAGE_LAYOUT_UNDEFINED,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,

@@ -101,6 +101,48 @@ void CopyPresentedFrame(VkCommandBuffer cmd, VkImage source, lsfg::LsfgImage& de
     destination.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
 }
 
+void BlitFallbackFrame(VkCommandBuffer cmd, lsfg::LsfgImage& source, VkImage target_image,
+                       VkExtent2D dst_extent) {
+    const VkImageMemoryBarrier before[] = {
+        MakeTransitionBarrier(source.Handle(),
+                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                              VK_ACCESS_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+        MakeTransitionBarrier(target_image,
+                              VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                                  VK_ACCESS_TRANSFER_READ_BIT,
+                              VK_ACCESS_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
+    };
+    vkd.CmdPipelineBarrier(cmd,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, before);
+
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[1] = {static_cast<int32_t>(source.Extent().width),
+                          static_cast<int32_t>(source.Extent().height), 1};
+    blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.dstOffsets[1] = {static_cast<int32_t>(dst_extent.width),
+                          static_cast<int32_t>(dst_extent.height), 1};
+    vkd.CmdBlitImage(cmd, source.Handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target_image,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+
+    const VkImageMemoryBarrier after[] = {
+        MakeTransitionBarrier(source.Handle(), VK_ACCESS_TRANSFER_READ_BIT,
+                              VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                              VK_IMAGE_LAYOUT_GENERAL),
+        MakeTransitionBarrier(target_image, VK_ACCESS_TRANSFER_WRITE_BIT,
+                              VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                                  VK_ACCESS_SHADER_READ_BIT,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL),
+    };
+    vkd.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                           0, 0, nullptr, 0, nullptr, 2, after);
+}
+
 }
 
 struct VkrLsfg {
@@ -151,6 +193,7 @@ struct VkrLsfg {
     bool npu_mipmaps_only{false};
     bool npu_frame_ready{false};
     int npu_motion_sets{0};
+    uint32_t npu_stale_alpha_frames{0};
 };
 
 extern "C" void vkr_lsfg_npu_state_destroy(void* raw);
@@ -431,6 +474,7 @@ bool vkr_lsfg_prepare(VkrLsfg* lsfg, uint32_t width, uint32_t height, VkFormat f
         lsfg->npu_mipmaps_only = false;
         lsfg->npu_frame_ready = false;
         lsfg->npu_motion_sets = 0;
+        lsfg->npu_stale_alpha_frames = 0;
         lsfg->chain.reset();
         lsfg->chain = std::make_unique<lsfg::LsfgChain>(
             lsfg->device, *lsfg->shaders, VkExtent2D{width, height}, format, scale);
@@ -560,8 +604,10 @@ void vkr_lsfg_process(VkrLsfg* lsfg, VkCommandBuffer cmd, VkImage source, uint32
         if (npu_fg_output_ready()) {
             lsfg->chain->DispatchMipmapsOnly(cmd, count);
             lsfg->npu_mipmaps_only = true;
+            lsfg->npu_stale_alpha_frames = 3;
         } else {
             lsfg->chain->DispatchShared(cmd, count);
+            if (lsfg->npu_stale_alpha_frames > 0) lsfg->npu_stale_alpha_frames--;
         }
     }
 }
@@ -648,6 +694,12 @@ void vkr_lsfg_generate_into(VkrLsfg* lsfg, VkCommandBuffer cmd, uint32_t generat
          * before gamma/delta so fallback is visually seamless. */
         lsfg->chain->DispatchAlphaBetaOnly(cmd, lsfg->last_count);
         lsfg->npu_mipmaps_only = false;
+        if (lsfg->npu_stale_alpha_frames > 0) lsfg->npu_stale_alpha_frames--;
+    }
+    if (lsfg->npu_stale_alpha_frames > 0) {
+        BlitFallbackFrame(cmd, lsfg->chain->Input(lsfg->last_count), target_image,
+                          VkExtent2D{width, height});
+        return;
     }
     lsfg->chain->DispatchGeneration(cmd, lsfg->last_count, lsfg->last_generations, generation,
                                     target_index, target_image, VkExtent2D{width, height});
@@ -670,6 +722,7 @@ void vkr_lsfg_reset(VkrLsfg* lsfg) {
     lsfg->npu_mipmaps_only = false;
     lsfg->npu_frame_ready = false;
     lsfg->npu_motion_sets = 0;
+    lsfg->npu_stale_alpha_frames = 0;
     if (lsfg->is_zerofg) {
         lsfg->zfg_seq_counter += 2;
         lsfg->zfg_prev_seq = 0;

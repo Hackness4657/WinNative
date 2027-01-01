@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static int failures;
 
@@ -154,6 +155,14 @@ int main(void) {
     expect(pthread_create(&t_ren, NULL, render_loop_thread, NULL) == 0, "spawn render thread");
     pthread_join(t_ui, NULL);
     pthread_join(t_ren, NULL);
+
+    npu_fg_set_enabled(true);
+    npu_fg_gpu_span_begin();
+    struct timespec span_sleep = {0, 2000000};
+    nanosleep(&span_sleep, NULL);
+    npu_fg_gpu_span_end();
+    expect(npu_fg_gpu_ms_measured(), "GPU span marks measured without NPU run");
+    expect(npu_fg_last_gpu_ms() > 0.f, "GPU span records positive elapsed time");
 
     npu_fg_set_enabled(false);
     npu_fg_shutdown();

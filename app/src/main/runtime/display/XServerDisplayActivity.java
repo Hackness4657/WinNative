@@ -9459,7 +9459,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
         environment.addComponent(guestProgramLauncherComponent);
 
-        FEXCoreManager.ensureAppConfigOverrides(this);
+        FEXCoreManager.ensureAppConfigOverrides(this, effectiveFEXCorePreset());
 
         winHandler.preAssignConnectedControllers();
 

@@ -46,6 +46,8 @@ static float g_gpu_ms;
 static bool g_gpu_measured;
 static struct timespec g_gpu_span_start;
 static bool g_gpu_span_open;
+static bool g_npu_ran_in_span;
+static float g_npu_span_ms;
 static lsfg_npu_local_config g_cfg;
 static char g_cfg_skel[512];
 static char g_cfg_params[512];
@@ -70,6 +72,8 @@ static void reset_session_fields_locked(bool clear_probe) {
     g_gpu_ms = 0.f;
     g_gpu_measured = false;
     g_gpu_span_open = false;
+    g_npu_ran_in_span = false;
+    g_npu_span_ms = 0.f;
 }
 
 /* Caller MUST hold g_mu and own g_pipe_busy == true. */
@@ -269,6 +273,8 @@ void npu_fg_gpu_span_begin(void) {
     if (g_enabled) {
         g_gpu_span_start = now;
         g_gpu_span_open = true;
+        g_npu_ran_in_span = false;
+        g_npu_span_ms = 0.f;
     }
     pthread_mutex_unlock(&g_mu);
 }
@@ -284,7 +290,11 @@ void npu_fg_gpu_span_end(void) {
     g_gpu_span_open = false;
     float ms = (float)((end.tv_sec - g_gpu_span_start.tv_sec) * 1000.0 +
                        (end.tv_nsec - g_gpu_span_start.tv_nsec) / 1.0e6);
-    if (g_npu_ms > 0.f && ms > g_npu_ms) ms -= g_npu_ms;
+    if (g_npu_ran_in_span && g_npu_span_ms > 0.f) {
+        ms = ms > g_npu_span_ms ? (ms - g_npu_span_ms) : 0.f;
+    }
+    g_npu_ran_in_span = false;
+    g_npu_span_ms = 0.f;
     if (ms <= 0.f) {
         g_gpu_measured = false;
         g_gpu_ms = 0.f;
@@ -582,7 +592,7 @@ NpuFgEstimateResult npu_fg_estimate(const NpuFgFlow* flow, NpuFgMotion* motion,
 
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    lsfg_npu_pipe_post(pipe, frame, frame, &xfer, 20, 100, 0, ng);
+    lsfg_npu_pipe_post(pipe, frame, frame, &xfer, 50, 250, 0, ng);
     lsfg_npu_answer answer;
     memset(&answer, 0, sizeof(answer));
     const int ok = lsfg_npu_pipe_join(pipe, &answer);
@@ -601,6 +611,10 @@ NpuFgEstimateResult npu_fg_estimate(const NpuFgFlow* flow, NpuFgMotion* motion,
     }
 
     g_npu_ms = elapsed_ms;
+    if (g_gpu_span_open) {
+        g_npu_ran_in_span = true;
+        g_npu_span_ms += elapsed_ms;
+    }
 
     if (!ok) {
         NPU_LOGW("NPU estimate IPC/DSP failed (history=%u); GPU path resumes", answer.done.history);

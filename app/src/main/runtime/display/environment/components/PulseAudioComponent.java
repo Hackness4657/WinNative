@@ -263,9 +263,42 @@ public class PulseAudioComponent extends EnvironmentComponent {
     File configDir = new File(workingDir, ".config");
     if (configDir.exists()) FileUtils.delete(configDir);
 
-    boolean lowLatency = Options.PERFORMANCE_MODE_LOW_LATENCY.equals(options.performanceMode);
-    String sinkParams = "volume=" + options.volume + " performance_mode=1";
+    int perfModeInt = 0;
+    boolean lowLatency = false;
+    if (Options.PERFORMANCE_MODE_LOW_LATENCY.equals(options.performanceMode)) {
+      perfModeInt = 1;
+      lowLatency = true;
+    } else if (Options.PERFORMANCE_MODE_POWER_SAVING.equals(options.performanceMode)) {
+      perfModeInt = 2;
+    }
+    String sinkParams = "volume=" + options.volume + " performance_mode=" + perfModeInt;
+    if (options.sampleRateOverridden) sinkParams += " rate=" + options.sampleRate;
     if (lowLatency) sinkParams += " low_latency=true";
+
+    int fragMs = Math.max(5, options.fragmentMillis);
+    int targetLatencyMs =
+        Math.max(
+            fragMs * 2,
+            options.latencyMillis > 0 ? options.latencyMillis : Options.DEFAULT_LATENCY_MILLIS);
+    int fragments = Math.max(2, Math.min(32, (targetLatencyMs + fragMs - 1) / fragMs));
+    String daemonConfContent =
+        String.join(
+            "\n",
+            "default-sample-rate = " + options.sampleRate,
+            "alternate-sample-rate = " + options.alternateSampleRate,
+            "default-sample-channels = " + options.channels,
+            "default-fragments = " + fragments,
+            "default-fragment-size-msec = " + fragMs,
+            "high-priority = yes",
+            "nice-level = -11",
+            "realtime-scheduling = no",
+            "");
+
+    File daemonConf = new File(workingDir, "daemon.conf");
+    FileUtils.writeString(daemonConf, daemonConfContent);
+    File pulseConfigDir = new File(workingDir, ".config/pulse");
+    if (!pulseConfigDir.isDirectory()) pulseConfigDir.mkdirs();
+    FileUtils.writeString(new File(pulseConfigDir, "daemon.conf"), daemonConfContent);
 
     File configFile = new File(workingDir, "default.pa");
     FileUtils.writeString(
@@ -276,6 +309,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
                 + socketConfig.path
                 + "\"",
             "load-module module-aaudio-sink " + sinkParams,
+            "set-default-sink " + SINK_NAME,
             ""));
 
     File modulesDir = new File(workingDir, "modules");
@@ -284,6 +318,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
     envVars.add("LD_LIBRARY_PATH=/system/lib64:" + nativeLibraryDir + ":" + modulesDir);
     envVars.add("HOME=" + workingDir);
     envVars.add("TMPDIR=" + environment.getTmpDir());
+    envVars.add("PULSE_CONFIG=" + daemonConf.getAbsolutePath());
 
     String command = nativeLibraryDir + "/libpulseaudio.so";
     command += " --system=false";
@@ -292,6 +327,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
     command += " -n --file=default.pa";
     command += " --daemonize=true";
     command += " --use-pid-file=false";
+    command += " --high-priority=true";
     command += " --exit-idle-time=-1";
 
     ProcessHelper.exec(command, envVars.toArray(new String[0]), workingDir);

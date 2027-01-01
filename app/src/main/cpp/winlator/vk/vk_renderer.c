@@ -3176,7 +3176,7 @@ static bool record_and_submit_frame(VkRenderer* r) {
                 if (npu_fg_enabled()) npu_fg_gpu_span_begin();
                 vkr_lsfg_process(r->lsfg, f->cmd, composite->image,
                                  composite->width, composite->height, gen_count);
-                if (gen_count > 0 && npu_fg_can_run() && vkr_lsfg_npu_candidate(r->lsfg)) {
+                if (npu_fg_can_run() && vkr_lsfg_npu_candidate(r->lsfg)) {
                     vkEndCommandBuffer(f->cmd);
                     VkSubmitInfo mid = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
                     mid.commandBufferCount = 1;
@@ -3215,9 +3215,10 @@ static bool record_and_submit_frame(VkRenderer* r) {
                     vkr_image_barrier(f->cmd, r->swapchain_images[idx],
                                       VK_IMAGE_LAYOUT_GENERAL,
                                       VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                          VK_PIPELINE_STAGE_TRANSFER_BIT,
                                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                      VK_ACCESS_SHADER_WRITE_BIT, 0);
+                                      VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, 0);
                 } else if (use_dis) {
                     // DIS scales its interpolated content rect into whatever target it is given
                     // and fills the strips around it from the composite, so it goes straight
