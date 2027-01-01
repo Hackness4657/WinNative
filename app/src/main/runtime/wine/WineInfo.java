@@ -143,14 +143,14 @@ public class WineInfo implements Parcelable {
 
     if (!matched) {
       // Also try stripping the version code suffix for custom protons: "Proton-9.0-1" ->
-      // "proton-9.0"
-      // and appending a default arch
+      // "proton-9.0" and preserving the architecture detected from the identifier/profile.
       if (wineProfile != null) {
+        String detectedArch = detectArchFromProfile(originalIdentifier, wineProfile);
         String normalized;
         if (wineProfile.type == ContentProfile.ContentType.CONTENT_TYPE_PROTON) {
-          normalized = "proton-" + wineProfile.verName + "-x86_64";
+          normalized = "proton-" + wineProfile.verName.toLowerCase(Locale.ROOT) + "-" + detectedArch;
         } else if (wineProfile.type == ContentProfile.ContentType.CONTENT_TYPE_WINE) {
-          normalized = "wine-" + wineProfile.verName + "-x86_64";
+          normalized = "wine-" + wineProfile.verName.toLowerCase(Locale.ROOT) + "-" + detectedArch;
         } else {
           normalized = originalIdentifier.toLowerCase(Locale.ROOT);
         }
@@ -188,14 +188,7 @@ public class WineInfo implements Parcelable {
       String type =
           wineProfile.type == ContentProfile.ContentType.CONTENT_TYPE_PROTON ? "proton" : "wine";
       String version = wineProfile.verName;
-      String arch = "x86_64"; // Default for custom protons
-
-      if ((wineProfile.wineLibPath != null
-              && wineProfile.wineLibPath.toLowerCase(Locale.ROOT).contains("arm64ec"))
-          || (wineProfile.verName != null
-              && wineProfile.verName.toLowerCase(Locale.ROOT).contains("arm64ec"))) {
-        arch = "arm64ec";
-      }
+      String arch = detectArchFromProfile(originalIdentifier, wineProfile);
 
       path = ContentsManager.getInstallDir(context, wineProfile).getPath();
       Log.d(
@@ -221,6 +214,22 @@ public class WineInfo implements Parcelable {
           MAIN_WINE_VERSION.arch,
           imageFs.getRootDir().getPath() + "/opt/" + MAIN_WINE_VERSION.identifier());
     }
+  }
+
+  private static String detectArchFromProfile(String identifier, ContentProfile profile) {
+    String combined =
+        ((identifier != null ? identifier : "")
+                + " "
+                + (profile.verName != null ? profile.verName : "")
+                + " "
+                + (profile.wineLibPath != null ? profile.wineLibPath : "")
+                + " "
+                + (profile.desc != null ? profile.desc : ""))
+            .toLowerCase(Locale.ROOT);
+    if (combined.contains("arm64ec")) return "arm64ec";
+    if (combined.contains("x86_64") || combined.contains("amd64")) return "x86_64";
+    if (combined.contains("x86")) return "x86";
+    return "x86_64";
   }
 
   public static boolean isMainWineVersion(String wineVersion) {

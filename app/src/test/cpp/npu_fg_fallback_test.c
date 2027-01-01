@@ -81,6 +81,14 @@ int main(void) {
     npu_fg_set_enabled(true);
     expect(!npu_fg_parity_ok(d, a, 2), "NaN FP16 motion fails parity");
 
+    /* 5. Option B (npu-27.3.txt): XR mode must refuse CDSP0 start even if enabled is set. */
+    npu_fg_set_xr_mode(true);
+    npu_fg_set_enabled(true);
+    expect(!npu_fg_try_start(640, 400), "XR mode refuses npu_fg_try_start");
+    expect(!npu_fg_active(), "XR mode leaves NPU inactive");
+    expect(strcmp(npu_fg_status(), "disabled on Android XR") == 0, "XR disabled status recorded");
+    npu_fg_set_xr_mode(false);
+
     npu_fg_set_enabled(false);
     expect(strcmp(npu_fg_status(), "off") == 0, "disable returns status to off");
 

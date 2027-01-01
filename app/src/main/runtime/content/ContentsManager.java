@@ -457,7 +457,7 @@ public class ContentsManager {
       String typeName = profileJSONObject.getString(ContentProfile.MARK_TYPE);
       String verName = profileJSONObject.getString(ContentProfile.MARK_VERSION_NAME);
       int verCode = profileJSONObject.getInt(ContentProfile.MARK_VERSION_CODE);
-      String desc = profileJSONObject.getString(ContentProfile.MARK_DESC);
+      String desc = profileJSONObject.optString(ContentProfile.MARK_DESC, "");
 
       JSONArray fileJSONArray = profileJSONObject.getJSONArray(ContentProfile.MARK_FILE_LIST);
       List<ContentProfile.ContentFile> fileList = new ArrayList<>();
@@ -468,15 +468,23 @@ public class ContentsManager {
         contentFile.target = contentFileJSONObject.getString(ContentProfile.MARK_FILE_TARGET);
         fileList.add(contentFile);
       }
-      if (typeName.equals(ContentProfile.ContentType.CONTENT_TYPE_WINE.toString())
-          || typeName.equals(ContentProfile.ContentType.CONTENT_TYPE_PROTON.toString())) {
-        JSONObject wineJSONObject = profileJSONObject.getJSONObject(ContentProfile.MARK_WINE);
-        profile.wineLibPath = wineJSONObject.getString(ContentProfile.MARK_WINE_LIBPATH);
-        profile.wineBinPath = wineJSONObject.getString(ContentProfile.MARK_WINE_BINPATH);
-        profile.winePrefixPack = wineJSONObject.getString(ContentProfile.MARK_WINE_PREFIX_PACK);
+      ContentProfile.ContentType contentType = ContentProfile.ContentType.getTypeByName(typeName);
+      if (contentType == ContentProfile.ContentType.CONTENT_TYPE_WINE
+          || contentType == ContentProfile.ContentType.CONTENT_TYPE_PROTON) {
+        JSONObject runtimeJSONObject = profileJSONObject.optJSONObject(ContentProfile.MARK_WINE);
+        if (runtimeJSONObject == null) {
+          runtimeJSONObject = profileJSONObject.optJSONObject(ContentProfile.MARK_PROTON);
+        }
+        if (runtimeJSONObject == null) {
+          Log.w(TAG, "readProfile: missing 'wine'/'proton' block in " + file.getAbsolutePath());
+          return null;
+        }
+        profile.wineLibPath = runtimeJSONObject.getString(ContentProfile.MARK_WINE_LIBPATH);
+        profile.wineBinPath = runtimeJSONObject.getString(ContentProfile.MARK_WINE_BINPATH);
+        profile.winePrefixPack = runtimeJSONObject.getString(ContentProfile.MARK_WINE_PREFIX_PACK);
       }
 
-      profile.type = ContentProfile.ContentType.getTypeByName(typeName);
+      profile.type = contentType;
       profile.verName = verName;
       profile.verCode = verCode;
       profile.desc = desc;
@@ -485,6 +493,7 @@ public class ContentsManager {
       profile.isInstalled = isInstalled(context, profile);
       return profile;
     } catch (Exception e) {
+      Log.w(TAG, "readProfile failed for " + file.getAbsolutePath(), e);
       return null;
     }
   }

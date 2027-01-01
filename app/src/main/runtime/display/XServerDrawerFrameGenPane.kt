@@ -103,6 +103,7 @@ internal fun FrameGenPaneContent(
                     onFp16Changed = listener::onFrameGenFp16Changed,
                     npuEnabled = state.frameGenNpu,
                     npuStatus = state.frameGenNpuStatus,
+                    npuAvailable = state.frameGenNpuAvailable,
                     onNpuChanged = listener::onFrameGenNpuChanged,
                     onDisScaleChanged = listener::onDisFrameGenScaleChanged,
                     onDisTargetFpsSelected = listener::onDisFrameGenTargetFpsSelected,
@@ -174,6 +175,7 @@ internal fun FrameGenEngineSection(
     onFp16Changed: (Boolean) -> Unit = {},
     npuEnabled: Boolean = false,
     npuStatus: String = "",
+    npuAvailable: Boolean = true,
     onNpuChanged: (Boolean) -> Unit = {},
     onDisScaleChanged: (Int) -> Unit,
     onDisTargetFpsSelected: (Int) -> Unit,
@@ -230,6 +232,7 @@ internal fun FrameGenEngineSection(
                 onFp16Changed = onFp16Changed,
                 npuEnabled = npuEnabled,
                 npuStatus = npuStatus,
+                npuAvailable = npuAvailable,
                 onNpuChanged = onNpuChanged,
             )
         }
@@ -438,6 +441,7 @@ private fun LosslessFrameGenOptions(
     onFp16Changed: (Boolean) -> Unit = {},
     npuEnabled: Boolean = false,
     npuStatus: String = "",
+    npuAvailable: Boolean = true,
     onNpuChanged: (Boolean) -> Unit = {},
 ) {
     Column(verticalArrangement = Arrangement.spacedBy((8f * paneScale).dp)) {
@@ -521,7 +525,7 @@ private fun LosslessFrameGenOptions(
             }
         }
 
-        if (lsfgModel == "3.1") {
+        if (npuAvailable && lsfgModel == "3.1") {
             FrameGenFieldLabel(
                 stringResource(R.string.session_drawer_frame_generation_npu),
                 paneScale,

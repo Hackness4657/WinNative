@@ -916,7 +916,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         String savedModel = getFrameGenSetting("frameGenModel", containerModel);
         frameGenModel = com.winlator.cmod.runtime.display.lsfg.LosslessScaling.normalizeModel(savedModel);
         frameGenFp16 = "1".equals(getFrameGenSetting("frameGenFp16", containerFp16));
-        frameGenNpu = "1".equals(getFrameGenSetting("frameGenNpu", "0"));
+        String containerNpu = container != null ? container.getExtra("frameGenNpu", "0") : "0";
+        frameGenNpu = "1".equals(getFrameGenSetting("frameGenNpu", containerNpu));
         syncNpuFrameGeneration();
 
         if (frameGenEnabled && !com.winlator.cmod.runtime.display.lsfg.LosslessScaling.MODEL_ZEROFG.equals(frameGenModel)) {
@@ -1306,7 +1307,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
     }
 
     private void syncNpuFrameGeneration() {
-        boolean run = frameGenEnabled && FrameGenNpuPolicy.pathEnabled(frameGenNpu, frameGenModel);
+        boolean isXr = PerformanceTuningPolicy.isAndroidXrDevice(this);
+        boolean run = frameGenEnabled && FrameGenNpuPolicy.pathEnabled(frameGenNpu, frameGenModel, isXr);
         try {
             NpuFgBridge.prepare(this, run);
         } catch (Throwable t) {
@@ -5768,7 +5770,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                 frameGenV4Available,
                 frameGenFp16,
                 frameGenNpu,
-                npuStatusText());
+                npuStatusText(),
+                FrameGenNpuPolicy.isSupportedOnDevice(PerformanceTuningPolicy.isAndroidXrDevice(this)));
 
         state = XServerDrawerMenuKt.withDisFrameGenState(
                 state,
@@ -6231,6 +6234,12 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
                     @Override
                     public void onFrameGenNpuChanged(boolean enabled) {
+                        if (!FrameGenNpuPolicy.isSupportedOnDevice(
+                                PerformanceTuningPolicy.isAndroidXrDevice(XServerDisplayActivity.this))) {
+                            syncNpuFrameGeneration();
+                            renderDrawerMenu();
+                            return;
+                        }
                         frameGenNpu = enabled;
                         if (shortcut != null) {
                             saveFrameGenOverride("frameGenNpu", enabled ? "1" : "0", "0");
@@ -8409,7 +8418,8 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             containerDataChanged = true;
         }
 
-        String wineArchKey = wineVersion != null && wineVersion.contains("arm64ec") ? "arm64ec" : "x86_64";
+        String wineArchKey = wineVersion != null
+                && wineVersion.toLowerCase(java.util.Locale.ROOT).contains("arm64ec") ? "arm64ec" : "x86_64";
         String dxwrapperGateKey = dxwrapper + "|arch=" + wineArchKey;
         boolean forceWrapperApply = bootExePath != null && !bootExePath.isEmpty();
         if (!dxwrapperGateKey.equals(container.getExtra("dxwrapper")) || firstTimeBoot || forceWrapperApply) {

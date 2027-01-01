@@ -30,6 +30,7 @@ class FrameGenNpuChipTest {
     private var savedNpu = false
     private var model by mutableStateOf("3.1")
     private var npuEnabled by mutableStateOf(false)
+    private var npuAvailable by mutableStateOf(true)
     private var drawerOpen by mutableStateOf(true)
     private var contentSet = false
 
@@ -59,6 +60,7 @@ class FrameGenNpuChipTest {
                         onMultiplierSelected = {},
                         onFlowScaleChanged = {},
                         npuEnabled = npuEnabled,
+                        npuAvailable = npuAvailable,
                         onNpuChanged = { enabled ->
                             savedNpu = enabled
                             npuEnabled = enabled
@@ -83,6 +85,7 @@ class FrameGenNpuChipTest {
     fun tappingNpuChipChecksItAndTheChoiceSurvivesDrawerReopen() {
         savedNpu = false
         model = "3.1"
+        npuAvailable = true
         openDrawer()
 
         composeRule.onNodeWithTag("frame-gen-npu").performClick()
@@ -103,6 +106,7 @@ class FrameGenNpuChipTest {
 
     @Test
     fun npuChipIsShownOnlyForLsfg31() {
+        npuAvailable = true
         model = "3.1"
         openDrawer()
         composeRule.onNodeWithTag("frame-gen-npu").assertExists()
@@ -118,8 +122,20 @@ class FrameGenNpuChipTest {
     }
 
     @Test
-    fun savedNpuPreferenceDoesNotRunOutsideLsfg31() {
+    fun npuChipIsHiddenWhenUnsupportedOnXr() {
+        model = "3.1"
+        npuAvailable = false
+        openDrawer()
+        composeRule.onAllNodesWithText("Use the NPU").assertCountEquals(0)
+    }
+
+    @Test
+    fun savedNpuPreferenceDoesNotRunOutsideLsfg31OrOnXr() {
+        assertTrue(FrameGenNpuPolicy.isSupportedOnDevice(isXr = false))
+        assertFalse(FrameGenNpuPolicy.isSupportedOnDevice(isXr = true))
+        assertTrue(FrameGenNpuPolicy.pathEnabled(preferenceOn = true, model = "3.1", isXr = false))
         assertTrue(FrameGenNpuPolicy.pathEnabled(preferenceOn = true, model = "3.1"))
+        assertFalse(FrameGenNpuPolicy.pathEnabled(preferenceOn = true, model = "3.1", isXr = true))
         assertFalse(FrameGenNpuPolicy.pathEnabled(preferenceOn = true, model = "4.0"))
         assertFalse(FrameGenNpuPolicy.pathEnabled(preferenceOn = true, model = "zerofg"))
         assertFalse(FrameGenNpuPolicy.pathEnabled(preferenceOn = false, model = "3.1"))

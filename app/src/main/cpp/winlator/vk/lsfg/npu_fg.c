@@ -165,6 +165,10 @@ bool npu_fg_try_start(uint32_t flow_w, uint32_t flow_h) {
         set_status("off");
         return false;
     }
+    if (g_xr_mode) {
+        fail_and_release("disabled on Android XR");
+        return false;
+    }
     if (g_active && g_pipe && flow_w == g_flow_w && flow_h == g_flow_h) {
         return true;
     }

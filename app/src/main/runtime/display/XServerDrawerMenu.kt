@@ -640,6 +640,7 @@ data class XServerDrawerState(
     val frameGenFp16: Boolean = false,
     val frameGenNpu: Boolean = false,
     val frameGenNpuStatus: String = "",
+    val frameGenNpuAvailable: Boolean = true,
     val disFrameGenEnabled: Boolean = false,
     val disFrameGenScale: Int = 180,
     val disFrameGenTargetFps: Int = 0,
@@ -1579,6 +1580,7 @@ fun withFrameGenState(
     fp16: Boolean = false,
     npu: Boolean = false,
     npuStatus: String = "",
+    npuAvailable: Boolean = true,
 ): XServerDrawerState =
     state.copy(
         items =
@@ -1602,6 +1604,7 @@ fun withFrameGenState(
         frameGenFp16 = fp16,
         frameGenNpu = npu,
         frameGenNpuStatus = npuStatus,
+        frameGenNpuAvailable = npuAvailable,
     )
 
 fun withDisFrameGenState(

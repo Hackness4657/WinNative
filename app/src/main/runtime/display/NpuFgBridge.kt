@@ -45,7 +45,7 @@ object NpuFgBridge {
     fun prepare(context: Context, enabled: Boolean) {
         val isXr = PerformanceTuningPolicy.isAndroidXrDevice(context)
         nativeSetXrMode(isXr)
-        if (!enabled) {
+        if (!enabled || !FrameGenNpuPolicy.isSupportedOnDevice(isXr)) {
             nativeSetEnabled(false)
             NpuHudTelemetry.setPathActive(false)
             return
