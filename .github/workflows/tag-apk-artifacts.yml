@@ -212,6 +212,10 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.11：修復 XREAL Aura（Android XR）主執行緒鎖等待導致的 MotionEvent ANR，並強化 ANR Post-Mortem 主執行緒堆疊紀錄**：
+            1. **PulseAudio 暫停／恢復移出 UI 主執行緒（`PulseAudioComponent.java`、`XEnvironment.java`）**：新增單一背景執行緒 `PulseAudioControl` 合併處理 `suspendAsync()`／`resumeAsync()`，避免 `onResume()`／`onPause()`／音訊焦點切換在主執行緒上等待 `synchronized (lock)` 與 `pactl` 子行程（1500 ms）而阻塞 Android XR 連續空間游標 `MotionEvent`。
+            2. **Vulkan 表面調整大小與即時設定移至 `VkRenderer` 執行緒（`XServerSurfaceView.java`、`VulkanRenderer.java`、`vk_renderer.c`、`SessionPerformanceController.kt`）**：將 `notifySurfaceChanged`、`GPUImage` AHB 探測、啟動與即時補幀／縮放／呈現模式切換（`create_lsfg`、`vkDeviceWaitIdle`、`render_mutex`）統一收斂至 `VkRenderer` 算繪執行緒；同時補齊 `nativeSetPresentMode` 尚未建立 Swapchain 時的保護判斷，並避免 `SessionPerformanceController.stopAndRevert()` 在 UI 主執行緒呼叫 `awaitTermination`。
+            3. **強化 ANR Post-Mortem 主執行緒堆疊摘要（`LogManager.kt`）**：`REASON_ANR` 現會保留 `main` 主執行緒（最多 25 層原生 JNI／Java 堆疊）、持鎖執行緒（`held by thread`）、相關 `VkRenderer` 堆疊，以及過濾閒置雜訊後的 `Waiting Channels`。
           - **custom27.10：修復開啟 NPU 補幀時容器強制關閉與舊 Alpha 歷史重算風暴、根治 PulseAudio AAudio FastTrack 破音，並讓已切過 `Compatibility` 的舊容器仍以快速 TSO 執行 FF14 遊戲本體**：
             1. **修復 NPU 補幀序號中斷與過期 Alpha 歷史重算風暴（`vk_renderer.c`、`fg_present.c`、`vkr_lsfg.cpp`、`npu_fg.c`）**：
                - 移除 `custom27.9` 在 `gen_count == 0` 時跳過 `vkr_lsfg_npu_exchange` 的閘門，確保只要 `vkr_lsfg_process` 推進了影格計數，NPU `last_frame + 1` 序號始終連續、不會在每次掉幀後誤觸發 `TFR_RESET` 暖機與退回 GPU 風暴。

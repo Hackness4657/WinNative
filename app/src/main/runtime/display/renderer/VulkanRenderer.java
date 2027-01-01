@@ -173,6 +173,8 @@ public class VulkanRenderer
                 nativeDestroy(nativeHandle);
                 nativeHandle = 0;
             }
+            appliedFrameGenerationShaderCache = null;
+            renderConfigDirty.set(false);
         } finally {
             nativeLock.unlock();
         }
@@ -304,30 +306,9 @@ public class VulkanRenderer
                     return;
                 }
                 Texture.setRendererHandle(nativeHandle);
-                // Apply the cached present-mode request (no-op if it equals the native default FIFO).
-                if (requestedPresentMode != PRESENT_MODE_FIFO) {
-                    nativeSetPresentMode(nativeHandle, requestedPresentMode);
-                }
-                if (requestedScaleFilter != SCALE_FILTER_OFF) {
-                    nativeSetScaleFilter(nativeHandle, requestedScaleFilter);
-                }
-                if (frameGenerationShaderCache != null) {
-                    nativeSetFrameGenerationShaders(nativeHandle, frameGenerationShaderCache);
-                }
-                nativeSetFrameGenerationMode(nativeHandle, frameGenerationMultiplier,
-                        frameGenerationTargetRate, frameGenerationFlowScale);
-                nativeSetFrameGenerationContainerRes(nativeHandle, frameGenerationContainerRes);
-                nativeSetFrameGenerationRefreshRate(nativeHandle, frameGenerationRefreshRate);
-                if (frameGenerationRequested) {
-                    nativeSetFrameGenerationEnabled(nativeHandle, true);
-                }
-                nativeSetDisFrameGenerationScale(nativeHandle, disFrameGenerationScale);
-                nativeSetDisFrameGenerationTargetFps(nativeHandle, disFrameGenerationTargetFps);
-                nativeSetDisDebugFlow(nativeHandle, disFrameGenerationDebugFlow);
-                if (disFrameGenerationRequested) {
-                    nativeSetDisFrameGenerationEnabled(nativeHandle, true);
-                }
+                appliedFrameGenerationShaderCache = null;
                 destroyed.set(false);
+                renderConfigDirty.set(true);
                 xServer.windowManager.addOnWindowModificationListener(this);
                 xServer.pointer.addOnPointerMotionListener(this);
             }
@@ -345,8 +326,13 @@ public class VulkanRenderer
     }
 
     public void notifySurfaceChanged(int w, int h) {
-        if (nativeHandle == 0) return;
-        nativeSurfaceChanged(nativeHandle, w, h);
+        nativeLock.lock();
+        try {
+            if (nativeHandle == 0 || destroyed.get()) return;
+            nativeSurfaceChanged(nativeHandle, w, h);
+        } finally {
+            nativeLock.unlock();
+        }
         if (!supportProbed && xServer.isDri3Enabled()) {
             GPUImage.checkIsSupported();
             supportProbed = true;
@@ -421,7 +407,7 @@ public class VulkanRenderer
 
     @Override
     public void onSurfaceCreated() {
-        // Surface already attached in attachSurface().
+        applyPendingRenderConfig();
     }
 
     @Override
@@ -1024,37 +1010,97 @@ public class VulkanRenderer
     public static final int PRESENT_MODE_MAILBOX   = 1;
     public static final int PRESENT_MODE_IMMEDIATE = 2;
 
-    // Cached so a mode can be set before the native renderer exists (applied in attachSurface).
-    private int requestedPresentMode = PRESENT_MODE_FIFO;
+    // Cached so a mode can be set before the native renderer exists (applied on VkRenderer thread).
+    private volatile int requestedPresentMode = PRESENT_MODE_FIFO;
 
     public void setPresentMode(int mode) {
         requestedPresentMode = mode;
-        if (nativeHandle != 0) nativeSetPresentMode(nativeHandle, mode);
+        scheduleRenderConfigSync();
     }
 
-    private boolean frameGenerationRequested = false;
-    private String frameGenerationShaderCache = null;
-    private int frameGenerationMultiplier = 2;
-    private int frameGenerationTargetRate = 0;
-    private int frameGenerationFlowScale = 70;
-    private boolean frameGenerationContainerRes = true;
-    private float frameGenerationRefreshRate = 0f;
+    private volatile boolean frameGenerationRequested = false;
+    private volatile String frameGenerationShaderCache = null;
+    private volatile String appliedFrameGenerationShaderCache = null;
+    private volatile int frameGenerationMultiplier = 2;
+    private volatile int frameGenerationTargetRate = 0;
+    private volatile int frameGenerationFlowScale = 70;
+    private volatile boolean frameGenerationContainerRes = true;
+    private volatile float frameGenerationRefreshRate = 0f;
+    private final AtomicBoolean renderConfigDirty = new AtomicBoolean(false);
+
+    private void scheduleRenderConfigSync() {
+        if (nativeHandle == 0 || destroyed.get()) return;
+        if (xServerView != null && Looper.myLooper() == Looper.getMainLooper()) {
+            if (renderConfigDirty.compareAndSet(false, true)) {
+                xServerView.queueEvent(this::applyPendingRenderConfig);
+            }
+        } else {
+            renderConfigDirty.set(true);
+            applyPendingRenderConfig();
+        }
+    }
+
+    private void applyPendingRenderConfig() {
+        nativeLock.lock();
+        try {
+            if (nativeHandle == 0 || destroyed.get()) return;
+            renderConfigDirty.set(false);
+            final int presentMode = requestedPresentMode;
+            final int scaleFilter = requestedScaleFilter;
+            final String shaderCache = frameGenerationShaderCache;
+            final int fgMult = frameGenerationMultiplier;
+            final int fgTarget = frameGenerationTargetRate;
+            final int fgFlow = frameGenerationFlowScale;
+            final boolean fgContainerRes = frameGenerationContainerRes;
+            final float fgRefresh = frameGenerationRefreshRate;
+            final boolean fgEnabled = frameGenerationRequested;
+            final int disScale = disFrameGenerationScale;
+            final int disTarget = disFrameGenerationTargetFps;
+            final boolean disDebug = disFrameGenerationDebugFlow;
+            final boolean disEnabled = disFrameGenerationRequested;
+
+            nativeSetPresentMode(nativeHandle, presentMode);
+            nativeSetScaleFilter(nativeHandle, scaleFilter);
+            if (!java.util.Objects.equals(appliedFrameGenerationShaderCache, shaderCache)) {
+                nativeSetFrameGenerationShaders(nativeHandle, shaderCache);
+                appliedFrameGenerationShaderCache = shaderCache;
+            }
+            nativeSetFrameGenerationMode(nativeHandle, fgMult, fgTarget, fgFlow);
+            nativeSetFrameGenerationContainerRes(nativeHandle, fgContainerRes);
+            nativeSetFrameGenerationRefreshRate(nativeHandle, fgRefresh);
+            nativeSetDisFrameGenerationScale(nativeHandle, disScale);
+            nativeSetDisFrameGenerationTargetFps(nativeHandle, disTarget);
+            nativeSetDisDebugFlow(nativeHandle, disDebug);
+            if (fgEnabled) {
+                nativeSetDisFrameGenerationEnabled(nativeHandle, false);
+                nativeSetFrameGenerationEnabled(nativeHandle, true);
+            } else if (disEnabled) {
+                nativeSetFrameGenerationEnabled(nativeHandle, false);
+                nativeSetDisFrameGenerationEnabled(nativeHandle, true);
+            } else {
+                nativeSetFrameGenerationEnabled(nativeHandle, false);
+                nativeSetDisFrameGenerationEnabled(nativeHandle, false);
+            }
+        } finally {
+            nativeLock.unlock();
+        }
+    }
 
     public void setFrameGenerationEnabled(boolean enabled) {
         frameGenerationRequested = enabled;
-        if (nativeHandle != 0) nativeSetFrameGenerationEnabled(nativeHandle, enabled);
+        scheduleRenderConfigSync();
     }
 
     public void setFrameGenerationContainerRes(boolean enabled) {
         if (frameGenerationContainerRes == enabled) return;
         frameGenerationContainerRes = enabled;
-        if (nativeHandle != 0) nativeSetFrameGenerationContainerRes(nativeHandle, enabled);
+        scheduleRenderConfigSync();
     }
 
     public void setFrameGenerationShaders(String cachePath) {
         if (java.util.Objects.equals(frameGenerationShaderCache, cachePath)) return;
         frameGenerationShaderCache = cachePath;
-        if (nativeHandle != 0) nativeSetFrameGenerationShaders(nativeHandle, cachePath);
+        scheduleRenderConfigSync();
     }
 
     public void setFrameGenerationMode(int multiplier, int targetRate, int flowScalePercent) {
@@ -1069,10 +1115,7 @@ public class VulkanRenderer
         frameGenerationMultiplier = wantMultiplier;
         frameGenerationTargetRate = wantTargetRate;
         frameGenerationFlowScale = wantFlowScale;
-        if (nativeHandle != 0) {
-            nativeSetFrameGenerationMode(nativeHandle, frameGenerationMultiplier,
-                    frameGenerationTargetRate, frameGenerationFlowScale);
-        }
+        scheduleRenderConfigSync();
     }
 
     public void setFrameGenerationRefreshRate(float refreshRate) {
@@ -1082,34 +1125,34 @@ public class VulkanRenderer
         }
     }
 
-    private boolean disFrameGenerationRequested = false;
-    private int disFrameGenerationScale = 180;
-    private int disFrameGenerationTargetFps = 0;
+    private volatile boolean disFrameGenerationRequested = false;
+    private volatile int disFrameGenerationScale = 180;
+    private volatile int disFrameGenerationTargetFps = 0;
 
     public void setDisFrameGenerationEnabled(boolean enabled) {
         disFrameGenerationRequested = enabled;
-        if (nativeHandle != 0) nativeSetDisFrameGenerationEnabled(nativeHandle, enabled);
+        scheduleRenderConfigSync();
     }
 
     public void setDisFrameGenerationScale(int scalePercent) {
         int want = Math.max(25, Math.min(1080, scalePercent));
         if (want == disFrameGenerationScale) return;
         disFrameGenerationScale = want;
-        if (nativeHandle != 0) nativeSetDisFrameGenerationScale(nativeHandle, want);
+        scheduleRenderConfigSync();
     }
 
     public void setDisFrameGenerationTargetFps(int targetFps) {
         int want = Math.max(0, targetFps);
         if (want == disFrameGenerationTargetFps) return;
         disFrameGenerationTargetFps = want;
-        if (nativeHandle != 0) nativeSetDisFrameGenerationTargetFps(nativeHandle, want);
+        scheduleRenderConfigSync();
     }
 
-    private boolean disFrameGenerationDebugFlow = false;
+    private volatile boolean disFrameGenerationDebugFlow = false;
 
     public void setDisDebugFlow(boolean debugFlow) {
         disFrameGenerationDebugFlow = debugFlow;
-        if (nativeHandle != 0) nativeSetDisDebugFlow(nativeHandle, debugFlow);
+        scheduleRenderConfigSync();
     }
 
     public boolean isFrameGenerationRequested() {
@@ -1143,12 +1186,12 @@ public class VulkanRenderer
     public static final int SCALE_FILTER_LINEAR  = 2;
     public static final int SCALE_FILTER_BICUBIC = 3;
 
-    private int requestedScaleFilter = SCALE_FILTER_OFF;
+    private volatile int requestedScaleFilter = SCALE_FILTER_OFF;
 
     public void setScaleFilter(int mode) {
         requestedScaleFilter = mode;
         if (nativeHandle != 0) {
-            nativeSetScaleFilter(nativeHandle, mode);
+            scheduleRenderConfigSync();
             if (xServerView != null) xServerView.requestRender();
         }
     }

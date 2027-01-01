@@ -1089,8 +1089,9 @@ object LogManager {
             appendLine("Device   : ${Build.MANUFACTURER} ${Build.MODEL}")
             try {
                 info.traceInputStream?.use { stream ->
+                    val maxExcerptFrames = if (info.reason == ApplicationExitInfo.REASON_ANR) 25 else 8
                     val excerpt = extractTraceExcerpt(
-                        stream.bufferedReader().readText(), info.reason, maxFrames = 5
+                        stream.bufferedReader().readText(), info.reason, maxFrames = maxExcerptFrames
                     )
                     if (excerpt.isNotBlank()) {
                         appendLine("--- Excerpt ---")
@@ -1133,7 +1134,7 @@ object LogManager {
     // ── Unified trace extraction ──────────────────────────────────────────
     //
     // Used for both the crash log (maxFrames = 20) and the post-mortem
-    // (maxFrames = 5). Higher maxFrames → more context; lower → more concise.
+    // (maxFrames = 25 for ANR, 8 otherwise). Higher maxFrames → more context.
 
     // For avoid useless lines in the crash log.
     private val FRAMEWORK_FRAME_PREFIXES = setOf(
@@ -1144,21 +1145,110 @@ object LogManager {
     private fun isFrameworkFrame(line: String): Boolean =
         FRAMEWORK_FRAME_PREFIXES.any { line.trimStart().startsWith(it) }
 
+    private fun extractAnrThreadBlock(
+        lines: List<String>,
+        headerPredicate: (String) -> Boolean,
+        maxFrames: Int,
+    ): Pair<String, Int?>? {
+        val startIndex = lines.indexOfFirst { headerPredicate(it.trimStart()) }
+        if (startIndex < 0) return null
+
+        val out = ArrayList<String>()
+        var frameCount = 0
+        var heldByTid: Int? = null
+        val heldByRegex = Regex("""held by thread (\d+)""")
+        val nextHeaderRegex = Regex("""^".*"\s+.*prio=""")
+
+        for (i in startIndex until lines.size) {
+            val line = lines[i]
+            val t = line.trimStart()
+            if (i > startIndex && (t.isEmpty() || nextHeaderRegex.containsMatchIn(t))) break
+            if (i == startIndex) {
+                out.add(line)
+                continue
+            }
+            when {
+                t.startsWith("| sysTid=") || t.startsWith("| state=") || t.startsWith("| held mutexes=") ||
+                    t.startsWith("- waiting") || t.startsWith("- locked") ||
+                    t.startsWith("- sleeping") || t.startsWith("- parking") -> {
+                    out.add(line)
+                    if (heldByTid == null && t.startsWith("- waiting")) {
+                        heldByTid = heldByRegex.find(t)?.groupValues?.get(1)?.toIntOrNull()
+                    }
+                }
+                (t.startsWith("native: #") || t.startsWith("at ")) && frameCount < maxFrames -> {
+                    out.add(line)
+                    frameCount++
+                }
+            }
+        }
+        return if (out.isEmpty()) null else out.joinToString("\n") to heldByTid
+    }
+
     private fun extractTraceExcerpt(raw: String, reason: Int, maxFrames: Int = 6): String {
         val lines = raw.lines()
         val concise = maxFrames <= 6
 
         return when (reason) {
             ApplicationExitInfo.REASON_ANR -> {
-                val subject = lines.firstOrNull { it.startsWith("Subject:") }
+                val sections = ArrayList<String>()
+                lines.firstOrNull { it.startsWith("Subject:") }?.let { sections.add(it) }
+
                 // Waiting Channels shows which kernel call each thread is stuck in.
                 val channelHeader = lines.firstOrNull { it.contains("Waiting Channels:") }
-                val channelLines = lines
-                    .dropWhile { !it.contains("Waiting Channels:") }
-                    .drop(1)
-                    .filter { it.contains("sysTid=") }
-                    .take(maxFrames)
-                (listOfNotNull(subject, channelHeader) + channelLines).joinToString("\n")
+                if (channelHeader != null) {
+                    val idleChannels = setOf(
+                        "do_sigtimedwait", "pipe_read", "inotify_read", "binder_ioctl_write_read"
+                    )
+                    val allChannelLines = lines
+                        .dropWhile { !it.contains("Waiting Channels:") }
+                        .drop(1)
+                        .takeWhile { it.isNotBlank() && !it.startsWith("-----") }
+                        .filter { it.contains("sysTid=") }
+                    val selectedChannels = ArrayList<String>()
+                    allChannelLines.firstOrNull()?.let { selectedChannels.add(it) }
+                    allChannelLines.drop(1)
+                        .filter { line -> idleChannels.none { noise -> line.contains(noise) } }
+                        .take(8)
+                        .forEach { selectedChannels.add(it) }
+                    sections.add(channelHeader)
+                    sections.addAll(selectedChannels)
+                }
+
+                val mainBlock = extractAnrThreadBlock(
+                    lines,
+                    headerPredicate = { it.startsWith("\"main\" ") },
+                    maxFrames = maxFrames,
+                )
+                if (mainBlock != null) {
+                    val (mainText, heldByTid) = mainBlock
+                    sections.add(mainText)
+                    val holderFrames = minOf(maxFrames, 15)
+                    var extractedHolderText: String? = null
+                    if (heldByTid != null) {
+                        val tidRegex = Regex("""\btid=$heldByTid\b""")
+                        val holderBlock = extractAnrThreadBlock(
+                            lines,
+                            headerPredicate = { tidRegex.containsMatchIn(it) },
+                            maxFrames = holderFrames,
+                        )
+                        if (holderBlock != null && holderBlock.first != mainText) {
+                            extractedHolderText = holderBlock.first
+                            sections.add(holderBlock.first)
+                        }
+                    }
+                    if (mainText.contains("VulkanRenderer") || mainText.contains("XServerSurfaceView")) {
+                        val vkBlock = extractAnrThreadBlock(
+                            lines,
+                            headerPredicate = { it.startsWith("\"VkRenderer\" ") },
+                            maxFrames = holderFrames,
+                        )
+                        if (vkBlock != null && vkBlock.first != mainText && vkBlock.first != extractedHolderText) {
+                            sections.add(vkBlock.first)
+                        }
+                    }
+                }
+                sections.filter { it.isNotBlank() }.joinToString("\n")
             }
 
             ApplicationExitInfo.REASON_CRASH -> {

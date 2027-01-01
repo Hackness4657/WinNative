@@ -418,8 +418,10 @@ class SessionPerformanceController(private val activity: Activity) {
             }
             nopExecutor.shutdown()
             govExecutor.shutdown()
-            nopExecutor.awaitTermination(400L, TimeUnit.MILLISECONDS)
-            govExecutor.awaitTermination(400L, TimeUnit.MILLISECONDS)
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                nopExecutor.awaitTermination(400L, TimeUnit.MILLISECONDS)
+                govExecutor.awaitTermination(400L, TimeUnit.MILLISECONDS)
+            }
         } catch (_: Throwable) {
             nopExecutor.shutdownNow()
             govExecutor.shutdownNow()

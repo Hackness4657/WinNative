@@ -34,6 +34,7 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
     private volatile boolean transientRenderRequested;
     private volatile boolean paused;
     private volatile boolean surfaceReady;
+    private boolean surfaceSizeDirty;
     private volatile long transientRenderUntilNs;
     private long nextContinuousFrameNs;
     private int renderMode = RENDERMODE_WHEN_DIRTY;
@@ -130,6 +131,7 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
         joinRetiringRenderThread();
         synchronized (renderLock) {
             surfaceReady = false;
+            surfaceSizeDirty = false;
             width = 0;
             height = 0;
 //            LogManager.log(TAG, "surfaceCreated: inside [synchronized (renderLock)]");
@@ -155,6 +157,7 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
         if (w <= 0 || h <= 0) {
             synchronized (renderLock) {
                 surfaceReady = false;
+                surfaceSizeDirty = false;
                 width = 0;
                 height = 0;
                 renderLock.notifyAll();
@@ -163,11 +166,10 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
             return;
         }
 
-        renderer.notifySurfaceChanged(w, h);
         synchronized (renderLock) {
             width = w;
             height = h;
-            eventQueue.add(() -> renderer.onSurfaceChanged(w, h));
+            surfaceSizeDirty = true;
             surfaceReady = true;
             renderRequested = true;
             renderLock.notifyAll();
@@ -180,6 +182,7 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
     public void surfaceDestroyed(SurfaceHolder holder) {
         synchronized (renderLock) {
             surfaceReady = false;
+            surfaceSizeDirty = false;
             width = 0;
             height = 0;
             renderLock.notifyAll();
@@ -211,15 +214,28 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
 
     private void renderLoop() {
         renderer.onSurfaceCreated();
-        if (width > 0 && height > 0) renderer.onSurfaceChanged(width, height);
 
         while (true) {
+            boolean doResize = false;
+            int resizeW = 0;
+            int resizeH = 0;
             Runnable event = null;
             boolean draw = false;
             int reason = 0;
             synchronized (renderLock) {
                 while (true) {
                     if (!running) break;
+                    if (surfaceSizeDirty && surfaceReady && width > 0 && height > 0) {
+                        resizeW = width;
+                        resizeH = height;
+                        surfaceSizeDirty = false;
+                        doResize = true;
+                        break;
+                    }
+                    if (!eventQueue.isEmpty()) {
+                        event = eventQueue.poll();
+                        break;
+                    }
                     if (paused || !surfaceReady) {
                         nextContinuousFrameNs = 0;
                         try { renderLock.wait(50); } catch (InterruptedException ignore) {}
@@ -228,11 +244,6 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
 
                     long now = System.nanoTime();
                     boolean transientActive = transientRenderUntilNs > now;
-
-                    if (!eventQueue.isEmpty()) {
-                        event = eventQueue.poll();
-                        break;
-                    }
 
                     if (renderRequested) {
                         draw = true;
@@ -276,7 +287,14 @@ public class XServerSurfaceView extends SurfaceView implements SurfaceHolder.Cal
             }
             if (draw) countDrawReason(reason);
             if (!running) break;
-            if (event != null) {
+            if (doResize) {
+                try {
+                    renderer.notifySurfaceChanged(resizeW, resizeH);
+                    renderer.onSurfaceChanged(resizeW, resizeH);
+                } catch (Throwable t) {
+                    Log.e(TAG, "Surface resize failed on VkRenderer", t);
+                }
+            } else if (event != null) {
                 try { event.run(); } catch (Throwable ignore) {}
             } else if (draw) {
                 try { renderer.onDrawFrame(); } catch (Throwable ignore) {}

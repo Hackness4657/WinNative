@@ -4134,7 +4134,7 @@ JNIEXPORT void JNICALL JNI_FN(nativeSetPresentMode)(JNIEnv* env, jclass clazz, j
     }
     if (r->target_present_mode == vk_mode) return;
 
-    if (!r->surface) {
+    if (!r->surface || !r->swapchain) {
         pthread_mutex_lock(&r->render_mutex);
         r->target_present_mode = vk_mode;
         pthread_mutex_unlock(&r->render_mutex);

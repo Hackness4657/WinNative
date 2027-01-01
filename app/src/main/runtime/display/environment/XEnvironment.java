@@ -140,12 +140,12 @@ public class XEnvironment implements Iterable<EnvironmentComponent> {
   public void onPause() {
     ALSAClient.setOutputSuspended(true);
     PulseAudioComponent pulseAudio = getComponent(PulseAudioComponent.class);
-    if (pulseAudio != null) pulseAudio.suspend();
+    if (pulseAudio != null) pulseAudio.suspendAsync();
   }
 
   public void onResume() {
     PulseAudioComponent pulseAudio = getComponent(PulseAudioComponent.class);
-    if (pulseAudio != null) pulseAudio.resume();
+    if (pulseAudio != null) pulseAudio.resumeAsync();
     ALSAClient.setOutputSuspended(false);
   }
 }

@@ -173,8 +173,24 @@ public class PulseAudioComponent extends EnvironmentComponent {
     }
   }
 
+  private static final java.util.concurrent.ExecutorService CONTROL_EXECUTOR =
+      java.util.concurrent.Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "PulseAudioControl");
+            t.setDaemon(true);
+            return t;
+          });
+  private final Object stateLock = new Object();
+  private Boolean pendingSuspend = null;
+  private boolean controlScheduled = false;
+  private volatile boolean stopped = false;
+
   @Override
   public void start() {
+    synchronized (stateLock) {
+      stopped = false;
+      pendingSuspend = null;
+    }
     synchronized (lock) {
       if (!isServerRunning()) {
         killAllPulseAudioProcesses();
@@ -186,9 +202,59 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
   @Override
   public void stop() {
+    synchronized (stateLock) {
+      stopped = true;
+      pendingSuspend = null;
+    }
     synchronized (lock) {
       isPaused = false;
       killAllPulseAudioProcesses();
+    }
+  }
+
+  public void suspendAsync() {
+    scheduleControl(true);
+  }
+
+  public void resumeAsync() {
+    scheduleControl(false);
+  }
+
+  private void scheduleControl(boolean wantSuspend) {
+    boolean shouldSubmit = false;
+    synchronized (stateLock) {
+      if (stopped) return;
+      pendingSuspend = Boolean.valueOf(wantSuspend);
+      if (!controlScheduled) {
+        controlScheduled = true;
+        shouldSubmit = true;
+      }
+    }
+    if (shouldSubmit) {
+      CONTROL_EXECUTOR.execute(this::drainPendingControl);
+    }
+  }
+
+  private void drainPendingControl() {
+    while (true) {
+      final Boolean want;
+      synchronized (stateLock) {
+        if (stopped || pendingSuspend == null) {
+          controlScheduled = false;
+          return;
+        }
+        want = pendingSuspend;
+        pendingSuspend = null;
+      }
+      try {
+        if (want.booleanValue()) {
+          if (!stopped) suspend();
+        } else {
+          if (!stopped) resume();
+        }
+      } catch (Throwable t) {
+        Log.w(TAG, "Async PulseAudio control failed", t);
+      }
     }
   }
 
