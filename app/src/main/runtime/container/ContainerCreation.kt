@@ -159,7 +159,7 @@ object ContainerCreation {
     ): JSONObject {
         val defaults = resolveLaunchReadyDefaults(context, contentsManager, wineVersion)
 
-        val preferredDriver = SetupWizardActivity.getLastInstalledDriverId(context)
+        val preferredDriver = resolveDefaultGraphicsDriverVersion(context)
         val wineSupportsUnixLibs =
             ContentsManager.wineHasUnixLibLoader(
                 ContentsManager.findInstalledDirByEntryName(context, wineVersion),
@@ -372,11 +372,13 @@ object ContainerCreation {
         container: Container,
     ) {
         val defaults = resolveLaunchReadyDefaults(context, contentsManager, container.wineVersion)
-        val preferredDriver = SetupWizardActivity.getLastInstalledDriverId(context)
+        val preferredDriver = resolveDefaultGraphicsDriverVersion(context)
         val wineSupportsUnixLibs =
             ContentsManager.wineHasUnixLibLoader(
                 ContentsManager.findInstalledDirByEntryName(context, container.wineVersion),
             )
+        val wineInfo = WineInfo.fromIdentifier(context, contentsManager, container.wineVersion)
+        val isCmodArm64Ec = wineInfo.isArm64EC && !wineSupportsUnixLibs
 
         container.setGraphicsDriver(Container.DEFAULT_GRAPHICS_DRIVER)
         container.setUseUnixLibs(wineSupportsUnixLibs)
@@ -399,8 +401,23 @@ object ContainerCreation {
         container.setBox64Version(defaults.box64Version)
         container.setFEXCoreVersion(defaults.fexcoreVersion)
         container.setBox64Preset(Box64Preset.PERFORMANCE)
-        container.setFEXCorePreset(FEXCorePreset.PERFORMANCE_TSO)
+        container.setFEXCorePreset(if (isCmodArm64Ec) FEXCorePreset.CMOD else FEXCorePreset.PERFORMANCE_TSO)
         container.saveData()
+    }
+
+    private fun resolveDefaultGraphicsDriverVersion(context: Context): String {
+        val lastInstalled = SetupWizardActivity.getLastInstalledDriverId(context)
+        if (lastInstalled.isNotBlank()) return lastInstalled
+        val bundledTurnip = "turnip27.0.0-banners-aio"
+        return try {
+            if (com.winlator.cmod.runtime.system.GPUInformation.isDriverSupported(bundledTurnip, context)) {
+                bundledTurnip
+            } else {
+                "System"
+            }
+        } catch (_: Throwable) {
+            "System"
+        }
     }
 
     private fun sanitizeDisplayName(value: String): String =
@@ -433,6 +450,7 @@ object ContainerCreation {
                 contentsManager,
                 ContentProfile.ContentType.CONTENT_TYPE_FEXCORE,
                 if (isArm64Ec) "2507" else "",
+                includePattern = if (isArm64Ec && wineSupportsUnixLibs) Regex("unix", RegexOption.IGNORE_CASE) else null,
                 excludePattern = if (!wineSupportsUnixLibs) Regex("unix", RegexOption.IGNORE_CASE) else null,
             ),
             dxWrapperConfig = buildDefaultDxWrapperConfig(contentsManager, isArm64Ec),
@@ -500,13 +518,18 @@ object ContainerCreation {
             manager.getProfiles(type)
                 .orEmpty()
                 .filter { it.isInstalled }
+        val allowedProfiles =
+            installedProfiles.filter { profile ->
+                excludePattern == null || !excludePattern.containsMatchIn(profile.verName)
+            }
         val matchingProfiles =
-            installedProfiles
-                .filter { profile ->
-                    val versionName = profile.verName
-                    (includePattern == null || includePattern.containsMatchIn(versionName)) &&
-                        (excludePattern == null || !excludePattern.containsMatchIn(versionName))
-                }.ifEmpty { installedProfiles }
+            if (includePattern != null) {
+                allowedProfiles
+                    .filter { includePattern.containsMatchIn(it.verName) }
+                    .ifEmpty { allowedProfiles }
+            } else {
+                allowedProfiles
+            }
 
         val newestInstalled =
             matchingProfiles.maxWithOrNull(

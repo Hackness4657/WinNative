@@ -188,17 +188,51 @@ public class AdrenotoolsManager {
         boolean hasExtracted;
 
         File dst = new File(adrenotoolsContentDir, adrenotoolsDriverId);
-        if (dst.exists())
+        if (new File(dst, "meta.json").isFile())
             return true;
 
+        if (dst.exists()) FileUtils.delete(dst);
         dst.mkdirs();
         Log.d("AdrenotoolsManager", "Extracting " + src + " to " + dst.getAbsolutePath());
         hasExtracted = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, mContext, src, dst);
 
-        if (!hasExtracted)
-            dst.delete();
+        if (!hasExtracted || !new File(dst, "meta.json").isFile()) {
+            FileUtils.delete(dst);
+            return false;
+        }
 
-        return hasExtracted;
+        return true;
+    }
+
+    public ArrayList<String> enumerateBundledDrivers() {
+        ArrayList<String> bundled = new ArrayList<>();
+        String[] entries =
+                mContext.getResources()
+                        .getStringArray(com.winlator.cmod.R.array.wrapper_graphics_driver_version_entries);
+        // Prefer newer bundled drivers (listed later in arrays.xml) first.
+        for (int i = entries.length - 1; i >= 0; i--) {
+            String driver = entries[i];
+            if (driver == null || driver.isEmpty() || "System".equalsIgnoreCase(driver)) continue;
+            if (new File(new File(adrenotoolsContentDir, driver), "meta.json").isFile()) {
+                bundled.add(driver);
+            }
+        }
+        return bundled;
+    }
+
+    public static boolean hasPendingBundledDrivers(Context context) {
+        if (context == null) return false;
+        AdrenotoolsManager mgr = new AdrenotoolsManager(context);
+        String[] entries =
+                context.getResources()
+                        .getStringArray(com.winlator.cmod.R.array.wrapper_graphics_driver_version_entries);
+        for (String driver : entries) {
+            if (driver == null || driver.isEmpty() || "System".equalsIgnoreCase(driver)) continue;
+            if (!mgr.isFromResources(driver)) continue;
+            File metaFile = new File(new File(mgr.adrenotoolsContentDir, driver), "meta.json");
+            if (!metaFile.isFile()) return true;
+        }
+        return false;
     }
     
     public String installDriver(Uri driverUri) {

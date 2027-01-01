@@ -8577,6 +8577,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
 
         boolean wineSupportsUnixLibs =
                 ContentsManager.wineHasUnixLibLoader(new File(imageFs.getWinePath()));
+        boolean unixLibsPref = container.isUseUnixLibs();
+        if (shortcut != null) {
+            unixLibsPref = "1".equals(getShortcutSetting("useUnixLibs", unixLibsPref ? "1" : "0"));
+        }
         if (usesFexcore && !wineSupportsUnixLibs
                 && (fexcoreVersion == null || fexcoreVersion.isEmpty()
                         || contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion))) {
@@ -8585,6 +8589,17 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             fexcoreVersion = "2507";
             container.setFEXCoreVersion("2507");
             container.putExtra("fexcoreVersion", "");
+        } else if (usesFexcore && wineSupportsUnixLibs && unixLibsPref
+                && (fexcoreVersion == null || fexcoreVersion.isEmpty()
+                        || !contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion))) {
+            String unixFex = contentsManager.findInstalledUnixFexcoreVersion();
+            if (!unixFex.isEmpty()) {
+                Log.i("ContainerLaunch", "Unixlib-capable ARM64EC runtime with non-unix FEXCore '"
+                        + fexcoreVersion + "'; selecting installed unixlib FEXCore " + unixFex);
+                fexcoreVersion = unixFex;
+                container.setFEXCoreVersion(unixFex);
+                container.putExtra("fexcoreVersion", "");
+            }
         }
 
         boolean changed = false;
@@ -8901,13 +8916,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             );
         }
 
-        boolean isCmodArm64EcAudio =
-                wineInfo != null
-                        && wineInfo.isArm64EC()
-                        && !ContentsManager.wineHasUnixLibLoader(new File(imageFs.getWinePath()));
+        boolean isArm64EcAudio = wineInfo != null && wineInfo.isArm64EC();
 
         if (audioDriver.equals("alsa")) {
-            if (isCmodArm64EcAudio
+            if (isArm64EcAudio
                     && !envVars.has("ALSA_LATENCY_MS")
                     && !envVars.has("ANDROID_ALSA_LATENCY_MS")
                     && !envVars.has("WINNATIVE_ALSA_LATENCY_MS")) {
@@ -8922,7 +8934,7 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     )
             );
         } else if (audioDriver.equals("pulseaudio")) {
-            if (isCmodArm64EcAudio
+            if (isArm64EcAudio
                     && !envVars.has("PULSE_LATENCY_MSEC")
                     && !envVars.has("WINNATIVE_PULSE_LATENCY_MS")) {
                 envVars.put("PULSE_LATENCY_MSEC", 100);
@@ -9960,6 +9972,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         candidates.add(GraphicsDriverConfigUtils
                 .parseGraphicsDriverConfig(container.getGraphicsDriverConfig()).get("version"));
         candidates.addAll(installed);
+        for (String bundledId : atm.enumerateBundledDrivers()) {
+            if (atm.isTurnipDriver(bundledId) && GPUInformation.isDriverSupported(bundledId, this)) {
+                candidates.add(bundledId);
+            }
+        }
         for (String driverId : candidates) {
             if (!atm.isTurnipDriver(driverId)) continue;
             String libraryName = atm.getLibraryName(driverId);
@@ -11204,14 +11221,20 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         int gpuVendorId = GPUInformation.getVendorID(null, null);
         // BCn compute shaders are unsupported on Adreno and crash on Xclipse with this wrapper
         boolean excludeBcnCompute = gpuVendorId == 20803 || (wantGamenative && gpuVendorId == 0x144D);
+        String selectedDriverVersion = graphicsDriverConfig.get("version");
+        boolean usingTurnip = new AdrenotoolsManager(this).isTurnipDriver(selectedDriverVersion);
 
         switch (bcnEmulation) {
             case "auto" -> {
-                if ("compute".equals(bcnEmulationType) && !excludeBcnCompute) {
-                    envVars.put("ENABLE_BCN_COMPUTE", "1");
-                    envVars.put("BCN_COMPUTE_AUTO", "1");
+                if (usingTurnip) {
+                    envVars.put("WRAPPER_EMULATE_BCN", "0");
+                } else {
+                    if ("compute".equals(bcnEmulationType) && !excludeBcnCompute) {
+                        envVars.put("ENABLE_BCN_COMPUTE", "1");
+                        envVars.put("BCN_COMPUTE_AUTO", "1");
+                    }
+                    envVars.put("WRAPPER_EMULATE_BCN", "3");
                 }
-                envVars.put("WRAPPER_EMULATE_BCN", "3");
             }
             case "full" -> {
                 if ("compute".equals(bcnEmulationType) && !excludeBcnCompute) {

@@ -825,6 +825,27 @@ public class ContentsManager {
             findInstalledDir(context, ContentProfile.ContentType.CONTENT_TYPE_FEXCORE, fexcoreVersion));
   }
 
+  public String findInstalledUnixFexcoreVersion() {
+    List<ContentProfile> profiles = getProfiles(ContentProfile.ContentType.CONTENT_TYPE_FEXCORE);
+    if (profiles == null) return "";
+    String best = "";
+    int bestCode = Integer.MIN_VALUE;
+    for (ContentProfile profile : profiles) {
+      if (profile == null || !profile.isInstalled) continue;
+      String entryName = getEntryName(profile);
+      int firstDash = entryName.indexOf('-');
+      String ver = firstDash >= 0 ? entryName.substring(firstDash + 1) : entryName;
+      if (!fexcoreVersionHasUnixLibs(ver)) continue;
+      if (best.isEmpty()
+          || profile.verCode > bestCode
+          || (profile.verCode == bestCode && ver.compareToIgnoreCase(best) > 0)) {
+        best = ver;
+        bestCode = profile.verCode;
+      }
+    }
+    return best;
+  }
+
   /** True if the package contains at least one aarch64 ELF shared object (a Wine unixlib). */
   public static boolean shipsUnixLibs(File installDir) {
     return detectCached(

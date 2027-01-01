@@ -208,11 +208,13 @@ public abstract class ImageFsInstaller {
 
     for (String driver : adrenotoolsAssetDrivers)
       adrenotoolsManager.extractDriverFromResources(driver);
+    com.winlator.cmod.runtime.system.GraphicsDriverCatalog.invalidate();
   }
 
   public static void installBundledProfilesIfNeeded(
       final android.app.Activity activity, final Runnable onDone) {
-    if (!ContentsManager.hasPendingBundledContentProfiles(activity)) {
+    if (!ContentsManager.hasPendingBundledContentProfiles(activity)
+        && !AdrenotoolsManager.hasPendingBundledDrivers(activity)) {
       if (onDone != null) onDone.run();
       return;
     }

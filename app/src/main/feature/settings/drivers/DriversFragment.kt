@@ -280,15 +280,20 @@ class DriversFragment : Fragment() {
     private fun defaultRepoList(): List<DriverRepo> =
         listOf(
             DriverRepo(
-                name = "WinNative Drivers",
-                repoUrl = "https://github.com/WinNative-Emu/Drivers/releases",
-                apiUrl = "https://api.github.com/repos/WinNative-Emu/Drivers/releases",
+                name = BANNERS_TURNIP_REPO_NAME,
+                repoUrl = BANNERS_TURNIP_REPO_URL,
+                apiUrl = BANNERS_TURNIP_API_URL,
             ),
         ) +
             if (platform == Platform.LINUX) {
                 emptyList()
             } else {
                 listOf(
+                    DriverRepo(
+                        name = K11MCH1_DRIVERS_REPO_NAME,
+                        repoUrl = K11MCH1_DRIVERS_REPO_URL,
+                        apiUrl = K11MCH1_DRIVERS_API_URL,
+                    ),
                     DriverRepo(
                         name = WINNATIVE_COMPONENTS_REPO_NAME,
                         repoUrl = WINNATIVE_COMPONENTS_REPO_URL,
@@ -302,6 +307,7 @@ class DriversFragment : Fragment() {
     private fun loadRepos() {
         val jsonStr = preferences.getString(repoPreferenceKey(), null)
         val newSources = mutableListOf<DriverRepo>()
+        var migrated = false
 
         if (jsonStr == null) {
             newSources.addAll(defaultRepoList())
@@ -310,11 +316,25 @@ class DriversFragment : Fragment() {
                 val array = JSONArray(jsonStr)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
+                    val apiUrl = obj.optString("apiUrl", "")
+                    if (apiUrl.equals(LEGACY_DEAD_WINNATIVE_DRIVERS_API_URL, ignoreCase = true)) {
+                        migrated = true
+                        if (newSources.none { it.apiUrl.equals(BANNERS_TURNIP_API_URL, ignoreCase = true) }) {
+                            newSources.add(
+                                DriverRepo(
+                                    name = BANNERS_TURNIP_REPO_NAME,
+                                    repoUrl = BANNERS_TURNIP_REPO_URL,
+                                    apiUrl = BANNERS_TURNIP_API_URL,
+                                ),
+                            )
+                        }
+                        continue
+                    }
                     newSources.add(
                         DriverRepo(
                             name = obj.optString("name", "Unknown Repo"),
                             repoUrl = obj.optString("repoUrl", ""),
-                            apiUrl = obj.optString("apiUrl", ""),
+                            apiUrl = apiUrl,
                         ),
                     )
                 }
@@ -323,6 +343,9 @@ class DriversFragment : Fragment() {
             }
         }
         sources = newSources
+        if (migrated) {
+            saveRepos()
+        }
     }
 
     private fun restoreDefaultRepos() {
@@ -712,6 +735,18 @@ class DriversFragment : Fragment() {
     }
 
     companion object {
+        private const val LEGACY_DEAD_WINNATIVE_DRIVERS_API_URL =
+            "https://api.github.com/repos/WinNative-Emu/Drivers/releases"
+        private const val BANNERS_TURNIP_REPO_NAME = "Banners-Turnip (A8xx / A831 / AIO)"
+        private const val BANNERS_TURNIP_REPO_URL =
+            "https://github.com/The412Banner/Banners-Turnip/releases"
+        private const val BANNERS_TURNIP_API_URL =
+            "https://api.github.com/repos/The412Banner/Banners-Turnip/releases"
+        private const val K11MCH1_DRIVERS_REPO_NAME = "K11MCH1 AdrenoToolsDrivers"
+        private const val K11MCH1_DRIVERS_REPO_URL =
+            "https://github.com/K11MCH1/AdrenoToolsDrivers/releases"
+        private const val K11MCH1_DRIVERS_API_URL =
+            "https://api.github.com/repos/K11MCH1/AdrenoToolsDrivers/releases"
         private const val WINNATIVE_COMPONENTS_REPO_NAME = "WinNative Components"
         private const val WINNATIVE_COMPONENTS_REPO_URL = "https://github.com/nicholasx417/WinNative-Components/releases"
         private const val WINNATIVE_COMPONENTS_API_URL = "https://api.github.com/repos/nicholasx417/WinNative-Components/releases"

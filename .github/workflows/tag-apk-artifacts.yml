@@ -73,6 +73,39 @@ jobs:
             "https://github.com/K11MCH1/Winlator101/releases/download/wine_col/proton-10-arm64ec.wcp"
           echo "b0a0f302b479bffb6a1a24cdc55cbc41e5e610bdfd94702ca3615b5f59c9f64e  app/src/main/assets/bundled_wcp/proton-10-arm64ec.wcp" | sha256sum -c
 
+      - name: Fetch bundled WinNative Proton 11.0-3 ARM64EC & UnixLib FEXCore WCPs
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/bundled_wcp
+          curl -fL --retry 3 -o app/src/main/assets/bundled_wcp/winnative-proton-11.0-3-arm64ec.wcp \
+            "https://github.com/Hackness4657/proton-wine/releases/download/winnative-proton-11.0-3-v1/winnative-proton-11.0-3-arm64ec.wcp"
+          echo "da04c087ef8664aa906fd0d31b5eea3bf1c193ff40b4eeb6c8ef7ddfbc1d8010  app/src/main/assets/bundled_wcp/winnative-proton-11.0-3-arm64ec.wcp" | sha256sum -c
+          curl -fL --retry 3 -o app/src/main/assets/bundled_wcp/FEXCore-2608-unix.wcp \
+            "https://github.com/nicholasx417/WinNative-Components/releases/download/Stable-fex-unix/FEXCore-2608-unix.wcp"
+          echo "6b0a8344baab2f322743f921c8135f79418b12545bc9f7e19923286a8f554994  app/src/main/assets/bundled_wcp/FEXCore-2608-unix.wcp" | sha256sum -c
+
+      - name: Fetch and package bundled Adreno 830 / 831 Turnip drivers (X11)
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/assets/graphics_driver /tmp/turnip-aio /tmp/turnip-a8xx
+          curl -fL --retry 3 -o /tmp/turnip-aio.zip \
+            "https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20270101-r2/Turnip-v27.0.0-20270101-r2-Banners-AIO.zip"
+          echo "33dad82d5dd9732a29e67ee306ca0f97f3b9b7f9030f823b447ce25224abf97e  /tmp/turnip-aio.zip" | sha256sum -c
+          unzip -o -q /tmp/turnip-aio.zip -d /tmp/turnip-aio
+          test -f /tmp/turnip-aio/meta.json && test -f /tmp/turnip-aio/libvulkan_freedreno.so
+          tar -I 'zstd -19' -cf app/src/main/assets/graphics_driver/adrenotools-turnip27.0.0-banners-aio.tzst \
+            -C /tmp/turnip-aio meta.json libvulkan_freedreno.so
+
+          curl -fL --retry 3 -o /tmp/turnip-a8xx.zip \
+            "https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20270101-r2/Turnip-v27.0.0-20270101-r2-A8xx.zip"
+          echo "ea79cead8ddaeb6f7196e3807d1eaded45c872282929e30629b0bf49658951a8  /tmp/turnip-a8xx.zip" | sha256sum -c
+          unzip -o -q /tmp/turnip-a8xx.zip -d /tmp/turnip-a8xx
+          test -f /tmp/turnip-a8xx/meta.json && test -f /tmp/turnip-a8xx/libvulkan_freedreno.so
+          tar -I 'zstd -19' -cf app/src/main/assets/graphics_driver/adrenotools-turnip27.0.0-a8xx.tzst \
+            -C /tmp/turnip-a8xx meta.json libvulkan_freedreno.so
+
+          ls -lh app/src/main/assets/graphics_driver/adrenotools-turnip27.0.0-*.tzst
+
       - name: Cache NDK build outputs
         uses: actions/cache@v5
         with:
@@ -117,7 +150,7 @@ jobs:
           cache-cleanup: 'on-success'
 
       - name: Decode keystore and build debug APK
-        timeout-minutes: 15
+        timeout-minutes: 20
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -212,6 +245,17 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.12：內建自編 `WinNative Proton 11.0-3 ARM64EC`（FF14 強化版）與 Cmod `Proton-10-arm64ec-0` 雙版並存 ＋ 內建支援 XREAL Aura（Adreno 831）與 Z Fold 7（Adreno 830）的 X11／Wayland Turnip v27.0.0 驅動**：
+            1. **自編 WinNative 專用版 `Proton-11.0-3-WinNative-arm64ec-1`（由 `Hackness4657/proton-wine` 原始碼編譯）**：
+               - 基於 Valve `Proton 11.0-3`（內含 ARM64EC `msedgewebview2.exe --no-sandbox` 修復，根治 FF14 啟動器問題）與 Bionic `v21`（X11／Wayland、DirectAudio、FEX unixlib 載入器、16 KB DLL 對齊）。
+               - 精準移植 `GE-Proton 11-16` 的 3 項 FF14 修正：`wininet` `Max-Age` Cookie 持久化（啟動器自動記住 Square Enix ID）、`wbemprox` `Win32_PnPEntity` 過濾已移除裝置（手把偵測修正）、`winebus` 忽略類比鍵盤虛擬搖桿（避免搶走 XInput Slot 0）。
+               - 內建 Wayland 版 Turnip 同步升級為支援 Adreno 831／830 的 `Turnip v27.0.0-20270101-r2 Banners-AIO-Wayland`。
+            2. **雙 Proton 與雙 FEXCore 並存自動配對（免下載開箱即用）**：
+               - APK 同時預載 `Proton-11.0-3-WinNative-arm64ec-1` + `FEXCore-2608-unix` 與 Winlator Cmod 13.1.1 `Proton-10-arm64ec-0` + 純 DLL `FEXCore 2507`（零 Ludashi 元件）。
+               - 新建容器與啟動流程自動依 Proton 是否支援 unixlib 切換對應 FEXCore、預設集（`PERFORMANCE_TSO` / `CMOD`）與環境變數；所有 ARM64EC 容器均預設套用無破音 `100 ms` 音訊延遲與輕量 `winhandler.exe` AppConfig，且 Proton 選單依版本由新到舊固定排序。
+            3. **內建支援 Adreno 831（XREAL Aura，chip ID `0x44050100`）與 Adreno 830（Z Fold 7）的 X11 Turnip 驅動＋驅動優化**：
+               - APK 內建 `turnip27.0.0-banners-aio`（推薦全系列通用，含 Mesa MR 47305 A830/A831 hang 修正與 Gen 8 閘門）與 `turnip27.0.0-a8xx`（A8xx 專用），升級安裝自動解包並自動清除驅動支援快取。
+               - 支援裝置新建容器預設選用 `turnip27.0.0-banners-aio`；Wayland 合成器可自動辨識內建 Turnip 免另下載；Turnip 在 `bcnEmulation=auto` 時自動關閉多餘的 Wrapper BCn 軟體模擬（`WRAPPER_EMULATE_BCN=0`）；並將「設定 → 驅動程式」失效的 404 來源自動遷移至 `The412Banner/Banners-Turnip` 與 `K11MCH1/AdrenoToolsDrivers`。
           - **custom27.11：修復 XREAL Aura（Android XR）主執行緒鎖等待導致的 MotionEvent ANR，並強化 ANR Post-Mortem 主執行緒堆疊紀錄**：
             1. **PulseAudio 暫停／恢復移出 UI 主執行緒（`PulseAudioComponent.java`、`XEnvironment.java`）**：新增單一背景執行緒 `PulseAudioControl` 合併處理 `suspendAsync()`／`resumeAsync()`，避免 `onResume()`／`onPause()`／音訊焦點切換在主執行緒上等待 `synchronized (lock)` 與 `pactl` 子行程（1500 ms）而阻塞 Android XR 連續空間游標 `MotionEvent`。
             2. **Vulkan 表面調整大小與即時設定移至 `VkRenderer` 執行緒（`XServerSurfaceView.java`、`VulkanRenderer.java`、`vk_renderer.c`、`SessionPerformanceController.kt`）**：將 `notifySurfaceChanged`、`GPUImage` AHB 探測、啟動與即時補幀／縮放／呈現模式切換（`create_lsfg`、`vkDeviceWaitIdle`、`render_mutex`）統一收斂至 `VkRenderer` 算繪執行緒；同時補齊 `nativeSetPresentMode` 尚未建立 Swapchain 時的保護判斷，並避免 `SessionPerformanceController.stopAndRevert()` 在 UI 主執行緒呼叫 `awaitTermination`。

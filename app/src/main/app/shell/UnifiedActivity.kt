@@ -1099,7 +1099,9 @@ class UnifiedActivity :
 
         if (maybeForwardFrontendLaunch()) return
 
-        if (com.winlator.cmod.runtime.content.ContentsManager.hasPendingBundledContentProfiles(this)) {
+        if (com.winlator.cmod.runtime.content.ContentsManager.hasPendingBundledContentProfiles(this)
+            || com.winlator.cmod.runtime.content.AdrenotoolsManager.hasPendingBundledDrivers(this)
+        ) {
             com.winlator.cmod.runtime.display.environment.ImageFsInstaller.installBundledProfilesIfNeeded(this) {
                 libraryRefreshSignal++
             }

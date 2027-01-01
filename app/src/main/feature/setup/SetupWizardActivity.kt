@@ -923,7 +923,10 @@ class SetupWizardActivity : FixedFontScaleFragmentActivity() {
         }
         refreshWizardState()
         loadAdvancedProfiles()
-        if (ImageFs.find(this).isUpToDate && ContentsManager.hasPendingBundledContentProfiles(this)) {
+        if (ImageFs.find(this).isUpToDate
+            && (ContentsManager.hasPendingBundledContentProfiles(this)
+                || com.winlator.cmod.runtime.content.AdrenotoolsManager.hasPendingBundledDrivers(this))
+        ) {
             ImageFsInstaller.installBundledProfilesIfNeeded(this) {
                 refreshAdvancedInstalledSet()
                 refreshWizardState()

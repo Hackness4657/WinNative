@@ -580,6 +580,21 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
     File wineRootDir = new File(environment.getImageFs().getWinePath());
     boolean wineSupportsUnixLibs = ContentsManager.wineHasUnixLibLoader(wineRootDir);
+    if (usesFexcore
+        && unixLibsPref
+        && wineSupportsUnixLibs
+        && !contentsManager.fexcoreVersionHasUnixLibs(fexcoreVersion)) {
+      String unixFex = contentsManager.findInstalledUnixFexcoreVersion();
+      if (!unixFex.isEmpty()) {
+        Log.i(
+            TAG,
+            "Unixlib-capable ARM64EC runtime with non-unix FEXCore '"
+                + fexcoreVersion
+                + "'; switching to installed unixlib FEXCore "
+                + unixFex);
+        fexcoreVersion = unixFex;
+      }
+    }
     fexUnixLibsActive =
         usesFexcore
             && unixLibsPref
@@ -1160,7 +1175,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         wineInfo != null
             && wineInfo.isArm64EC()
             && !ContentsManager.wineHasUnixLibLoader(new File(imageFs.getWinePath()));
-    if (isCmodArm64Ec) {
+    if (wineInfo != null && wineInfo.isArm64EC()) {
       ensureCmodFexAppConfigs(imageFs);
     }
 

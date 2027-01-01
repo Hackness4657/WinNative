@@ -290,6 +290,7 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
                 isArm64EC = wineInfo.isArm64EC()
                 state.isArm64EC.value = isArm64EC
                 state.wineVersionDisplay.value = formatWineVersionDisplay(wineInfo)
+                syncNewContainerRuntimeDefaults(identifier)
                 applyDefaultContainerName(wineInfo, identifier)
                 rebuildAudioDriverList(identifier)
                 // Box64 list depends on arch (box64 vs wowbox64 entries).
@@ -824,7 +825,14 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
             versions.add(name)
             identifiers.add(name)
         }
-        for (profile in contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_PROTON)) {
+        val protonProfiles =
+            contentsManager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_PROTON)
+                .orEmpty()
+                .sortedWith(
+                    compareByDescending<ContentProfile> { it.verName.lowercase() }
+                        .thenByDescending { it.verCode },
+                )
+        for (profile in protonProfiles) {
             val name = ContentsManager.getEntryName(profile)
             versions.add(name)
             identifiers.add(name)
@@ -861,10 +869,7 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         applyDefaultContainerName(wineInfo, selectedIdentifier)
 
         if (c == null) {
-            state.useUnixLibs.value =
-                ContentsManager.wineHasUnixLibLoader(
-                    ContentsManager.findInstalledDirByEntryName(context, selectedIdentifier),
-                )
+            syncNewContainerRuntimeDefaults(selectedIdentifier)
         }
 
         rebuildEmulatorLists()
@@ -1263,6 +1268,22 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         updateEmulatorFrameVisibility()
     }
 
+    private fun syncNewContainerRuntimeDefaults(identifier: String) {
+        state.wineVersionIdentifier.value = identifier
+        val wineSupportsUnixLibs =
+            ContentsManager.wineHasUnixLibLoader(
+                ContentsManager.findInstalledDirByEntryName(context, identifier),
+            )
+        state.useUnixLibs.value = wineSupportsUnixLibs
+        val isCmodArm64Ec = isArm64EC && !wineSupportsUnixLibs
+        val currentEnv = state.envVars.value
+        val defaultEnv = parseEnvVarItems(Container.DEFAULT_ENV_VARS)
+        val cmodEnv = parseEnvVarItems(Container.CMOD_DEFAULT_ENV_VARS)
+        if (!state.sdl2Compatibility.value && (currentEnv == defaultEnv || currentEnv == cmodEnv)) {
+            state.envVars.value = if (isCmodArm64Ec) cmodEnv else defaultEnv
+        }
+    }
+
     private fun loadFexcoreVersions() {
         val items = mutableListOf<String>()
         items.addAll(context.resources.getStringArray(R.array.fexcore_version_entries))
@@ -1276,7 +1297,18 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         }
         state.fexcoreVersionEntries.value = items
         val saved = container?.getFEXCoreVersion() ?: ""
-        selectByValue(items, saved, state.selectedFexcoreVersion)
+        val target =
+            if (saved.isNotEmpty()) {
+                saved
+            } else if (isArm64EC && state.useUnixLibs.value) {
+                contentsManager.findInstalledUnixFexcoreVersion()
+                    .ifEmpty { items.lastOrNull { contentsManager.fexcoreVersionHasUnixLibs(it) } ?: "2507" }
+            } else {
+                items.firstOrNull { it == "2507" }
+                    ?: items.firstOrNull { !contentsManager.fexcoreVersionHasUnixLibs(it) }
+                    ?: ""
+            }
+        selectByValue(items, target, state.selectedFexcoreVersion)
     }
 
     private fun updateEmulatorFrameVisibility() {
@@ -1477,7 +1509,15 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
                 }
             }
             state.gfxDriverVersionEntries.value = versions
-            val idx = versions.indexOfFirst { it.equals(savedVersion, ignoreCase = true) }
+            val preferred =
+                if (savedVersion.isNotEmpty()) {
+                    savedVersion
+                } else if (container == null && versions.any { it.equals("turnip27.0.0-banners-aio", ignoreCase = true) }) {
+                    "turnip27.0.0-banners-aio"
+                } else {
+                    savedVersion
+                }
+            val idx = versions.indexOfFirst { it.equals(preferred, ignoreCase = true) }
             state.gfxSelectedDriverVersion.intValue = if (idx >= 0) idx else 0
             loadExtensionsForVersion(state.gfxSelectedDriverVersion.intValue)
         }
