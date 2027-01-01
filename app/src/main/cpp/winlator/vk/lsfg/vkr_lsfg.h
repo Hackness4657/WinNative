@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -46,7 +47,8 @@ void vkr_lsfg_forget_targets(VkrLsfg* lsfg);
 void vkr_lsfg_reset(VkrLsfg* lsfg);
 
 bool vkr_lsfg_npu_candidate(const VkrLsfg* lsfg);
-bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t queue_family, int generations);
+bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t queue_family,
+                           pthread_mutex_t* queue_mutex, int generations);
 
 #ifdef __cplusplus
 }

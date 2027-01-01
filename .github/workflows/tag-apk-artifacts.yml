@@ -212,6 +212,9 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.7：修復執行中即時關閉「使用 NPU」補幀時 WinNative 閃退**：
+            1. **修正 NPU 跨執行緒競爭與延遲釋放（`npu_fg.c`、`npu_fg_jni.c`）**：先前在遊戲中關閉「使用 NPU」時，UI 執行緒直接呼叫 `npu_fg_shutdown()` 關閉 DSP 連線並將 `g_pipe` 設為 `NULL`，與正在 `lsfg_npu_pipe_join()` 推論中的渲染／worker 執行緒發生 use-after-free 與空指標解參考閃退。現改由 mutex／condition variable 與 `g_pipe_busy` 保護所有狀態與生命週期：UI 關閉時立即非阻塞標記待關閉，待該幀推論結束後由渲染執行緒於 worker 完全閒置時安全關閉 DSP 連線，且重用單一常駐 `g_pipe` 不再洩漏 worker 執行緒；狀態字串讀取改用執行緒安全的 `npu_fg_status_copy`。
+            2. **修正 Vulkan Queue 並行提交與重建同步（`npu_fg_vk.cpp`、`vk_renderer.c`、`fg_present.c`、`vkr_lsfg.cpp`）**：將 `r->queue_mutex` 傳入 `vkr_lsfg_npu_exchange` 保護 `vkQueueSubmit`；僅於中段提交成功時標記 `npu_acquire_done`；LSFG 3.1 鏈重建時重設 `npu_fg_output_ready(false)`，銷毀時無條件排空 NPU 工作階段。
           - **custom27.6：完整對齊 Winlator Cmod 13.1.1 執行環境與驅動參數（修復 `Wrapper-v2` 進遊戲 `DirectX -10000` 與 WebView2 147 卡住）**：
             1. 修復 `Wrapper-v2` 的 `ADRENOTOOLS_HOOKS_PATH`（對齊 Cmod 13.1.1 指向 `imagefs/usr/lib`）並停止注入 `Wrapper-v2` 不支援的 `WRAPPER_VK_VERSION=1.4`／`WRAPPER_EMULATE_BCN`／`ENABLE_BCN_COMPUTE`；新容器預設顯卡驅動恢復為 `Wrapper`（同時 `Wrapper-v2` 切過去也能正常載入 Turnip）。
             2. 新增完全對齊 Winlator Cmod 13.1.1 預設值的 FEXCore 預設 **`Cmod 13.1.1（快速 TSO）`**（`TSO=1`、`X87ReducedPrecision=1`、`Multiblock=0`、不強塞 `FEX_SMCCHECKS=mtrack`），並補上 `winhandler.exe` 的 FEX AppConfig；新建 Cmod `Proton-10-arm64ec-0` 容器自動套用此預設與純 Cmod 環境變數（不含 `WINE_FAST_YIELD=1` / `WRAPPER_MAX_IMAGE_COUNT=0`）。

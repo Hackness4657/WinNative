@@ -982,13 +982,13 @@ static void fg_record_and_present(FgPresenter* fg, FgImport* source, AImage* ima
             if (vkQueueSubmit(fg->queue, 1, &mid, f->fence) == VK_SUCCESS) {
                 vkWaitForFences(fg->device, 1, &f->fence, VK_TRUE, 1000000000ULL);
                 vkResetFences(fg->device, 1, &f->fence);
-                vkr_lsfg_npu_exchange(fg->lsfg, fg->queue, fg->queue_family, (int)gen_count);
+                vkr_lsfg_npu_exchange(fg->lsfg, fg->queue, fg->queue_family, NULL, (int)gen_count);
+                npu_acquire_done = true;
             }
             vkResetCommandBuffer(f->cmd, 0);
             VkCommandBufferBeginInfo npu_bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             npu_bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(f->cmd, &npu_bi);
-            npu_acquire_done = true;
         }
     }
 

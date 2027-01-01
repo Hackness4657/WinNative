@@ -323,7 +323,7 @@ void vkr_lsfg_destroy(VkrLsfg* lsfg) {
         vkr_lsfg_npu_state_destroy(lsfg->npu_vk_state);
         lsfg->npu_vk_state = nullptr;
     }
-    if (!lsfg->is_v4 && !lsfg->is_zerofg && npu_fg_active()) {
+    if (!lsfg->is_v4 && !lsfg->is_zerofg) {
         npu_fg_shutdown();
     }
     delete lsfg;
@@ -424,6 +424,10 @@ bool vkr_lsfg_prepare(VkrLsfg* lsfg, uint32_t width, uint32_t height, VkFormat f
             return false;
         }
     } else {
+        npu_fg_set_output_ready(false);
+        lsfg->npu_mipmaps_only = false;
+        lsfg->npu_frame_ready = false;
+        lsfg->npu_motion_sets = 0;
         lsfg->chain.reset();
         lsfg->chain = std::make_unique<lsfg::LsfgChain>(
             lsfg->device, *lsfg->shaders, VkExtent2D{width, height}, format, scale);

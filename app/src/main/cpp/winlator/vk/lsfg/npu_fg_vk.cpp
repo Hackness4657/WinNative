@@ -144,13 +144,16 @@ NpuVkState* ensure_state(VkrLsfg* lsfg, VkDevice device, uint32_t queue_family) 
     return st;
 }
 
-bool run_cmd_sync(NpuVkState* st, VkQueue queue) {
+bool run_cmd_sync(NpuVkState* st, VkQueue queue, pthread_mutex_t* queue_mutex) {
     if (vkd.EndCommandBuffer(st->cmd) != VK_SUCCESS) return false;
     vkd.ResetFences(st->device, 1, &st->fence);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &st->cmd;
-    return vkd.QueueSubmit(queue, 1, &si, st->fence) == VK_SUCCESS &&
+    if (queue_mutex) pthread_mutex_lock(queue_mutex);
+    const VkResult sr = vkd.QueueSubmit(queue, 1, &si, st->fence);
+    if (queue_mutex) pthread_mutex_unlock(queue_mutex);
+    return sr == VK_SUCCESS &&
            vkd.WaitForFences(st->device, 1, &st->fence, VK_TRUE, 1000000000ull) == VK_SUCCESS;
 }
 
@@ -221,7 +224,8 @@ extern "C" bool vkr_lsfg_npu_record_upload(VkrLsfg* lsfg, VkCommandBuffer cmd, u
     return true;
 }
 
-extern "C" bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t queue_family, int generations) {
+extern "C" bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t queue_family,
+                                      pthread_mutex_t* queue_mutex, int generations) {
     if (!lsfg) return false;
     vkr_lsfg_set_npu_frame_ready(lsfg, false, 0);
     if (!queue || !npu_fg_enabled() || !vkr_lsfg_npu_candidate(lsfg)) return false;
@@ -276,7 +280,7 @@ extern "C" bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t que
                                  st->readback.buffer, 1, &region);
         img.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
     }
-    if (!run_cmd_sync(st, queue)) return false;
+    if (!run_cmd_sync(st, queue, queue_mutex)) return false;
 
     const auto* read_base = static_cast<const uint8_t*>(st->readback.mapped);
     for (int level = 0; level < NPU_FG_LEVELS; ++level) {
@@ -338,7 +342,7 @@ extern "C" bool vkr_lsfg_npu_exchange(VkrLsfg* lsfg, VkQueue queue, uint32_t que
                                  st->parity.buffer, 1, &region);
         outs[0]->SetLayout(VK_IMAGE_LAYOUT_GENERAL);
 
-        const bool copied = run_cmd_sync(st, queue);
+        const bool copied = run_cmd_sync(st, queue, queue_mutex);
         const bool ok = copied && npu_fg_parity_ok(
             motion.image[0][0], static_cast<const uint16_t*>(st->parity.mapped),
             static_cast<uint32_t>(texels));

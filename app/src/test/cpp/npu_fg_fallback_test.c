@@ -1,6 +1,8 @@
 #include "../../main/cpp/winlator/vk/lsfg/npu_fg.h"
 #include "../../main/cpp/thirdparty/lsfg-hexagon/host/lsfg_npu_pipe.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -13,12 +15,62 @@ static void expect(int cond, const char* msg) {
     }
 }
 
+static atomic_int g_stress_stop;
+
+static void* ui_toggle_thread(void* arg) {
+    (void)arg;
+    char buf[192];
+    for (int i = 0; i < 400; i++) {
+        npu_fg_set_enabled((i & 1) == 0);
+        npu_fg_status_copy(buf, sizeof(buf));
+        (void)npu_fg_enabled();
+        (void)npu_fg_active();
+        (void)npu_fg_output_ready();
+        (void)npu_fg_last_npu_ms();
+        (void)npu_fg_last_gpu_ms();
+        (void)npu_fg_gpu_ms_measured();
+        if ((i % 25) == 0) {
+            npu_fg_configure("/nonexistent/skel", "/nonexistent/params",
+                             (i & 2) ? "/nonexistent/a.dll" : "/nonexistent/b.dll");
+        }
+    }
+    atomic_store(&g_stress_stop, 1);
+    return NULL;
+}
+
+static void* render_loop_thread(void* arg) {
+    (void)arg;
+    NpuFgFlow flow;
+    NpuFgMotion motion;
+    memset(&flow, 0, sizeof(flow));
+    memset(&motion, 0, sizeof(motion));
+    uint32_t frame = 0;
+    while (!atomic_load(&g_stress_stop)) {
+        npu_fg_gpu_span_begin();
+        (void)npu_fg_try_start(640, 400);
+        (void)npu_fg_estimate(&flow, &motion, frame++, 2);
+        npu_fg_set_output_ready((frame & 3u) == 0u);
+        npu_fg_gpu_span_end();
+        if ((frame % 50u) == 0u) {
+            npu_fg_shutdown();
+        }
+    }
+    return NULL;
+}
+
 int main(void) {
     /* 1. Default state and starting transition (never shows "off" while enabled). */
     npu_fg_set_enabled(false);
     expect(!npu_fg_enabled(), "option defaults off");
     expect(!npu_fg_active(), "inactive while off");
     expect(strcmp(npu_fg_status(), "off") == 0, "status off");
+
+    char status_buf[192];
+    expect(npu_fg_status_copy(status_buf, sizeof(status_buf)) == 3, "status_copy length for off");
+    expect(strcmp(status_buf, "off") == 0, "status_copy content for off");
+    char tiny_buf[3];
+    expect(npu_fg_status_copy(tiny_buf, sizeof(tiny_buf)) == 2, "status_copy truncates cleanly");
+    expect(strcmp(tiny_buf, "of") == 0, "status_copy truncated content");
 
     npu_fg_set_enabled(true);
     expect(npu_fg_enabled(), "option on");
@@ -89,8 +141,18 @@ int main(void) {
     expect(strcmp(npu_fg_status(), "disabled on Android XR") == 0, "XR disabled status recorded");
     npu_fg_set_xr_mode(false);
 
+    /* 6. Concurrent UI toggle + render loop stress test (must not race, crash, or deadlock). */
+    atomic_store(&g_stress_stop, 0);
+    pthread_t t_ui, t_ren;
+    expect(pthread_create(&t_ui, NULL, ui_toggle_thread, NULL) == 0, "spawn ui thread");
+    expect(pthread_create(&t_ren, NULL, render_loop_thread, NULL) == 0, "spawn render thread");
+    pthread_join(t_ui, NULL);
+    pthread_join(t_ren, NULL);
+
     npu_fg_set_enabled(false);
-    expect(strcmp(npu_fg_status(), "off") == 0, "disable returns status to off");
+    npu_fg_shutdown();
+    expect(npu_fg_status_copy(status_buf, sizeof(status_buf)) == 3, "status_copy after stress");
+    expect(strcmp(status_buf, "off") == 0, "disable returns status to off");
 
     if (failures) return 1;
     printf("npu_fg_fallback_test: ok\n");

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -36,6 +37,7 @@ bool npu_fg_active(void);
 bool npu_fg_output_ready(void);
 void npu_fg_set_output_ready(bool ready);
 const char* npu_fg_status(void);
+size_t npu_fg_status_copy(char* out, size_t cap);
 float npu_fg_last_npu_ms(void);
 float npu_fg_last_gpu_ms(void);
 bool npu_fg_gpu_ms_measured(void);

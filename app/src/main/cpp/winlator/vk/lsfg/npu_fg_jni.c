@@ -43,7 +43,9 @@ Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeActive(JNIEnv* env, jcl
 JNIEXPORT jstring JNICALL
 Java_com_winlator_cmod_runtime_display_NpuFgBridge_nativeStatus(JNIEnv* env, jclass clazz) {
     (void)clazz;
-    return (*env)->NewStringUTF(env, npu_fg_status());
+    char buf[192];
+    npu_fg_status_copy(buf, sizeof(buf));
+    return (*env)->NewStringUTF(env, buf);
 }
 
 JNIEXPORT jfloat JNICALL
