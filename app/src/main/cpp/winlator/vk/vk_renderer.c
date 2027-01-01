@@ -1449,7 +1449,12 @@ static bool create_swapchain(VkRenderer* r, uint32_t fallback_width, uint32_t fa
     r->swapchain_transfer_dst = (r->framegen_requested || r->dis_requested) && transfer_dst_capable;
     if (r->swapchain_transfer_dst) sci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
+    // Adreno Android swapchains with VK_IMAGE_USAGE_STORAGE_BIT can change gralloc/UBWC tiling
+    // flags and cause striped pitch corruption with SurfaceFlinger/vkCmdBlitImage; container-res
+    // framegen always rescales from composite targets anyway.
     r->swapchain_storage = r->framegen_requested
+        && !r->caps.is_adreno
+        && !r->framegen_container_res
         && (caps.supportedUsageFlags & VK_IMAGE_USAGE_STORAGE_BIT) != 0
         && composite_format_supported(r);
     if (r->swapchain_storage) sci.imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
@@ -1955,7 +1960,8 @@ static void destroy_composite_targets(VkRenderer* r) {
     r->composite_built = false;
 }
 
-static bool create_one_composite(VkRenderer* r, VkCompositeTarget* c, uint32_t w, uint32_t h) {
+static bool create_one_composite(VkRenderer* r, VkCompositeTarget* c, uint32_t w, uint32_t h,
+                                 bool render_target) {
     c->width = w;
     c->height = h;
 
@@ -1969,8 +1975,10 @@ static bool create_one_composite(VkRenderer* r, VkCompositeTarget* c, uint32_t w
     ic.arrayLayers = 1;
     ic.samples = VK_SAMPLE_COUNT_1_BIT;
     ic.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ic.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-             | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+    // Keep render-pass color attachments separate from compute storage images so Adreno
+    // does not mix COLOR_ATTACHMENT_BIT + STORAGE_BIT UBWC/tiling modes on the same image.
+    ic.usage = (render_target ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_STORAGE_BIT)
+             | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
              | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     ic.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ic.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2012,14 +2020,16 @@ static bool create_one_composite(VkRenderer* r, VkCompositeTarget* c, uint32_t w
         }
     }
 
-    VkFramebufferCreateInfo fbci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    fbci.renderPass = r->pipelines.composite_pass;
-    fbci.attachmentCount = 1;
-    fbci.pAttachments = &c->view;
-    fbci.width = w;
-    fbci.height = h;
-    fbci.layers = 1;
-    if (vkCreateFramebuffer(r->device, &fbci, NULL, &c->framebuffer) != VK_SUCCESS) return false;
+    if (render_target) {
+        VkFramebufferCreateInfo fbci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fbci.renderPass = r->pipelines.composite_pass;
+        fbci.attachmentCount = 1;
+        fbci.pAttachments = &c->view;
+        fbci.width = w;
+        fbci.height = h;
+        fbci.layers = 1;
+        if (vkCreateFramebuffer(r->device, &fbci, NULL, &c->framebuffer) != VK_SUCCESS) return false;
+    }
 
     return true;
 }
@@ -2033,7 +2043,8 @@ static bool create_composite_targets(VkRenderer* r, uint32_t w, uint32_t h, uint
 
     destroy_composite_targets(r);
     for (uint32_t i = 0; i < count; i++) {
-        if (!create_one_composite(r, &r->composite[i], w, h)) {
+        const bool is_render_target = i < VK_FRAMES_IN_FLIGHT;
+        if (!create_one_composite(r, &r->composite[i], w, h, is_render_target)) {
             destroy_composite_targets(r);
             return false;
         }
@@ -2133,10 +2144,28 @@ static void framegen_rebuild_swapchain(VkRenderer* r) {
 
 static void blit_composite_to_swapchain(VkRenderer* r, VkCommandBuffer cmd,
                                         VkCompositeTarget* src, VkImage dst) {
+    vkr_image_barrier(cmd, src->image,
+                      VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                          | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                          | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                          | VK_ACCESS_SHADER_WRITE_BIT
+                          | VK_ACCESS_TRANSFER_WRITE_BIT
+                          | VK_ACCESS_TRANSFER_READ_BIT,
+                      VK_ACCESS_TRANSFER_READ_BIT);
+
     vkr_image_barrier(cmd, dst,
                       VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      0, VK_ACCESS_TRANSFER_WRITE_BIT);
+                      VK_PIPELINE_STAGE_TRANSFER_BIT
+                          | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                          | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_TRANSFER_WRITE_BIT
+                          | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                          | VK_ACCESS_SHADER_WRITE_BIT,
+                      VK_ACCESS_TRANSFER_WRITE_BIT);
 
     VkImageBlit blit = {0};
     blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -2153,9 +2182,22 @@ static void blit_composite_to_swapchain(VkRenderer* r, VkCommandBuffer cmd,
                         || src->height != r->swapchain_extent.height;
     const VkFilter blit_filter =
         (rescaling && r->scale_filter != 1) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_GENERAL,
+    vkCmdBlitImage(cmd, src->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                    blit_filter);
+
+    vkr_image_barrier(cmd, src->image,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                          | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                          | VK_PIPELINE_STAGE_TRANSFER_BIT
+                          | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                      VK_ACCESS_TRANSFER_READ_BIT,
+                      VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                          | VK_ACCESS_SHADER_WRITE_BIT
+                          | VK_ACCESS_TRANSFER_READ_BIT
+                          | VK_ACCESS_SHADER_READ_BIT);
 
     vkr_image_barrier(cmd, dst,
                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -2971,7 +3013,6 @@ static bool record_and_submit_frame(VkRenderer* r) {
         return false;
     }
     VkSemaphore render_finished = r->swapchain_render_finished[image_index];
-    bool npu_acquire_done = false;
 
     uint64_t gen_acquire_timeout = VK_FRAMEGEN_ACQUIRE_TIMEOUT_NS;
     if (r->framegen_refresh_rate > 1.0f) {
@@ -3135,13 +3176,9 @@ static bool record_and_submit_frame(VkRenderer* r) {
                 if (npu_fg_enabled()) npu_fg_gpu_span_begin();
                 vkr_lsfg_process(r->lsfg, f->cmd, composite->image,
                                  composite->width, composite->height, gen_count);
-                if (npu_fg_enabled() && vkr_lsfg_npu_candidate(r->lsfg)) {
+                if (gen_count > 0 && npu_fg_can_run() && vkr_lsfg_npu_candidate(r->lsfg)) {
                     vkEndCommandBuffer(f->cmd);
-                    VkPipelineStageFlags mid_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
                     VkSubmitInfo mid = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
-                    mid.waitSemaphoreCount = 1;
-                    mid.pWaitSemaphores = &f->image_available;
-                    mid.pWaitDstStageMask = &mid_stage;
                     mid.commandBufferCount = 1;
                     mid.pCommandBuffers = &f->cmd;
                     pthread_mutex_lock(&r->queue_mutex);
@@ -3152,7 +3189,6 @@ static bool record_and_submit_frame(VkRenderer* r) {
                         vkResetFences(r->device, 1, &f->in_flight);
                         vkr_lsfg_npu_exchange(r->lsfg, r->graphics_queue, r->graphics_queue_family,
                                               &r->queue_mutex, (int)gen_count);
-                        npu_acquire_done = true;
                     }
                     vkResetCommandBuffer(f->cmd, 0);
                     VkCommandBufferBeginInfo npu_bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -3330,13 +3366,11 @@ static bool record_and_submit_frame(VkRenderer* r) {
     uint32_t wait_count = 0;
     uint32_t signal_count = 0;
 
-    if (!npu_acquire_done) {
-        wait_sems[wait_count] = f->image_available;
-        wait_stages[wait_count] =
-            composite ? (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT)
-                      : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        wait_count++;
-    }
+    wait_sems[wait_count] = f->image_available;
+    wait_stages[wait_count] =
+        composite ? (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT)
+                  : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    wait_count++;
     signal_sems[signal_count++] = render_finished;
 
     for (uint32_t g = 0; g < gen_count; g++) {

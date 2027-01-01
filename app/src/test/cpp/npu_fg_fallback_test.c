@@ -62,6 +62,7 @@ int main(void) {
     /* 1. Default state and starting transition (never shows "off" while enabled). */
     npu_fg_set_enabled(false);
     expect(!npu_fg_enabled(), "option defaults off");
+    expect(!npu_fg_can_run(), "cannot run while off");
     expect(!npu_fg_active(), "inactive while off");
     expect(strcmp(npu_fg_status(), "off") == 0, "status off");
 
@@ -74,8 +75,10 @@ int main(void) {
 
     npu_fg_set_enabled(true);
     expect(npu_fg_enabled(), "option on");
+    expect(npu_fg_can_run(), "can run before probe failure");
     expect(strcmp(npu_fg_status(), "starting") == 0, "status transitions to starting when enabled");
     expect(!npu_fg_try_start(640, 400), "start fails without libraries");
+    expect(!npu_fg_can_run(), "cannot run after probe fallback so renderer skips mid-frame split");
     expect(!npu_fg_active(), "fallback leaves NPU inactive");
     expect(strstr(npu_fg_status(), "fallback") != NULL, "fallback reason recorded");
 
@@ -124,9 +127,11 @@ int main(void) {
     uint16_t d[8] = {h_nan,  h_nan,  h_nan,  h_nan,  h_nan,  h_nan,  h_nan,  h_nan};
 
     npu_fg_set_enabled(true);
+    expect(npu_fg_can_run(), "re-enabling clears fallback lockout");
     expect(npu_fg_parity_ok(a, a, 2), "identical FP16 motion passes parity");
     expect(npu_fg_parity_ok(a, b, 2), "FP16 -0.0 vs +0.0 and small quantization delta pass parity");
     expect(!npu_fg_parity_ok(a, c, 2), "mismatched FP16 motion fails parity");
+    expect(!npu_fg_can_run(), "parity failure stops further mid-frame NPU submits");
     expect(!npu_fg_active(), "parity failure clears active");
     expect(strstr(npu_fg_status(), "parity") != NULL, "parity failure status recorded");
 
@@ -136,6 +141,7 @@ int main(void) {
     /* 5. Option B (npu-27.3.txt): XR mode must refuse CDSP0 start even if enabled is set. */
     npu_fg_set_xr_mode(true);
     npu_fg_set_enabled(true);
+    expect(!npu_fg_can_run(), "XR mode disables npu_fg_can_run");
     expect(!npu_fg_try_start(640, 400), "XR mode refuses npu_fg_try_start");
     expect(!npu_fg_active(), "XR mode leaves NPU inactive");
     expect(strcmp(npu_fg_status(), "disabled on Android XR") == 0, "XR disabled status recorded");

@@ -186,6 +186,13 @@ bool npu_fg_enabled(void) {
     return v;
 }
 
+bool npu_fg_can_run(void) {
+    pthread_mutex_lock(&g_mu);
+    const bool v = g_enabled && !g_probe_failed && !g_xr_mode;
+    pthread_mutex_unlock(&g_mu);
+    return v;
+}
+
 bool npu_fg_active(void) {
     pthread_mutex_lock(&g_mu);
     const bool v = g_enabled && g_active;

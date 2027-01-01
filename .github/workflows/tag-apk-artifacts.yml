@@ -212,6 +212,9 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.9：修復移動滑鼠時螢幕偶發條紋錯位閃爍（Adreno 830 UBWC／版面轉換與 NPU 補幀退回後的中段提交流程修正）**：
+            1. **修正 Adreno 830 Swapchain 與合成緩衝區 UBWC／圖塊錯亂（`vk_renderer.c`、`fg_present.c`、`vkr_lsfg.cpp`）**：Adreno／容器解析度補幀下不再對 Android Swapchain 附加未使用的 `VK_IMAGE_USAGE_STORAGE_BIT`，並將實幀算繪目標（`COLOR_ATTACHMENT`）與補幀計算輸出（`STORAGE`）拆分為獨立用法、不再混掛於同一張 `VkImage`；同時將 `blit_composite_to_swapchain` 與 `fg_blit` 來源影像改由明確的 `GENERAL -> TRANSFER_SRC_OPTIMAL -> GENERAL` 屏障轉換（並補齊 `CopyPresentedFrame` 離開屏障與目標影像 UBWC 同步），避免 Adreno 830 在 `GENERAL` 版面直接 blit 時出現 1152/960 跨距條紋錯位。
+            2. **修正 NPU 補幀退回或無補幀時仍強制拆分 Vulkan Command Buffer 的問題（`npu_fg.h`、`npu_fg.c`、`vk_renderer.c`、`fg_present.c`）**：新增 `npu_fg_can_run()`，當 NPU 已退回（如 `parity check failed`）或該幀 `gen_count == 0` 時不再中段拆分 Command Buffer 與 `vkWaitForFences` 阻塞；且中段 NPU 提交不再提前消耗 `image_available`／`acquire` 號誌，由最終呈現提交統一等待，減少延遲並消除跨提交同步風險。
           - **custom27.8：修正 FEXCore 獨立程式設定（免手動切 `Compatibility` 即可穩開 FF14 啟動器且遊戲維持高效能）＋ 改善 Cmod ARM64EC 音訊破音**：
             1. **修正 FEXCore `Config.json` 與 `AppConfig` 優先權（`FEXCorePresetManager.java`、`FEXCoreManager.java`、`GuestProgramLauncherComponent.java`）**：先前容器的 FEXCore 預設以 `FEX_*` 環境變數注入，在 FEXCore 優先順序中會蓋掉所有 `~/.fex-emu/AppConfig/<程式>.json`。現改為寫入 `$HOME/.fex-emu/Config.json`（保留使用者於容器「變數」手動設定的 `FEX_*` 優先權），讓每支程式的 `AppConfig` 真正生效。
             2. **內建 FF14 啟動器與 WebView2 獨立相容設定＋快速遊戲設定**：自動為 `FfxivLauncherTC.exe`、`ffxivlauncher.exe`、`ffxivlauncher64.exe`、`msedgewebview2.exe` 寫入完整 `Compatibility` TSO（`VectorTSO=1`、`MemcpySetTSO=1`、`HalfBarrierTSO=1`、`X87ReducedPrecision=0`、`Multiblock=1`）的 `AppConfig`；同時將 `Cmod 13.1.1（快速 TSO）` 預設開啟 `Multiblock=1`，讓啟動器免切換即可穩開且操作更順，而 `ffxiv_dx11.exe` 遊戲本體維持快速 TSO 高效能。

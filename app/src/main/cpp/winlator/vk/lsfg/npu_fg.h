@@ -33,6 +33,7 @@ void npu_fg_set_enabled(bool enabled);
 void npu_fg_set_xr_mode(bool is_xr);
 bool npu_fg_xr_mode(void);
 bool npu_fg_enabled(void);
+bool npu_fg_can_run(void);
 bool npu_fg_active(void);
 bool npu_fg_output_ready(void);
 void npu_fg_set_output_ready(bool ready);
