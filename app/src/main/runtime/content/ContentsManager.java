@@ -1166,18 +1166,17 @@ public class ContentsManager {
           return false;
         }
         File installDir = getInstallDir(context, profile);
-        if (!installDir.exists()) {
-          File parent = installDir.getParentFile();
-          if (parent != null && !parent.exists()) parent.mkdirs();
-          if (!staging.renameTo(installDir)) {
-            if (!FileUtils.copy(staging, installDir)) {
-              Log.e(TAG, "Failed to move bundled WCP into " + installDir.getAbsolutePath());
-              FileUtils.delete(staging);
-              return false;
-            }
+        if (installDir.exists()) {
+          FileUtils.delete(installDir);
+        }
+        File parent = installDir.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        if (!staging.renameTo(installDir)) {
+          if (!FileUtils.copy(staging, installDir)) {
+            Log.e(TAG, "Failed to move bundled WCP into " + installDir.getAbsolutePath());
             FileUtils.delete(staging);
+            return false;
           }
-        } else {
           FileUtils.delete(staging);
         }
         repairInstalledContentPermissions(context, profile);

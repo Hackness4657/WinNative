@@ -547,6 +547,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
   }
 
   private void extractEmulatorsDlls() {
+    Context context = environment.getContext();
     File rootDir = environment.getImageFs().getRootDir();
     File system32dir = new File(rootDir + "/home/xuser/.wine/drive_c/windows/system32");
     boolean containerDataChanged = false;
