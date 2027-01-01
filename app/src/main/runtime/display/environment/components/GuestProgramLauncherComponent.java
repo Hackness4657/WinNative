@@ -1144,12 +1144,22 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     envVars.put("OPENSSL_CONF", rootDir.getPath() + "/usr/etc/tls/openssl.cnf");
     envVars.put("SSL_CERT_FILE", rootDir.getPath() + "/usr/etc/tls/cert.pem");
     envVars.put("SSL_CERT_DIR", rootDir.getPath() + "/usr/etc/tls/certs");
+    boolean isCmodArm64Ec =
+        wineInfo != null
+            && wineInfo.isArm64EC()
+            && !ContentsManager.wineHasUnixLibLoader(new File(imageFs.getWinePath()));
+    if (isCmodArm64Ec) {
+      ensureCmodFexAppConfigs(imageFs);
+    }
+
     envVars.put("WINE_X11FORCEGLX", "1");
     envVars.put("WINE_GST_NO_GL", "1");
     envVars.put("SteamGameId", "0");
-    envVars.put("PROTON_AUDIO_CONVERT", "0");
-    envVars.put("PROTON_VIDEO_CONVERT", "0");
-    envVars.put("PROTON_DEMUX", "0");
+    if (!isCmodArm64Ec) {
+      envVars.put("PROTON_AUDIO_CONVERT", "0");
+      envVars.put("PROTON_VIDEO_CONVERT", "0");
+      envVars.put("PROTON_DEMUX", "0");
+    }
 
     String winePath = imageFs.getWinePath() + "/bin";
 
@@ -1306,26 +1316,33 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     envVars.put("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1");
     envVars.put("SDL_JOYSTICK_HIDAPI", "0");
 
-    File netshimDest = ensureImageFsNativeLibrary(context, imageFs, "libnetshim.so");
-    if (netshimDest != null && netshimDest.exists()) {
-      ld_preload = ld_preload.isEmpty()
-          ? netshimDest.getAbsolutePath()
-          : netshimDest.getAbsolutePath() + ":" + ld_preload;
-      String macSeed = android.provider.Settings.Secure.getString(
-          context.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
-      if (macSeed == null || macSeed.isEmpty()) macSeed = "winnative";
-      envVars.put("WN_NET_MAC_SEED", macSeed);
-      File netshimLog = new File(imageFs.getRootDir(), "tmp/wn-netshim.log");
-      netshimLog.getParentFile().mkdirs();
-      netshimLog.delete();
-      envVars.put("WN_NET_LOG", netshimLog.getAbsolutePath());
-      if (new File(imageFs.getRootDir(), "tmp/wn-net-tap.on").exists()) {
-        envVars.put("WN_NET_TAP", "1");
+    boolean enableNetshim =
+        !isCmodArm64Ec
+            || (this.envVars != null && "1".equals(this.envVars.get("WN_NET_SHIM")));
+    if (enableNetshim) {
+      File netshimDest = ensureImageFsNativeLibrary(context, imageFs, "libnetshim.so");
+      if (netshimDest != null && netshimDest.exists()) {
+        ld_preload = ld_preload.isEmpty()
+            ? netshimDest.getAbsolutePath()
+            : netshimDest.getAbsolutePath() + ":" + ld_preload;
+        String macSeed = android.provider.Settings.Secure.getString(
+            context.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        if (macSeed == null || macSeed.isEmpty()) macSeed = "winnative";
+        envVars.put("WN_NET_MAC_SEED", macSeed);
+        File netshimLog = new File(imageFs.getRootDir(), "tmp/wn-netshim.log");
+        netshimLog.getParentFile().mkdirs();
+        netshimLog.delete();
+        envVars.put("WN_NET_LOG", netshimLog.getAbsolutePath());
+        if (new File(imageFs.getRootDir(), "tmp/wn-net-tap.on").exists()) {
+          envVars.put("WN_NET_TAP", "1");
+        }
+        Log.d("GuestLauncher", "netshim preloaded; synthetic adapter MAC seed installed");
+      } else {
+        Log.w("GuestLauncher", "libnetshim.so missing — GetAdaptersInfo will report no adapters "
+            + "and titles that derive a hardware id from the MAC (e.g. Brawlhalla) will be rejected");
       }
-      Log.d("GuestLauncher", "netshim preloaded; synthetic adapter MAC seed installed");
     } else {
-      Log.w("GuestLauncher", "libnetshim.so missing — GetAdaptersInfo will report no adapters "
-          + "and titles that derive a hardware id from the MAC (e.g. Brawlhalla) will be rejected");
+      Log.i(TAG, "Skipping libnetshim.so preload for Cmod ARM64EC runtime (set WN_NET_SHIM=1 to opt in)");
     }
 
     String effectiveAudioDriver = shortcut != null
@@ -1507,6 +1524,23 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
   public void resumeProcess() {
     synchronized (lock) {
       if (pid != -1) ProcessHelper.resumeProcess(pid);
+    }
+  }
+
+  private void ensureCmodFexAppConfigs(ImageFs imageFs) {
+    try {
+      File appConfigDir = new File(imageFs.home_path, ".fex-emu/AppConfig");
+      if (!appConfigDir.exists()) appConfigDir.mkdirs();
+      File winhandlerCfg = new File(appConfigDir, "winhandler.exe.json");
+      if (!winhandlerCfg.exists()) {
+        FileUtils.writeString(
+            winhandlerCfg,
+            "{\"Config\":{\"Multiblock\":\"0\",\"TSOEnabled\":\"0\",\"VectorTSOEnabled\":\"0\","
+                + "\"MemcpySetTSOEnabled\":\"0\",\"HalfBarrierTSOEnabled\":\"0\","
+                + "\"X87ReducedPrecision\":\"1\"}}");
+      }
+    } catch (Exception e) {
+      Log.w(TAG, "Failed to write Cmod FEX AppConfig", e);
     }
   }
 

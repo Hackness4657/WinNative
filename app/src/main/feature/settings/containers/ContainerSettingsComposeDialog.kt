@@ -1231,9 +1231,11 @@ class ContainerSettingsComposeDialog @JvmOverloads constructor(
         }
         state.fexcorePresetEntries.value = names
         fexcorePresetIds = ids
-        val saved = container?.getFEXCorePreset()
-            ?: PreferenceManager.getDefaultSharedPreferences(context)
+        val defaultFexcorePreset =
+            if (isArm64EC && !state.useUnixLibs.value) FEXCorePreset.CMOD
+            else PreferenceManager.getDefaultSharedPreferences(context)
                 .getString("fexcore_preset", FEXCorePreset.PERFORMANCE_TSO)
+        val saved = container?.getFEXCorePreset() ?: defaultFexcorePreset
         val idx = ids.indexOfFirst { it == saved }
         state.selectedFexcorePreset.intValue = if (idx >= 0) idx else 0
     }

@@ -212,6 +212,10 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.6：完整對齊 Winlator Cmod 13.1.1 執行環境與驅動參數（修復 `Wrapper-v2` 進遊戲 `DirectX -10000` 與 WebView2 147 卡住）**：
+            1. 修復 `Wrapper-v2` 的 `ADRENOTOOLS_HOOKS_PATH`（對齊 Cmod 13.1.1 指向 `imagefs/usr/lib`）並停止注入 `Wrapper-v2` 不支援的 `WRAPPER_VK_VERSION=1.4`／`WRAPPER_EMULATE_BCN`／`ENABLE_BCN_COMPUTE`；新容器預設顯卡驅動恢復為 `Wrapper`（同時 `Wrapper-v2` 切過去也能正常載入 Turnip）。
+            2. 新增完全對齊 Winlator Cmod 13.1.1 預設值的 FEXCore 預設 **`Cmod 13.1.1（快速 TSO）`**（`TSO=1`、`X87ReducedPrecision=1`、`Multiblock=0`、不強塞 `FEX_SMCCHECKS=mtrack`），並補上 `winhandler.exe` 的 FEX AppConfig；新建 Cmod `Proton-10-arm64ec-0` 容器自動套用此預設與純 Cmod 環境變數（不含 `WINE_FAST_YIELD=1` / `WRAPPER_MAX_IMAGE_COUNT=0`）。
+            3. Cmod `Proton-10-arm64ec-0` 啟動時不再強制注入 `PROTON_AUDIO/VIDEO_CONVERT=0` 與 `libnetshim.so`（保留 `libandroid-sysvshm.so` + `libfakeinput.so` 維持指定手把白名單；需要 netshim 時可手動設 `WN_NET_SHIM=1`）；`WineUtils.applySystemTweaks` 僅於實際安裝 Windows Zink（`libgallium_wgl.dll`）時才寫入 `opengl32=native,builtin`。
           - **custom27.5：直接內建 Winlator Cmod 13.1.1 Proton-10-arm64ec-0 與純 Cmod 13.1.1 執行環境元件（免下載、徹底排除 Ludashi 干擾）**：
             1. CI 直接下載並校驗 SHA-256 內建 `K11MCH1/Winlator101` 的 `proton-10-arm64ec.wcp`（`Proton-10-arm64ec-0`），並於安裝／啟動時自動解包註冊（無須連網或手動匯入）。
             2. 直接內建 Winlator Cmod 13.1.1 的原生執行環境套件：`fexcore-2507` / `2505`、`wowbox64-0.3.7` / `0.3.4`、`Wrapper-v2`、`dxvk-2.4.1` / `2.4.1-gplasync` / `2.3.1-arm64ec-gplasync`、`vkd3d-2.14.1-0` / `2.12-0`、`v805` 與 `turnip25.1.0`，新容器預設使用 `Wrapper-v2` + `FEXCore 2507` + `DXVK 2.4.1` + `VKD3D 2.14.1-0`（純 DLL 模式）。

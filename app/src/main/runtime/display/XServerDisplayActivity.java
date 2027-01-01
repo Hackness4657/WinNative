@@ -10999,9 +10999,10 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             WineD3DConfigUtils.setEnvVars(this, dxwrapperConfig, envVars);
         }
 
+        boolean wantWrapperV2 = "wrapper-v2".equalsIgnoreCase(graphicsDriver);
         envVars.put("GALLIUM_DRIVER", "zink");
-        // Kopper off only on the Steam path; normal GL needs it on to present.
-        if (isSteamShortcut()) {
+        // Kopper off on Steam and Cmod Wrapper-v2; normal GL on stock Wrapper needs it on to present.
+        if (isSteamShortcut() || wantWrapperV2) {
             envVars.put("LIBGL_KOPPER_DISABLE", "true");
         }
 
@@ -11040,7 +11041,6 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             }
         }
 
-        boolean wantWrapperV2 = "wrapper-v2".equalsIgnoreCase(graphicsDriver);
         boolean wantLeegao = "wrapper-leegao".equals(graphicsDriver);
         boolean wantGamenative = "wrapper-gamenative".equals(graphicsDriver);
         File leegaoMarker = new File(rootDir, "usr/lib/.wrapper_leegao");
@@ -11099,7 +11099,9 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     adrenoToolsDriverId + "' name='" + driverDisplayName +
                     "' version='" + driverVersion + "' library='" + driverLibrary + "'");
             adrenotoolsManager.setDriverById(envVars, imageFs, adrenoToolsDriverId);
-            if (wantLeegao) envVars.put("ADRENOTOOLS_HOOKS_PATH", imageFs.getLibDir().getPath());
+            if (wantLeegao || wantWrapperV2) {
+                envVars.put("ADRENOTOOLS_HOOKS_PATH", imageFs.getLibDir().getPath());
+            }
             Log.i("GraphicsDriverExtraction", "Loaded graphics/Turnip driver env: id='" +
                     adrenoToolsDriverId + "' path=" +
                     envVars.get("ADRENOTOOLS_DRIVER_PATH") + " name=" +
@@ -11113,6 +11115,30 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
 
         envVars.put("VK_ICD_FILENAMES", imageFs.getShareDir() + "/vulkan/icd.d/wrapper_icd.aarch64.json");
+
+        String blacklistedExtensions = graphicsDriverConfig.get("blacklistedExtensions");
+        envVars.put("WRAPPER_EXTENSION_BLACKLIST", blacklistedExtensions);
+
+        String presentMode = graphicsDriverConfig.get("presentMode");
+        if (presentMode == null || presentMode.isEmpty()) presentMode = "mailbox";
+        envVars.put("MESA_VK_WSI_PRESENT_MODE", presentMode);
+
+        ArrayList<String> wsiDebugFlags = new ArrayList<>();
+        String syncFrame = graphicsDriverConfig.get("syncFrame");
+        if ("1".equals(syncFrame)) {
+            wsiDebugFlags.add("forcesync");
+        }
+        if (!wsiDebugFlags.isEmpty()) {
+            envVars.put("MESA_VK_WSI_DEBUG", String.join(",", wsiDebugFlags));
+        }
+
+        String disablePresentWait = graphicsDriverConfig.get("disablePresentWait");
+        if (wantWrapperV2) {
+            if ("1".equals(disablePresentWait)) {
+                envVars.put("WRAPPER_DISABLE_PRESENT_WAIT", "1");
+            }
+            return;
+        }
 
         String vulkanVersion = graphicsDriverConfig.get("vulkanVersion");
         if (vulkanVersion == null) vulkanVersion = "1.4";
@@ -11135,9 +11161,6 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         }
         envVars.put("WRAPPER_VK_VERSION", vulkanVersion);
 
-        String blacklistedExtensions = graphicsDriverConfig.get("blacklistedExtensions");
-        envVars.put("WRAPPER_EXTENSION_BLACKLIST", blacklistedExtensions);
-
         String gpuName = graphicsDriverConfig.get("gpuName");
         String dxvkVersion = dxwrapperConfig.get("version");
         if (gpuName != null && !gpuName.equals("Device") && dxvkVersion != null && !dxvkVersion.equals("1.11.1-sarek")) {
@@ -11150,26 +11173,13 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
         if (maxDeviceMemory != null && Integer.parseInt(maxDeviceMemory) > 0)
             envVars.put("WRAPPER_VMEM_MAX_SIZE", maxDeviceMemory);
 
-        String presentMode = graphicsDriverConfig.get("presentMode");
-        if (presentMode == null || presentMode.isEmpty()) presentMode = "mailbox";
         if (presentMode.contains("immediate")) {
             envVars.put("WRAPPER_MAX_IMAGE_COUNT", "1");
         }
-        envVars.put("MESA_VK_WSI_PRESENT_MODE", presentMode);
 
         String resourceType = graphicsDriverConfig.get("resourceType");
         envVars.put("WRAPPER_RESOURCE_TYPE", resourceType);
 
-        ArrayList<String> wsiDebugFlags = new ArrayList<>();
-        String syncFrame = graphicsDriverConfig.get("syncFrame");
-        if ("1".equals(syncFrame)) {
-            wsiDebugFlags.add("forcesync");
-        }
-        if (!wsiDebugFlags.isEmpty()) {
-            envVars.put("MESA_VK_WSI_DEBUG", String.join(",", wsiDebugFlags));
-        }
-
-        String disablePresentWait = graphicsDriverConfig.get("disablePresentWait");
         envVars.put("WRAPPER_DISABLE_PRESENT_WAIT", disablePresentWait);
 
         String bcnEmulation = graphicsDriverConfig.get("bcnEmulation");

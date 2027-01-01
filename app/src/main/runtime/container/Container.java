@@ -24,8 +24,9 @@ public class Container {
     public static final String FAST_YIELD_ENV_VAR = "WINE_FAST_YIELD";
     public static final String FAST_YIELD_ENV_VALUE = "1";
     public static final String DEFAULT_ENV_VARS = "WRAPPER_MAX_IMAGE_COUNT=0 VKD3D_SHADER_MODEL=6_6 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true TU_DEBUG=noconform,sysmem " + FAST_YIELD_ENV_VAR + "=" + FAST_YIELD_ENV_VALUE;
+    public static final String CMOD_DEFAULT_ENV_VARS = "ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_DISABLE=false MESA_SHADER_CACHE_MAX_SIZE=512MB mesa_glthread=true WINEESYNC=1 TU_DEBUG=noconform,sysmem";
     public static final String DEFAULT_SCREEN_SIZE = "1280x720";
-    public static final String DEFAULT_GRAPHICS_DRIVER = "wrapper-v2";
+    public static final String DEFAULT_GRAPHICS_DRIVER = "wrapper";
     public static final String DEFAULT_ZINK_MODE = "unix";
     public static final String DEFAULT_AUDIO_DRIVER = "pulseaudio";
     public static final String DEFAULT_EMULATOR = "Box64";

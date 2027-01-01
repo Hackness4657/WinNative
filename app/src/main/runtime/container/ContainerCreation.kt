@@ -164,12 +164,14 @@ object ContainerCreation {
             ContentsManager.wineHasUnixLibLoader(
                 ContentsManager.findInstalledDirByEntryName(context, wineVersion),
             )
+        val wineInfo = WineInfo.fromIdentifier(context, contentsManager, wineVersion)
+        val isCmodArm64Ec = wineInfo.isArm64EC && !wineSupportsUnixLibs
 
         return JSONObject().apply {
             put("name", name)
             put("wineVersion", wineVersion)
             put("screenSize", Container.DEFAULT_SCREEN_SIZE)
-            put("envVars", Container.DEFAULT_ENV_VARS)
+            put("envVars", if (isCmodArm64Ec) Container.CMOD_DEFAULT_ENV_VARS else Container.DEFAULT_ENV_VARS)
             put("cpuList", Container.getFallbackCPUList())
             put("cpuListWoW64", Container.getFallbackCPUListWoW64())
             put("graphicsDriver", Container.DEFAULT_GRAPHICS_DRIVER)
@@ -193,7 +195,7 @@ object ContainerCreation {
             put("box64Version", defaults.box64Version)
             put("box64Preset", Box64Preset.PERFORMANCE)
             put("fexcoreVersion", defaults.fexcoreVersion)
-            put("fexcorePreset", FEXCorePreset.PERFORMANCE_TSO)
+            put("fexcorePreset", if (isCmodArm64Ec) FEXCorePreset.CMOD else FEXCorePreset.PERFORMANCE_TSO)
             put("desktopTheme", WineThemeManager.DEFAULT_DESKTOP_THEME)
             put("midiSoundFont", "")
             put("lc_all", "")

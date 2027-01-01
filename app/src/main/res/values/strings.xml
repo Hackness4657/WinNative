@@ -681,6 +681,7 @@
     <string name="container_box64_compatibility">Compatibility</string>
     <string name="container_box64_intermediate">Intermediate</string>
     <string name="container_box64_performance">Performance</string>
+    <string name="container_fexcore_cmod">Cmod 13.1.1 (Fast TSO)</string>
     <string name="container_fexcore_performance_tso">Performance TSO</string>
     <string name="container_fexcore_extreme">Extreme</string>
     <string name="container_fexcore_extreme_tso">Extreme TSO</string>

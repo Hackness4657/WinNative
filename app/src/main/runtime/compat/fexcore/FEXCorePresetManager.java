@@ -43,6 +43,13 @@ public class FEXCorePresetManager {
       envVars.put("FEX_HALFBARRIERTSOENABLED", "1");
       envVars.put("FEX_X87REDUCEDPRECISION", "0");
       envVars.put("FEX_MULTIBLOCK", "1");
+    } else if (id.equals(FEXCorePreset.CMOD)) {
+      envVars.put("FEX_TSOENABLED", "1");
+      envVars.put("FEX_VECTORTSOENABLED", "0");
+      envVars.put("FEX_MEMCPYSETTSOENABLED", "0");
+      envVars.put("FEX_HALFBARRIERTSOENABLED", "0");
+      envVars.put("FEX_X87REDUCEDPRECISION", "1");
+      envVars.put("FEX_MULTIBLOCK", "0");
     } else if (id.equals(FEXCorePreset.INTERMEDIATE)) {
       envVars.put("FEX_TSOENABLED", "1");
       envVars.put("FEX_VECTORTSOENABLED", "0");
@@ -146,6 +153,9 @@ public class FEXCorePresetManager {
         new FEXCorePreset(
             FEXCorePreset.COMPATIBILITY,
             context.getString(R.string.container_box64_compatibility)));
+    presets.add(
+        new FEXCorePreset(
+            FEXCorePreset.CMOD, context.getString(R.string.container_fexcore_cmod)));
     presets.add(
         new FEXCorePreset(
             FEXCorePreset.INTERMEDIATE, context.getString(R.string.container_box64_intermediate)));

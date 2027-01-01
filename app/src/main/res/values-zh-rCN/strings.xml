@@ -517,6 +517,7 @@
     <string name="container_box64_compatibility">兼容性</string>
     <string name="container_box64_intermediate">中等</string>
     <string name="container_box64_performance">性能</string>
+    <string name="container_fexcore_cmod">Cmod 13.1.1（快速 TSO）</string>
     <string name="container_fexcore_performance_tso">性能 TSO</string>
     <string name="container_fexcore_extreme">极限</string>
     <string name="container_fexcore_extreme_tso">极限 TSO</string>

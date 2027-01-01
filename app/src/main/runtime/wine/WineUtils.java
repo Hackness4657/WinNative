@@ -839,9 +839,12 @@ public abstract class WineUtils {
         registryEditor.setStringValue(dllOverridesKey, name, "native,builtin");
       for (String name : dinputLibs)
         registryEditor.setStringValue(dllOverridesKey, name, "native,builtin");
-      // Conditional OpenGL override for ARM64EC (exclude Mali GPUs)
+      // Conditional OpenGL override only when Windows Zink DLLs are present (exclude Mali GPUs)
+      File zinkMarker =
+          new File(rootDir, ImageFs.WINEPREFIX + "/drive_c/windows/system32/libgallium_wgl.dll");
       if (wineInfo != null
           && wineInfo.isArm64EC()
+          && zinkMarker.exists()
           && !GPUInformation.getRenderer(null, null).contains("Mali")) {
         registryEditor.setStringValue(dllOverridesKey, "opengl32", "native,builtin");
       }
