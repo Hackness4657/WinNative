@@ -212,6 +212,10 @@ jobs:
           ## WinNative 自訂 Fork 版本
 
           ### 新增功能
+          - **custom27.8：修正 FEXCore 獨立程式設定（免手動切 `Compatibility` 即可穩開 FF14 啟動器且遊戲維持高效能）＋ 改善 Cmod ARM64EC 音訊破音**：
+            1. **修正 FEXCore `Config.json` 與 `AppConfig` 優先權（`FEXCorePresetManager.java`、`FEXCoreManager.java`、`GuestProgramLauncherComponent.java`）**：先前容器的 FEXCore 預設以 `FEX_*` 環境變數注入，在 FEXCore 優先順序中會蓋掉所有 `~/.fex-emu/AppConfig/<程式>.json`。現改為寫入 `$HOME/.fex-emu/Config.json`（保留使用者於容器「變數」手動設定的 `FEX_*` 優先權），讓每支程式的 `AppConfig` 真正生效。
+            2. **內建 FF14 啟動器與 WebView2 獨立相容設定＋快速遊戲設定**：自動為 `FfxivLauncherTC.exe`、`ffxivlauncher.exe`、`ffxivlauncher64.exe`、`msedgewebview2.exe` 寫入完整 `Compatibility` TSO（`VectorTSO=1`、`MemcpySetTSO=1`、`HalfBarrierTSO=1`、`X87ReducedPrecision=0`、`Multiblock=1`）的 `AppConfig`；同時將 `Cmod 13.1.1（快速 TSO）` 預設開啟 `Multiblock=1`，讓啟動器免切換即可穩開且操作更順，而 `ffxiv_dx11.exe` 遊戲本體維持快速 TSO 高效能。
+            3. **改善 Cmod ARM64EC PulseAudio／ALSA 破音（`Container.java`、`XServerDisplayActivity.java`）**：針對非 UnixLib Cmod ARM64EC 容器（如 `Proton-10-arm64ec-0`），於使用者未手動指定延遲時，將預設 `PULSE_LATENCY_MSEC` 與 `ALSA_LATENCY_MS` 由 40 ms 提升至 **100 ms**（高於 15 FPS 單幀的 ~66 ms），減少低幀場景的音訊緩衝見底破音；容器亦保留 `DirectAudio` 驅動選項供切換。
           - **custom27.7：修復執行中即時關閉「使用 NPU」補幀時 WinNative 閃退**：
             1. **修正 NPU 跨執行緒競爭與延遲釋放（`npu_fg.c`、`npu_fg_jni.c`）**：先前在遊戲中關閉「使用 NPU」時，UI 執行緒直接呼叫 `npu_fg_shutdown()` 關閉 DSP 連線並將 `g_pipe` 設為 `NULL`，與正在 `lsfg_npu_pipe_join()` 推論中的渲染／worker 執行緒發生 use-after-free 與空指標解參考閃退。現改由 mutex／condition variable 與 `g_pipe_busy` 保護所有狀態與生命週期：UI 關閉時立即非阻塞標記待關閉，待該幀推論結束後由渲染執行緒於 worker 完全閒置時安全關閉 DSP 連線，且重用單一常駐 `g_pipe` 不再洩漏 worker 執行緒；狀態字串讀取改用執行緒安全的 `npu_fg_status_copy`。
             2. **修正 Vulkan Queue 並行提交與重建同步（`npu_fg_vk.cpp`、`vk_renderer.c`、`fg_present.c`、`vkr_lsfg.cpp`）**：將 `r->queue_mutex` 傳入 `vkr_lsfg_npu_exchange` 保護 `vkQueueSubmit`；僅於中段提交成功時標記 `npu_acquire_done`；LSFG 3.1 鏈重建時重設 `npu_fg_output_ready(false)`，銷毀時無條件排空 NPU 工作階段。

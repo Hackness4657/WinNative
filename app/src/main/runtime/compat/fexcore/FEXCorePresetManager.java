@@ -22,9 +22,41 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.json.JSONObject;
 
 public class FEXCorePresetManager {
   private static final String TAG = "FEXCorePresetManager";
+
+  private static final Map<String, String> ENV_TO_CONFIG_JSON_KEY = new LinkedHashMap<>();
+
+  static {
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_TSOENABLED", "TSOEnabled");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_VECTORTSOENABLED", "VectorTSOEnabled");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_MEMCPYSETTSOENABLED", "MemcpySetTSOEnabled");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_HALFBARRIERTSOENABLED", "HalfBarrierTSOEnabled");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_X87REDUCEDPRECISION", "X87ReducedPrecision");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_MULTIBLOCK", "Multiblock");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_SMCCHECKS", "SMCChecks");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_SMC_CHECKS", "SMCChecks");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_MAXINST", "MaxInst");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_HOSTFEATURES", "HostFeatures");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_SMALLTSCSCALE", "SmallTSCScale");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_HIDEHYBRID", "HideHybrid");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_VOLATILEMETADATA", "VolatileMetadata");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_MONOHACKS", "MonoHacks");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_HIDEHYPERVISORBIT", "HideHypervisorBit");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_DISABLEL2CACHE", "DisableL2Cache");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_DYNAMICL1CACHE", "DynamicL1Cache");
+    ENV_TO_CONFIG_JSON_KEY.put(
+        "FEX_DYNAMICL1CACHEINCREASECOUNTHEURISTIC", "DynamicL1CacheIncreaseCountHeuristic");
+    ENV_TO_CONFIG_JSON_KEY.put(
+        "FEX_DYNAMICL1CACHEDECREASECOUNTHEURISTIC", "DynamicL1CacheDecreaseCountHeuristic");
+    ENV_TO_CONFIG_JSON_KEY.put("FEX_STRICTINPROCESSSPLITLOCKS", "StrictInProcessSplitLocks");
+    ENV_TO_CONFIG_JSON_KEY.put(
+        "FEX_KERNELUNALIGNEDATOMICBACKPATCHING", "KernelUnalignedAtomicBackpatching");
+  }
 
   public static EnvVars getEnvVars(Context context, String id) {
     EnvVars envVars = new EnvVars();
@@ -49,7 +81,7 @@ public class FEXCorePresetManager {
       envVars.put("FEX_MEMCPYSETTSOENABLED", "0");
       envVars.put("FEX_HALFBARRIERTSOENABLED", "0");
       envVars.put("FEX_X87REDUCEDPRECISION", "1");
-      envVars.put("FEX_MULTIBLOCK", "0");
+      envVars.put("FEX_MULTIBLOCK", "1");
     } else if (id.equals(FEXCorePreset.INTERMEDIATE)) {
       envVars.put("FEX_TSOENABLED", "1");
       envVars.put("FEX_VECTORTSOENABLED", "0");
@@ -117,6 +149,45 @@ public class FEXCorePresetManager {
     normalizeSmcChecksEnvVars(envVars);
     Log.d(TAG, "getEnvVars resolved presetId='" + id + "' -> envVars='" + envVars.toString() + "'");
     return envVars;
+  }
+
+  /**
+   * Writes the container's FEXCore preset into {@code ~/.fex-emu/Config.json} so per-process
+   * {@code ~/.fex-emu/AppConfig/<exe>.json} overrides remain effective (FEX_* environment variables
+   * take higher precedence than AppConfig in FEXCore). Any unmapped keys stay in
+   * {@code outRemainingEnvVars}; on I/O failure, all preset keys fall back to {@code outRemainingEnvVars}.
+   */
+  public static boolean writePresetConfigJson(
+      File configFile, EnvVars presetEnv, EnvVars outRemainingEnvVars) {
+    if (presetEnv == null) return true;
+    try {
+      File parent = configFile != null ? configFile.getParentFile() : null;
+      if (parent != null && !parent.exists()) parent.mkdirs();
+      JSONObject opts = new JSONObject();
+      EnvVars unmapped = new EnvVars();
+      for (String key : presetEnv) {
+        String value = presetEnv.get(key);
+        String jsonKey = ENV_TO_CONFIG_JSON_KEY.get(key);
+        if (jsonKey != null) {
+          opts.put(jsonKey, value);
+        } else {
+          unmapped.put(key, value);
+        }
+      }
+      JSONObject root = new JSONObject();
+      root.put("Config", opts);
+      FileUtils.writeString(configFile, root.toString(2) + "\n");
+      if (outRemainingEnvVars != null) {
+        outRemainingEnvVars.putAll(unmapped);
+      }
+      return true;
+    } catch (Exception e) {
+      Log.w(TAG, "Failed to write FEXCore Config.json; falling back to env vars", e);
+      if (outRemainingEnvVars != null) {
+        outRemainingEnvVars.putAll(presetEnv);
+      }
+      return false;
+    }
   }
 
   public static void normalizeSmcChecksEnvVars(EnvVars envVars) {

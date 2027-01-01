@@ -1091,7 +1091,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     EnvVars envVars = new EnvVars();
 
     addBox64EnvVars(envVars, enableBox64Logs);
-    envVars.putAll(FEXCorePresetManager.getEnvVars(context, fexcorePreset));
+    EnvVars fexPresetEnv = FEXCorePresetManager.getEnvVars(context, fexcorePreset);
+    File fexConfigFile = new File(imageFs.home_path, ".fex-emu/Config.json");
+    FEXCorePresetManager.writePresetConfigJson(fexConfigFile, fexPresetEnv, envVars);
+    com.winlator.cmod.runtime.compat.fexcore.FEXCoreManager.ensureAppConfigOverrides(context);
 
     if (enableFexcoreLogs) {
       // FEXCore is silent by default. Enable logging to stderr so its output is

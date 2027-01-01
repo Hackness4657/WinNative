@@ -25,6 +25,14 @@ public abstract class FEXCoreManager {
     "steam.exe",
   };
 
+  private static final String[] WEBVIEW_LAUNCHER_EXE_NAMES = {
+    "FfxivLauncherTC.exe",
+    "ffxivlaunchertc.exe",
+    "ffxivlauncher.exe",
+    "ffxivlauncher64.exe",
+    "msedgewebview2.exe",
+  };
+
   private static final String APP_CONFIG_CONTENT =
       "{\n"
           + "  \"Config\": {\n"
@@ -33,6 +41,21 @@ public abstract class FEXCoreManager {
           + "    \"VectorTSOEnabled\": \"1\",\n"
           + "    \"HalfBarrierTSOEnabled\": \"1\",\n"
           + "    \"MonoHacks\": \"0\"\n"
+          + "  }\n"
+          + "}\n";
+
+  // WebView2 147 / Chromium-based launchers require full TSO + IEEE x87 precision to avoid hangs
+  // while keeping Multiblock enabled for responsive UI; the launched game (e.g. ffxiv_dx11.exe)
+  // stays on the container's fast Config.json preset.
+  private static final String WEBVIEW_LAUNCHER_APP_CONFIG_CONTENT =
+      "{\n"
+          + "  \"Config\": {\n"
+          + "    \"TSOEnabled\": \"1\",\n"
+          + "    \"VectorTSOEnabled\": \"1\",\n"
+          + "    \"MemcpySetTSOEnabled\": \"1\",\n"
+          + "    \"HalfBarrierTSOEnabled\": \"1\",\n"
+          + "    \"X87ReducedPrecision\": \"0\",\n"
+          + "    \"Multiblock\": \"1\"\n"
           + "  }\n"
           + "}\n";
 
@@ -53,14 +76,17 @@ public abstract class FEXCoreManager {
   public static File ensureAppConfigOverrides(Context context) {
     try {
       ImageFs imageFs = ImageFs.find(context);
-      File rootDir = imageFs.getRootDir();
-      File baseDir = new File(rootDir, "/home/xuser/.fex-emu");
+      File baseDir = new File(imageFs.home_path, ".fex-emu");
       File appConfigDir = new File(baseDir, "AppConfig");
       appConfigDir.mkdirs();
 
       for (String exeName : APP_CONFIG_EXE_NAMES) {
         File appConfigFile = new File(appConfigDir, exeName + ".json");
         FileUtils.writeString(appConfigFile, APP_CONFIG_CONTENT);
+      }
+      for (String exeName : WEBVIEW_LAUNCHER_EXE_NAMES) {
+        File appConfigFile = new File(appConfigDir, exeName + ".json");
+        FileUtils.writeString(appConfigFile, WEBVIEW_LAUNCHER_APP_CONFIG_CONTENT);
       }
 
       return baseDir;

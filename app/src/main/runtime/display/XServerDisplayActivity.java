@@ -8901,7 +8901,18 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
             );
         }
 
+        boolean isCmodArm64EcAudio =
+                wineInfo != null
+                        && wineInfo.isArm64EC()
+                        && !ContentsManager.wineHasUnixLibLoader(new File(imageFs.getWinePath()));
+
         if (audioDriver.equals("alsa")) {
+            if (isCmodArm64EcAudio
+                    && !envVars.has("ALSA_LATENCY_MS")
+                    && !envVars.has("ANDROID_ALSA_LATENCY_MS")
+                    && !envVars.has("WINNATIVE_ALSA_LATENCY_MS")) {
+                envVars.put("ALSA_LATENCY_MS", 100);
+            }
             envVars.put("ANDROID_ALSA_SERVER", rootPath + UnixSocketConfig.ALSA_SERVER_PATH);
             envVars.put("ANDROID_ASERVER_USE_SHM", "true");
             environment.addComponent(
@@ -8911,6 +8922,11 @@ public class XServerDisplayActivity extends FixedFontScaleAppCompatActivity
                     )
             );
         } else if (audioDriver.equals("pulseaudio")) {
+            if (isCmodArm64EcAudio
+                    && !envVars.has("PULSE_LATENCY_MSEC")
+                    && !envVars.has("WINNATIVE_PULSE_LATENCY_MS")) {
+                envVars.put("PULSE_LATENCY_MSEC", 100);
+            }
             PulseAudioComponent.Options pulseOptions = PulseAudioComponent.Options.fromEnvVars(envVars);
             if (!envVars.has("PULSE_LATENCY_MSEC")) {
                 envVars.put("PULSE_LATENCY_MSEC", pulseOptions.latencyMillis);
